@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.75"
+APP_VERSION = "3.76"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -470,27 +470,6 @@ BRIEF_REQUIRED_FIELDS = [
     "scope", "timeline_start", "timeline_end", "deliverables",
 ]
 BRIEF_OPTIONAL_FIELDS = ["project_code", "requirements", "notes", "discussion_guide"]
-# v3.74: short field names, not question sentences — the questions were
-# removed per Ko Soe ("ဒါတွေရှိသေးတယ်နော် ဖြုတ်လိုက်"). Shown in the Brief
-# summary table and "Questions to resolve" for unfilled fields.
-BRIEF_FIELD_QUESTIONS = {
-    "client_name": ("Client name", "Client နာမည်"),
-    "client_contact": ("Contact person", "ဆက်သွယ်ရမည့်သူ"),
-    "client_email": ("Contact email", "ဆက်သွယ်ရန် email"),
-    "industry": ("Industry", "Industry"),
-    "background": ("Background", "နောက်ခံ"),
-    "objectives": ("Objectives", "ရည်ရွယ်ချက်"),
-    "research_questions": ("Research questions", "Research question များ"),
-    "target_audience": ("Respondents", "မေးမယ့်သူများ"),
-    "geographic_coverage": ("Geographic coverage", "ဒေသ"),
-    "methodology": ("Methodology", "Methodology"),
-    "sample_size": ("Sample size", "Sample size"),
-    "client_need": ("Need & outcome", "လိုအပ်ချက် & ရလဒ်"),
-    "scope": ("In scope / out of scope", "ပါတာ / မပါဘူး"),
-    "timeline_start": ("Start date", "စမည့်ရက်"),
-    "timeline_end": ("End date", "ပြီးမည့်ရက်"),
-    "deliverables": ("Deliverables", "ထုတ်ပေးမည့်အရာများ"),
-}
 
 
 def _brief_value_filled(value):
@@ -7962,8 +7941,10 @@ elif page == "Client Brief":
     _brief = load_brief()
     _appr = _brief.get("approval", "Draft")
     st.caption(T("Capture the client's request and research brief.", "Client လိုအပ်ချက်နဲ့ သုတေသန brief ကို မှတ်တမ်းတင်ပါ။"))
-    # v3.59 (Prompt 2): completeness indicator + summary view + questions
-    # to resolve. Nothing is invented — missing fields stay missing.
+    # v3.59 (Prompt 2): completeness indicator + summary view.
+    # v3.76: "Questions to resolve" list removed per Ko Soe ("ဒါမသုံးဘူး ဖြုတ်လို့မရဘူး
+    # လား") — the form below already shows every field; the list only repeated it.
+    # Nothing is invented — missing fields stay missing.
     _bf_done, _bf_total, _bf_missing = brief_completeness(_brief)
     _bf_pct = int(round(100 * _bf_done / _bf_total)) if _bf_total else 0
     st.subheader(T("Brief summary", "Brief အကျဉ်းချုပ်"))
@@ -7973,11 +7954,6 @@ elif page == "Client Brief":
     st.caption(T(f"Completeness: {_bf_done} of {_bf_total} required fields filled ({_bf_pct}%).",
                 f"ပြည့်စုံမှု: မဖြစ်မနေ ဖြည့်ရမယ့် {_bf_total} ခုမှာ {_bf_done} ခု ဖြည့်ပြီး ({_bf_pct}%)။"))
     st.progress(_bf_pct)
-    if _bf_missing:
-        st.markdown(T("**Questions to resolve:**", "**ဖြေရှင်းရန် မေးခွန်းများ:**"))
-        for _mk in _bf_missing:
-            _q_en, _q_mm = BRIEF_FIELD_QUESTIONS[_mk]
-            st.markdown("- " + T(_q_en, _q_mm))
     if _brief:
         _bf_rows = []
         for _fk, _fl_en, _fl_mm in [
