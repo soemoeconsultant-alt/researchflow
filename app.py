@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.70"
+APP_VERSION = "3.71"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7403,35 +7403,40 @@ _storage_label = (
     else T("Storage: Google Drive", "သိမ်းဆည်းမှု: Google Drive") if DRIVE_AUTH == "service"
     else T("Storage: Local (PC)", "သိမ်းဆည်းမှု: Local (PC)")
 )
-# v3.70: Settings out of the card — the expander made the space narrow.
-# Rows sit directly in the sidebar now: Language EN/MM, Theme sun/moon icons,
-# Font size drag slider, Logout with icon, version/about in small text.
+# v3.71: Settings redesign — compact rows: label left, control right, pill
+# pairs joined into one segmented control; short footer, nothing wraps.
 st.sidebar.divider()
-st.sidebar.caption(T("Language", "ဘာသာစကား"))
-_lc1, _lc2 = st.sidebar.columns(2)
-with _lc1:
-    if st.button("EN", icon=":material/language:", key="lang_en", type="primary" if st.session_state.get("lang", "EN") == "EN" else "secondary", use_container_width=True):
-        st.session_state["lang"] = "EN"
-        _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="EN")
-        st.rerun()
-with _lc2:
-    if st.button("MM", icon=":material/translate:", key="lang_mm", type="primary" if st.session_state.get("lang", "EN") == "MM" else "secondary", use_container_width=True):
-        st.session_state["lang"] = "MM"
-        _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="MM")
-        st.rerun()
-st.sidebar.caption(T("Theme", "အပြင်အဆင်"))
-_tc1, _tc2 = st.sidebar.columns(2)
-with _tc1:
-    if st.button("", icon=":material/light_mode:", help="Light", key="theme_light", type="primary" if st.session_state.get("theme", "light") == "light" else "secondary", use_container_width=True):
-        st.session_state["theme"] = "light"
-        _update_ui_prefs(theme="light", lang=st.session_state.get("lang", "EN"))
-        st.rerun()
-with _tc2:
-    if st.button("", icon=":material/dark_mode:", help="Dark", key="theme_dark", type="primary" if st.session_state.get("theme", "light") == "dark" else "secondary", use_container_width=True):
-        st.session_state["theme"] = "dark"
-        _update_ui_prefs(theme="dark", lang=st.session_state.get("lang", "EN"))
-        st.rerun()
-# v3.70 font size: drag slider, same as v3.69.
+_ll, _lr = st.sidebar.columns([0.85, 1.5])
+with _ll:
+    st.markdown(f'<div class="rf-side-label">{T("Language", "ဘာသာစကား")}</div>', unsafe_allow_html=True)
+with _lr:
+    _a, _b = st.columns(2)
+    with _a:
+        if st.button("EN", icon=":material/language:", key="lang_en", type="primary" if st.session_state.get("lang", "EN") == "EN" else "secondary", use_container_width=True):
+            st.session_state["lang"] = "EN"
+            _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="EN")
+            st.rerun()
+    with _b:
+        if st.button("MM", icon=":material/translate:", key="lang_mm", type="primary" if st.session_state.get("lang", "EN") == "MM" else "secondary", use_container_width=True):
+            st.session_state["lang"] = "MM"
+            _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="MM")
+            st.rerun()
+_tl, _tr = st.sidebar.columns([0.85, 1.5])
+with _tl:
+    st.markdown(f'<div class="rf-side-label">{T("Theme", "အပြင်အဆင်")}</div>', unsafe_allow_html=True)
+with _tr:
+    _a, _b = st.columns(2)
+    with _a:
+        if st.button("", icon=":material/light_mode:", help="Light", key="theme_light", type="primary" if st.session_state.get("theme", "light") == "light" else "secondary", use_container_width=True):
+            st.session_state["theme"] = "light"
+            _update_ui_prefs(theme="light", lang=st.session_state.get("lang", "EN"))
+            st.rerun()
+    with _b:
+        if st.button("", icon=":material/dark_mode:", help="Dark", key="theme_dark", type="primary" if st.session_state.get("theme", "light") == "dark" else "secondary", use_container_width=True):
+            st.session_state["theme"] = "dark"
+            _update_ui_prefs(theme="dark", lang=st.session_state.get("lang", "EN"))
+            st.rerun()
+# v3.71 font size: drag slider, full width, same as v3.69/v3.70.
 def _font_slider_changed():
     _v = st.session_state.get("font_slider", "normal")
     if _v in ("small", "normal", "large"):
@@ -7442,8 +7447,8 @@ st.sidebar.select_slider(T("Font size", "စာလုံးအရွယ်"), op
                  value=st.session_state.get("font_size", "normal"),
                  key="font_slider", on_change=_font_slider_changed)
 st.sidebar.markdown('<div class="rf-side-user">Soe Moe · Research Team</div>', unsafe_allow_html=True)
-st.sidebar.caption(f"ResearchFlow · v{APP_VERSION} — market research, end to end.")
-st.sidebar.caption(f"{_storage_label}")
+st.sidebar.caption(f"ResearchFlow · v{APP_VERSION}")
+st.sidebar.caption("Storage: Google Drive")
 if _MY_EMAIL:
     if st.sidebar.button(T("Log out", "Log out ထွက်မယ်"), icon=":material/logout:", key="logout_btn"):
         st.logout()

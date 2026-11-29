@@ -424,6 +424,16 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
   font-size: .85rem !important; line-height: 1.25 !important; white-space: normal !important;
   overflow: visible !important; text-overflow: clip !important;
 }
+/* v3.71: Settings redesign — compact rows, label left / control right.
+   Pill pairs join into one segmented control (gap 0, square inner corners). */
+.rf-side-label { font-size: .85rem; color: var(--rfd-text2); line-height: 2.3rem; margin: 0; white-space: nowrap; }
+[data-testid="stSidebar"] [data-testid="stHorizontalBlock"] [data-testid="stHorizontalBlock"] { gap: 0 !important; }
+[class*="st-key-lang_en"] button, [class*="st-key-theme_light"] button {
+  border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important;
+}
+[class*="st-key-lang_mm"] button, [class*="st-key-theme_dark"] button {
+  border-top-left-radius: 0 !important; border-bottom-left-radius: 0 !important;
+}
 [data-testid="stTabs"] [role="tablist"] { border-bottom-color: var(--rfd-line) !important; box-shadow: inset 0 -1px 0 var(--rfd-line); }
 [data-testid="stTabs"] [role="tab"] { color: var(--rfd-text2) !important; font-weight: 500; }
 [data-testid="stTabs"] [role="tab"]:hover { color: var(--rfd-text) !important; }
