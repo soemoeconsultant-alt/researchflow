@@ -15,6 +15,7 @@ See the usage example at the very end of this file.
 from __future__ import annotations
 
 import html
+import re
 from urllib.parse import quote
 
 import streamlit as st
@@ -32,6 +33,86 @@ WHITE = "#FFFFFF"
 # near-white / lighter greys on a near-black chart; do NOT give dark-mode colours here.
 CHART_COLOR = "#111111"
 CHART_GREYS = ["#111111", "#8E8E96", "#55555C", "#BDBDC4"]
+# Desktop size (Ko Soe 2026-11-29 22:25: "bigger than needed; 80% zoom looks right").
+# On screens wider than SCALE_MAX_PHONE the root text size is SCALE x 16px, so everything
+# measured in rem (Streamlit's own widgets and this module) is drawn at 80% - the same
+# picture as browser zoom 80%. Phones and narrow windows (<= SCALE_MAX_PHONE) keep 16px
+# and look exactly as before. Set SCALE = 1.0 to switch the whole thing off.
+SCALE = 0.8
+SCALE_MAX_PHONE = 768   # px; at or below this width nothing is scaled
+# Reading floor: a plain 80% would draw Streamlit's normal text at 11.2px. Text is therefore
+# never drawn smaller than these sizes (boxes, gaps, icons and headings still shrink to 80%).
+# Normal text (14px or more before) stops at TEXT_MIN_PX, small labels (under 14px before) at
+# SMALL_MIN_PX. A floor is never larger than the old size, so phones are not touched by it.
+# Set both to 0 for an exact 80% picture.
+TEXT_MIN_PX = 12.5
+SMALL_MIN_PX = 11
+
+
+def _rem(px: float) -> str:
+    """A px length written in rem (16px = 1rem), so it follows the desktop SCALE."""
+    return f"{px / 16:.4f}".rstrip("0").rstrip(".") + "rem"
+
+
+_PX_RE = re.compile(r"(?<![\w.#])(\d*\.?\d+)px\b")
+
+
+def px_to_rem(css: str) -> str:
+    """Rewrite px lengths in a CSS text as rem so they follow the desktop SCALE.
+    Left as they are: the conditions of @media rules (screen widths), hairlines of 3px
+    or less (borders, rings) and the 999px pill radius. At 16px root (phones) the result
+    is the same size as before, to the dot."""
+    def one(m):
+        v = float(m.group(1))
+        return m.group(0) if v <= 3 or v == 999 else _rem(v)
+    parts = re.split(r"(@media[^{]*\{)", css)
+    return "".join(part if part.startswith("@media") else _PX_RE.sub(one, part) for part in parts)
+
+
+_FS_RE = re.compile(r"font-size:\s*(\d*\.?\d+)(px|rem)\b")
+
+
+def _font_floor(old_px: float) -> float:
+    """Smallest size (px) a text of old size old_px may be drawn at. Never above old_px."""
+    floor = TEXT_MIN_PX if old_px >= 14 else SMALL_MIN_PX
+    return min(floor, old_px)
+
+
+def floor_fonts(css: str) -> str:
+    """Give every font-size in a CSS text its reading floor: `font-size: max(<rem>, <floor>px)`
+    where the 80% size would fall under the floor. Run before px_to_rem."""
+    if abs(SCALE - 1.0) < 1e-9:
+        return css
+
+    def one(m):
+        v, unit = float(m.group(1)), m.group(2)
+        old_px = v if unit == "px" else v * 16
+        floor = _font_floor(old_px)
+        if floor <= 0 or old_px * SCALE >= floor - 1e-9:
+            return m.group(0)
+        # "PX" in capitals on purpose: same unit to the browser, but px_to_rem leaves it alone,
+        # so the floor stays a fixed size instead of shrinking with the root.
+        return f"font-size: max({_rem(old_px)}, {floor:g}PX)"
+    return _FS_RE.sub(one, css)
+
+
+def _scale_css() -> str:
+    if abs(SCALE - 1.0) < 1e-9:
+        return ""
+    # Desktop only (phones are not touched at all):
+    # - root text size 16px -> 12.8px, so everything written in rem draws at 80%;
+    # - the menu column: Streamlit writes its width in px on the element itself (300px), so it is
+    #   restated in rem to shrink with the rest (300px -> 240px);
+    # - Streamlit's own normal text (paragraphs, widget labels, captions, button text, tab and
+    #   expander titles, plain tables) gets the reading floor instead of 11.2px.
+    floor = (f'  .stApp :is([data-testid="stMarkdownContainer"], [data-testid="stWidgetLabel"], [data-testid="stCaptionContainer"], '
+             f'[data-testid="stTable"]) {{ font-size: max(.875rem, {TEXT_MIN_PX:g}px); }}\n') if TEXT_MIN_PX > 0 else ""
+    return (f"@media (min-width: {SCALE_MAX_PHONE + 1}px) {{\n"
+            f"  html {{ font-size: {16 * SCALE:g}px !important; }}\n"
+            f'  section[data-testid="stSidebar"][data-collapsed="false"] {{ width: {_rem(300)} !important; }}\n'
+            + floor + "}")
+
+
 # Old names from the teal version, kept so older calling code does not break.
 TEAL = INK
 TEAL_DARK = INK_DARK
@@ -151,10 +232,12 @@ ICON_USES = {
 _STAGE_ICONS = ["brief", "checklist", "mic", "folder", "magnifier-chart"]
 
 
-def _svg(name: str, size: int = 22, color: str = "currentColor", stroke: float = 2) -> str:
-    """Return an inline <svg> string for a named icon (takes the text colour by default)."""
+def _svg(name: str, size: int = 22, color: str = "currentColor", stroke: float = 2, scaled: bool = True) -> str:
+    """Return an inline <svg> string for a named icon (takes the text colour by default).
+    scaled=True: the size is also given in rem, so the icon follows the desktop SCALE."""
+    sty = f'style="width:{_rem(size)};height:{_rem(size)}" ' if scaled else ""
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" '
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" {sty}'
         f'viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="{stroke}" '
         f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
         f'{_ICONS.get(name, _ICONS["document"])}</svg>'
@@ -164,7 +247,7 @@ def _svg(name: str, size: int = 22, color: str = "currentColor", stroke: float =
 def _icon_uri(name: str, color: str = "#000000", stroke: float = 2) -> str:
     """CSS-ready data URI of an icon. Used as a CSS mask, so the icon is painted in
     the current text colour and follows light / dark by itself."""
-    return "data:image/svg+xml;utf8," + quote(_svg(name, 24, color, stroke))
+    return "data:image/svg+xml;utf8," + quote(_svg(name, 24, color, stroke, scaled=False))
 
 
 def _esc(value) -> str:
@@ -604,7 +687,7 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   .rf-stats { grid-template-columns: 1fr; gap: .55rem; }
   .rf-stat { padding: .85rem 1.1rem; gap: 1.1rem; border-radius: 16px; }
   .rf-stat-icon { flex-basis: 52px; height: 52px; }
-  .rf-stat-icon svg { width: 27px; height: 27px; }
+  .rf-stat-icon svg { width: 27px !important; height: 27px !important; }
   .rf-stat-value { font-size: 1.5rem; }
   .rf-stat-label { font-size: .98rem; }
 }
@@ -647,7 +730,8 @@ def apply_theme(mode: str = "light") -> None:
     """
     mode = "dark" if str(mode).lower() == "dark" else "light"
     st.session_state["_rf_mode"] = mode
-    st.markdown(f"<style>{_CSS}\n{_vars_css(mode)}{_DARK_GRID_CSS if mode == 'dark' else ''}</style>", unsafe_allow_html=True)
+    st.markdown(f"<style>{px_to_rem(floor_fonts(_CSS))}\n{_vars_css(mode)}{_DARK_GRID_CSS if mode == 'dark' else ''}\n{_scale_css()}</style>",
+                unsafe_allow_html=True)
 
 
 def _latin(text) -> str:
@@ -656,7 +740,7 @@ def _latin(text) -> str:
 
 
 _LOGO_SVG = (
-    '<svg width="34" height="34" viewBox="0 0 30 30" aria-hidden="true">'
+    '<svg width="34" height="34" style="width:2.125rem;height:2.125rem" viewBox="0 0 30 30" aria-hidden="true">'
     '<rect x="2" y="14" width="7" height="14" rx="3.5" fill="currentColor"/>'
     '<rect x="11.5" y="8" width="7" height="20" rx="3.5" fill="currentColor"/>'
     '<rect x="21" y="2" width="7" height="26" rx="3.5" fill="currentColor"/></svg>'
@@ -866,10 +950,10 @@ def render_icon_sheet(names=None) -> None:
     """Every icon with its name and where it is used (for review)."""
     names = list(names or ICON_USES.keys())
     cells = "".join(
-        f'<div class="rf-stat" style="padding:.8rem 1rem;gap:.9rem"><div class="rf-stat-icon" style="flex:0 0 52px;height:52px">'
+        f'<div class="rf-stat" style="padding:.8rem 1rem;gap:.9rem"><div class="rf-stat-icon" style="flex:0 0 3.25rem;height:3.25rem">'
         f'{_svg(n, 28, "currentColor", 2)}</div><div><div style="font-weight:700;color:var(--rfd-text)">{_esc(n)}</div>'
         f'<div class="rf-stat-label" style="font-size:.9rem">{_esc(ICON_USES.get(n, ""))}</div></div></div>' for n in names)
-    st.markdown(f'<div class="rf-stats" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:.8rem">{cells}</div>',
+    st.markdown(f'<div class="rf-stats" style="grid-template-columns:repeat(auto-fit,minmax(18.75rem,1fr));gap:.8rem">{cells}</div>',
                 unsafe_allow_html=True)
 
 
