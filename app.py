@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from html.parser import HTMLParser
 import pandas as pd
 import streamlit as st
+import rf_design as rf  # design copy: look only
 from pathlib import Path
 from google import genai
 from pptx import Presentation
@@ -35,7 +36,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.59"
+APP_VERSION = "3.60"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -110,6 +111,101 @@ def _flash(msg, kind="success"):
     instead and the message is rendered once on the next run, then cleared.
     kind is "success", "error", "warning" or "info"."""
     st.session_state["_flash_msg"] = (kind, msg)
+
+
+# --- v3.60 fix F5/F6: damaged-file guard -------------------------------
+# Before: a notes file that exists but cannot be read (broken JSON, wrong
+# encoding) was loaded as "no data", with no warning, and the next save wrote
+# over it. JSON and CSV files have no .versions backup (only .txt/.md do).
+# Now: the loaders still return an empty value so pages can open, but (1) a
+# red banner names the damaged file on every page, and (2) the matching save
+# keeps a copy of the damaged file and stops instead of overwriting it.
+def _json_file_state(path, want=dict):
+    """'missing' | 'ok' | 'damaged' for a JSON notes file."""
+    path = Path(path)
+    if not path.exists():
+        return "missing"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return "damaged"
+    return "ok" if isinstance(data, want) else "damaged"
+
+
+def _keep_damaged_copy(path):
+    """Copy a damaged file to <name>.damaged-<time> next to it (once per
+    content). Never deletes or changes the original. Returns the copy path,
+    or None when no copy could be made."""
+    path = Path(path)
+    try:
+        _sha = _file_sha256(path)
+        for old in path.parent.glob(path.name + ".damaged-*"):
+            if _file_sha256(old) == _sha:
+                return old
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        bak = path.with_name(f"{path.name}.damaged-{stamp}")
+        shutil.copy2(path, bak)
+    except Exception:
+        return None
+    # On the hosted app the local disk is temporary, so also send the copy to
+    # Google Drive (best effort; a failure here must not lose the local copy).
+    try:
+        store_upload_existing("notes", bak.name)
+    except Exception:
+        pass
+    return bak
+
+
+def _damaged_copy_note(bak):
+    """(English, Myanmar) sentence about the kept copy — true in both cases."""
+    if bak is not None:
+        return (f"A copy was kept as '{bak.name}'.",
+                f"မိတ္တူကို '{bak.name}' နာမည်နဲ့ သိမ်းထားတယ်။")
+    return ("A copy could not be made.", "မိတ္တူ မကူးနိုင်ခဲ့ပါ။")
+
+
+def _damaged_repair_hint(name):
+    """(English, Myanmar) how to repair a damaged notes file — worded so it
+    can be followed on the hosted app, where the user has no file access."""
+    _tool_en = "restore a backup ZIP (Dashboard > Activity and project tools > Backup & restore)"
+    _tool_mm = "Backup ZIP ကနေ ပြန်ထည့်ပါ (Dashboard > လုပ်ဆောင်ချက်နဲ့ Project tools > Backup နဲ့ Restore)"
+    try:
+        _on_drive = bool(drive_available())
+    except Exception:
+        _on_drive = False
+    if _on_drive:
+        return (f"To repair: put a good copy of '{name}' in this project's notes folder in Google Drive and reload this page, or {_tool_en}.",
+                f"ပြန်ပြင်ဖို့: Google Drive ထဲက ဒီ project ရဲ့ notes folder မှာ '{name}' ဖိုင်အကောင်းကို ထည့်ပြီး ဒီစာမျက်နှာကို reload လုပ်ပါ၊ သို့မဟုတ် {_tool_mm}။")
+    return (f"To repair: replace '{name}' in this project's notes folder with a good copy, or {_tool_en}.",
+            f"ပြန်ပြင်ဖို့: ဒီ project ရဲ့ notes folder ထဲက '{name}' ကို ဖိုင်အကောင်းနဲ့ အစားထိုးပါ၊ သို့မဟုတ် {_tool_mm}။")
+
+
+def _stop_if_damaged(name, want=dict):
+    """Call at the top of a save: if the file on disk is damaged, keep a copy
+    and stop this run with a clear message instead of overwriting it."""
+    path = NOTES_DIR / name
+    if _json_file_state(path, want) != "damaged":
+        return
+    _copy_en, _copy_mm = _damaged_copy_note(_keep_damaged_copy(path))
+    _fix_en, _fix_mm = _damaged_repair_hint(name)
+    st.error(T(
+        f"Not saved. The existing file '{name}' is damaged and cannot be read, so it was NOT overwritten. "
+        f"{_copy_en} {_fix_en} Then save again.",
+        f"မသိမ်းလိုက်ပါ။ ရှိပြီးသား '{name}' ဖိုင် ပျက်နေပြီး ဖတ်လို့မရလို့ အပေါ်ကနေ ထပ်မရေးလိုက်ပါ။ "
+        f"{_copy_mm} {_fix_mm} ပြီးမှ ပြန်သိမ်းပါ။"))
+    st.stop()
+
+
+def _damaged_notes_files():
+    """Names of this project's notes files that exist but cannot be read."""
+    out = []
+    for name, want in (("brief.json", dict), ("design.json", dict), (FW_FIELDWORK_FILE, dict),
+                       (INSIGHTS_FILE, dict), (QC_FILE, dict)):
+        if _json_file_state(NOTES_DIR / name, want) == "damaged":
+            out.append(name)
+    if _responses_file_damaged():
+        out.append(FW_RESPONSES_FILE)
+    return out
 
 
 # Seed theme + language + active project once per session from the saved
@@ -403,6 +499,7 @@ def load_brief():
 
 def save_brief(data):
     """Save the brief (Drive + local, via the notes folder)."""
+    _stop_if_damaged("brief.json")  # v3.60 F5: never overwrite a damaged file
     return store_write_text("notes", "brief.json", json.dumps(data, ensure_ascii=False, indent=2))
 
 
@@ -554,6 +651,7 @@ def load_design():
 
 def save_design(data):
     """Save the design (Drive + local, via the notes folder)."""
+    _stop_if_damaged("design.json")  # v3.60 F5: never overwrite a damaged file
     return store_write_text("notes", "design.json", json.dumps(data, ensure_ascii=False, indent=2))
 
 
@@ -625,6 +723,7 @@ def load_fieldwork():
 
 def save_fieldwork(data):
     """Save the fieldwork state (Drive + local, via the notes folder)."""
+    _stop_if_damaged(FW_FIELDWORK_FILE)  # v3.60 F5: never overwrite a damaged file
     return store_write_text("notes", FW_FIELDWORK_FILE, json.dumps(data, ensure_ascii=False, indent=2))
 
 
@@ -757,24 +856,34 @@ def _responses_header(qdata):
     return header
 
 
-def _responses_append_csv(existing_text, header, row):
-    """Pure CSV append: parse existing text, merge the header (new columns
-    are added, old rows backfilled with ''), append the row. Returns the
-    new CSV text. Never drops an existing row."""
+def _parse_responses_csv(existing_text):
+    """(old_header, rows) of an existing responses file. Raises ValueError
+    when the text cannot be read as a responses CSV (v3.60 fix F6: this used
+    to be swallowed, and a file holding only the new row was written)."""
     import io
     rows = []
     old_header = []
     if existing_text:
         try:
-            reader = csv.reader(io.StringIO(existing_text))
-            parsed = list(reader)
-            if parsed:
-                old_header = [c.strip() for c in parsed[0]]
-                for r in parsed[1:]:
-                    if any(str(c).strip() for c in r):
-                        rows.append(r)
-        except Exception:
-            rows, old_header = [], []
+            parsed = list(csv.reader(io.StringIO(existing_text)))
+        except Exception as e:
+            raise ValueError(f"existing responses file cannot be parsed: {e}") from e
+        if parsed:
+            old_header = [c.strip() for c in parsed[0]]
+            for r in parsed[1:]:
+                if any(str(c).strip() for c in r):
+                    rows.append(r)
+        if existing_text.strip() and not any(old_header):
+            raise ValueError("existing responses file has no header row")
+    return old_header, rows
+
+
+def _responses_append_csv(existing_text, header, row):
+    """Pure CSV append: parse existing text, merge the header (new columns
+    are added, old rows backfilled with ''), append the row. Returns the
+    new CSV text. Never drops an existing row."""
+    import io
+    old_header, rows = _parse_responses_csv(existing_text)
     new_header = list(old_header)
     for c in header:
         if c not in new_header:
@@ -805,15 +914,41 @@ def read_responses():
         return [], []
 
 
+def _responses_file_damaged():
+    """True when notes/responses.csv exists but cannot be read as CSV text.
+    Only reads and parses the file; it never runs the append code."""
+    path = NOTES_DIR / FW_RESPONSES_FILE
+    if not path.exists():
+        return False
+    try:
+        _parse_responses_csv(path.read_text(encoding="utf-8"))
+        return False
+    except Exception:
+        return True
+
+
 def append_response_row(header, row):
     """Append one response row to notes/responses.csv (Drive + local).
-    Returns the saved path."""
+    Returns the saved path. v3.60 fix F6: if the existing file cannot be
+    read, keep a copy of it and stop — never write a file without the old rows."""
     existing = ""
     path = NOTES_DIR / FW_RESPONSES_FILE
-    if path.exists():
-        existing = path.read_text(encoding="utf-8")
-    return store_write_text("notes", FW_RESPONSES_FILE,
-                            _responses_append_csv(existing, header, row))
+    try:
+        if path.exists():
+            existing = path.read_text(encoding="utf-8")
+        _parse_responses_csv(existing)
+    except Exception:
+        _copy_en, _copy_mm = _damaged_copy_note(_keep_damaged_copy(path))
+        _fix_en, _fix_mm = _damaged_repair_hint(FW_RESPONSES_FILE)
+        st.error(T(
+            f"Response NOT saved. The existing '{FW_RESPONSES_FILE}' is damaged and cannot be read, so it was not overwritten. "
+            f"{_copy_en} Write this answer down. {_fix_en}",
+            f"Response မသိမ်းလိုက်ပါ။ ရှိပြီးသား '{FW_RESPONSES_FILE}' ပျက်နေပြီး ဖတ်လို့မရလို့ အပေါ်ကနေ ထပ်မရေးလိုက်ပါ။ "
+            f"{_copy_mm} ဒီအဖြေကို မှတ်ထားပါ။ {_fix_mm}"))
+        st.stop()
+    # Outside the try on purpose: the old file is healthy here, so an error in
+    # the merge below is a code problem and must not be reported as file damage.
+    return store_write_text("notes", FW_RESPONSES_FILE, _responses_append_csv(existing, header, row))
 
 
 def fieldwork_counts(design=None, fw=None):
@@ -1233,6 +1368,7 @@ def load_qc():
 
 def save_qc(data):
     """Save the QC state (Drive + local, via the notes folder)."""
+    _stop_if_damaged(QC_FILE)  # v3.60 F5: never overwrite a damaged file
     return store_write_text("notes", QC_FILE, json.dumps(data, ensure_ascii=False, indent=2))
 
 
@@ -1342,6 +1478,7 @@ def load_insights():
 
 def save_insights(data):
     """Save the insights (Drive + local, via the notes folder)."""
+    _stop_if_damaged(INSIGHTS_FILE)  # v3.60 F5: never overwrite a damaged file
     return store_write_text("notes", INSIGHTS_FILE, json.dumps(data, ensure_ascii=False, indent=2))
 
 
@@ -1585,17 +1722,17 @@ def _is_local_request():
 # redirect_uri and allowlist below are unchanged. This style block is separate
 # from CUSTOM_CSS because login_gate() runs before CUSTOM_CSS is injected.
 LOGIN_CSS = """<style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Noto+Sans+Myanmar:wght@400;500;600;700;800&display=swap');
-.rf-land { font-family: 'IBM Plex Sans', 'Noto Sans Myanmar', 'Myanmar Text', -apple-system, 'Segoe UI', sans-serif; background: linear-gradient(115deg, #EAF3FF 0%, #DDF3F8 55%, #D9F5EF 100%); border: 1px solid #D5E5F7; border-radius: 18px; padding: 34px 30px 26px; text-align: center; box-shadow: 0 10px 28px rgba(16,38,74,.08); }
-.rf-land h1 { color: #10264A; font-size: 34px; font-weight: 800; margin: 0 0 2px; line-height: 1.6; }
-.rf-land h1 span.b { color: #2563EB; }
-.rf-land h1 span.t { color: #0D9488; }
-.rf-land .sub { color: #475569; font-size: 14px; font-weight: 600; margin-bottom: 12px; line-height: 1.6; }
-.rf-land p { color: #475569; font-size: 15px; line-height: 1.7; margin: 0 auto 14px; max-width: 560px; }
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Myanmar:wght@400;500;600;700;800&display=swap');
+.rf-land { font-family: 'Inter', 'Noto Sans Myanmar', 'Myanmar Text', -apple-system, 'Segoe UI', sans-serif; background: #F0F0F2; border: 1px solid #D6D6DB; border-radius: 18px; padding: 34px 30px 26px; text-align: center; box-shadow: 0 10px 28px rgba(16,38,74,.08); }
+.rf-land h1 { color: #111111; font-size: 34px; font-weight: 800; margin: 0 0 2px; line-height: 1.6; }
+.rf-land h1 span.b { color: #111111; }
+.rf-land h1 span.t { color: #111111; }
+.rf-land .sub { color: #3F3F46; font-size: 14px; font-weight: 600; margin-bottom: 12px; line-height: 1.6; }
+.rf-land p { color: #3F3F46; font-size: 15px; line-height: 1.7; margin: 0 auto 14px; max-width: 560px; }
 .rf-land .stages { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 0 auto 6px; max-width: 560px; }
-.rf-land .stg { background: #FFFFFF; border: 1px solid #D5E5F7; border-radius: 999px; padding: 5px 12px; font-size: 12.5px; font-weight: 600; color: #10264A; line-height: 1.6; }
-.rf-land .stg b { color: #0E8F7E; }
-.rf-land-note { text-align: center; color: #5E6B78; font-size: 13px; margin-top: 12px; line-height: 1.6; }
+.rf-land .stg { background: #FFFFFF; border: 1px solid #D6D6DB; border-radius: 999px; padding: 5px 12px; font-size: 12.5px; font-weight: 600; color: #111111; line-height: 1.6; }
+.rf-land .stg b { color: #111111; }
+.rf-land-note { text-align: center; color: #3F3F46; font-size: 13px; margin-top: 12px; line-height: 1.6; }
 </style>
 """
 
@@ -1608,9 +1745,9 @@ def _landing_header():
         st.markdown(
             '<div class="rf-land">'
             '<svg width="44" height="44" viewBox="0 0 32 32" fill="none">'
-            '<rect x="2" y="19" width="6" height="10" rx="2" fill="#2563EB"/>'
-            '<rect x="11" y="12" width="6" height="17" rx="2" fill="#0891B2"/>'
-            '<rect x="20" y="5" width="6" height="24" rx="2" fill="#0D9488"/>'
+            '<rect x="2" y="19" width="6" height="10" rx="2" fill="#111111"/>'
+            '<rect x="11" y="12" width="6" height="17" rx="2" fill="#111111"/>'
+            '<rect x="20" y="5" width="6" height="24" rx="2" fill="#111111"/>'
             '</svg>'
             '<h1><span class="b">Research</span><span class="t">Flow</span></h1>'
             '<div class="sub">' + T("Market Research AI", "Market Research AI") + '</div><p>'
@@ -5780,13 +5917,13 @@ def _show_design_checks_summary(dg_text, qdata, design, brief, session_minutes):
                 continue
             _verdict, _nf, _nw = _design_check_verdict(_res)
             if _verdict == "PASS":
-                st.write("✅ " + T(f"{_en}: PASS — all checks passed.",
+                st.write("✓ " + T(f"{_en}: PASS — all checks passed.",
                                     f"{_mm}: အောင်တယ် — စစ်ဆေးမှု အားလုံး အောင်တယ်။"))
             elif _verdict == "IMPROVE":
-                st.write("⚠️ " + T(f"{_en}: IMPROVE — 0 failed · {_nw} warning(s).",
+                st.write("! " + T(f"{_en}: IMPROVE — 0 failed · {_nw} warning(s).",
                                     f"{_mm}: ပြင်ရန် — 0 ခု မအောင်ဘူး · {_nw} ခု သတိပေးချက်။"))
             else:
-                st.write("❌ " + T(f"{_en}: FAIL — {_nf} failed · {_nw} warning(s).",
+                st.write("✗ " + T(f"{_en}: FAIL — {_nf} failed · {_nw} warning(s).",
                                     f"{_mm}: မအောင်ဘူး — {_nf} ခု မအောင်ဘူး · {_nw} ခု သတိပေးချက်။"))
 
 
@@ -6234,9 +6371,9 @@ def _questionnaire_empty_save_guard(new_questions, pending_draft, saved_question
         _pending_qs = pending_draft.get("questions") or []
     if _pending_qs:
         return False, ("The grid is empty but a new AI draft exists — it was NOT saved. "
-                       "Click “✨ AI Draft Questionnaire” again, or put the questions back in the grid, then Save."), (
+                       "Click “AI Draft Questionnaire” again, or put the questions back in the grid, then Save."), (
                        "Grid ဗလာဖြစ်နေတယ်၊ ဒါပေမယ့် AI draft အသစ် ရှိတယ် — မသိမ်းလိုက်ဘူး။ "
-                       "“✨ AI Draft Questionnaire” ကို ပြန်နှိပ်ပါ၊ ဒါမှမဟုတ် မေးခွန်းတွေ grid ထဲ ပြန်ထည့်ပြီး Save နှိပ်ပါ။")
+                       "“AI Draft Questionnaire” ကို ပြန်နှိပ်ပါ၊ ဒါမှမဟုတ် မေးခွန်းတွေ grid ထဲ ပြန်ထည့်ပြီး Save နှိပ်ပါ။")
     _saved_qs = []
     if isinstance(saved_questionnaire, dict):
         _saved_qs = saved_questionnaire.get("questions") or []
@@ -6811,554 +6948,70 @@ def questionnaire_to_xlsform(qdata, title_text, out_path):
 _MY_EMAIL = login_gate()
 
 # --- v3.5 look: dark navy sidebar, white cards, blue accent (design reference) ---
-CUSTOM_CSS = """
-<style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Noto+Sans+Myanmar:wght@400;500;600;700;800&display=swap');
-/* v3.24.1 Myanmar rendering (#1): the font stack must reach EVERY text-bearing
-   element, not just .stApp descendants. Root cause of the audit breakage:
-   (a) Streamlit/BaseWeb render several widgets with their own explicit fonts
-   (widget labels, radio options, select controls, uploader, alerts), and
-   dropdown menus / popovers / tooltips live in body-level portals OUTSIDE
-   .stApp, so inheritance from .stApp never reached them; (b) tight
-   line-heights (1.1-1.25) crush Myanmar stacked marks together, which reads
-   as overlapping/piled glyphs; (c) letter-spacing on table/stage headers
-   disturbs Myanmar shaping. Fixed here: enumerated selectors (no "*" font
-   selector anywhere), open line-height everywhere, letter-spacing removed
-   where Myanmar can appear. Streamlit's own icons are Material Symbols
-   ligatures (e.g. keyboard_double_arrow_right for the collapsed-sidebar
-   button) and render as literal text if their font is overridden — v3.24.1
-   broke them this way: the .stApp span rule below (specificity 0,1,1) beat
-   the icon font, and the span[class*="material-symbols"] guard never
-   matched anything (Streamlit 1.67 sets the icon font via an emotion
-   hashed class, not a material-symbols-* class). v3.24.2 restores the icon
-   font on the real identifiers (see the stIconMaterial rule below). */
-.stApp { font-family: 'IBM Plex Sans', 'Noto Sans Myanmar', 'Myanmar Text', 'Pyidaungsu', -apple-system, 'Segoe UI', sans-serif; font-synthesis: none; }
-/* v3.24.5 (#2): font-synthesis:none — if a bold face is ever missing for the
-   font in use, the browser must NOT fake bold by stroking the glyphs: faux
-   bold is what crushes Myanmar stacked/medial marks together. Real bold
-   faces exist for Noto Sans Myanmar (variable wght 100-900) and IBM Plex
-   Sans, so this changes nothing when the fonts load; it only protects the
-   fallback case. */
-.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5, .stApp h6, .stApp p,
-.stApp div, .stApp span, .stApp label, .stApp button, .stApp input,
-.stApp textarea, .stApp select, .stApp li, .stApp td, .stApp th,
-.stApp a, .stApp small, .stApp summary
-{ font-family: 'IBM Plex Sans', 'Noto Sans Myanmar', 'Myanmar Text', 'Pyidaungsu', -apple-system, 'Segoe UI', sans-serif; }
-/* Dropdown menus (Streamlit 1.67 has no BaseWeb — the old data-baseweb
-   selectors matched nothing, so the v3.24.1 menu font/line-height rules
-   were dead). The 1.67 select/multiselect menus render inside the widget
-   element, so they inherit .stApp's font; this explicit rule keeps Myanmar
-   option text on the same stack and line height. */
-[data-testid="stSelectboxVirtualDropdown"], [data-testid="stMultiSelectDropdown"],
-[data-testid="stSelectboxVirtualDropdown"] li, [data-testid="stMultiSelectDropdown"] li,
-[data-testid="stSelectboxVirtualDropdown"] div, [data-testid="stMultiSelectDropdown"] div
-{ font-family: 'IBM Plex Sans', 'Noto Sans Myanmar', 'Myanmar Text', 'Pyidaungsu', -apple-system, 'Segoe UI', sans-serif; }
-/* Myanmar script needs open line height; tight tracking breaks stacked marks. */
-[data-testid="stMarkdownContainer"] p { line-height: 1.7; }
-[data-testid="stMarkdownContainer"] li { line-height: 1.7; }
-[data-testid="stWidgetLabel"] p, [data-testid="stWidgetLabel"] label { line-height: 1.7; }
-[data-testid="stCaptionContainer"] { line-height: 1.6; }
-.stApp h1, .stApp h2, .stApp h3, .stApp h4 { line-height: 1.7; }
-/* v3.24.3 (#7): Myanmar stacking diacritics render tight in buttons and
-   labels at 1.6 — open them to 1.8 (headings 1.7 above). */
-.stApp button, .stApp label { line-height: 1.8; }
-[data-testid="stSelectboxVirtualDropdown"] li, [data-testid="stMultiSelectDropdown"] li { line-height: 1.6; }
-input::placeholder, textarea::placeholder { font-family: 'IBM Plex Sans', 'Noto Sans Myanmar', 'Myanmar Text', 'Pyidaungsu', -apple-system, 'Segoe UI', sans-serif; color: #64748B; opacity: 1; line-height: 1.6; }
-[data-testid="stSelectbox"] input::placeholder, [data-testid="stMultiSelect"] input::placeholder { color: #64748B; opacity: 1; }
-/* v3.24.2 (#5): restore the Material Symbols icon font. Streamlit 1.67
-   renders every Material icon as
-   <span data-testid="stIconMaterial" aria-hidden="true" translate="no">
-   with font-family "Material Symbols Rounded" applied by an emotion hashed
-   class (specificity 0,1,0) — the .stApp span rule above (0,1,1) overrode
-   it, so icon names rendered as literal text ("uploadUpload",
-   "_arrow_right", "keyboard_double"). These rules target the real
-   identifiers and win with !important; the class*="material-symbols" line
-   is kept only as a fallback (it never matched in 1.67). Never put the app
-   font stack on an icon span. */
-span[data-testid="stIconMaterial"],
-span[aria-hidden="true"][translate="no"],
+# Design copy: the old CUSTOM_CSS / DARK_CSS blocks (blue theme) are removed.
+# rf_design.apply_theme() draws the look. This small block keeps only
+# (a) the functional rules the old CSS carried and (b) the few component
+# classes the page bodies still print, recoloured to the black & white variables.
+LEGACY_CSS = """<style>
+/* --- functional rules kept from the old CSS ------------------------------ */
+.stApp { font-synthesis: none; }
+span[data-testid="stIconMaterial"], [data-testid="stIconMaterial"],
 span[role="img"][translate="no"] { font-family: 'Material Symbols Rounded', sans-serif !important; }
-span[class*="material-symbols"] { font-family: 'Material Symbols Outlined', 'Material Symbols Rounded', sans-serif !important; }
-:root {
-  --rf-navy: #071B3A;
-  --rf-navy-2: #0B2A52;
-  --rf-blue: #2563EB;
-  --rf-cyan: #0891B2;
-  --rf-teal: #0D9488;
-  --rf-text: #16222E;
-  --rf-muted: #5E6B78;
-  --rf-border: #D9DEE4;
-  --rf-surface: #FFFFFF;
-  /* v3.19 tokens */
-  --rf-ground: #F3F5F7;
-  --rf-ink: #16222E;
-  --rf-line: #D9DEE4;
-  --rf-accent: #0E8F7E;
-  --rf-accent-soft: #E4F2F0;
-  --rf-attn: #C26A00;
-}
-
-/* v3.24.1: flex columns must be allowed to shrink below their content width,
-   or one wide table/label forces its whole row to overflow its neighbours (#9). */
-[data-testid="stColumn"] { min-width: 0; }
-[data-testid="stVerticalBlock"] { min-width: 0; }
-[data-testid="stVerticalBlockBorderWrapper"] { min-width: 0; }
-
-/* App canvas */
-.stApp {
-  background: var(--rf-ground);
-  color: var(--rf-text);
-}
-.block-container {
-  width: 100%;
-  max-width: 1540px;
-  padding: 4.5rem clamp(1.2rem, 2.2vw, 2.25rem) 6rem;
-  /* v3.24.1: 6rem bottom padding so page content is never underneath
-     Streamlit's floating "Manage app" button (#14, #15); 4.5rem top padding
-     clears the fixed header. */
-}
-
-/* Compact sidebar: reserve more screen space for the workspace.
-   Width rules apply ONLY while expanded — an unqualified min-width: 250px
-   !important stops the sidebar collapsing (the page stays pushed right,
-   "left behind"). When collapsed, Streamlit's own rules must apply untouched.
-   v3.24.4 (#5): the `> div` width is scoped to [data-testid=
-   "stSidebarContent"] — the bare `> div` also matched the resize handle
-   (data-testid="stSidebarResizeHandle", a direct child div of the section),
-   which must stay 8px wide. Narrow widths: below Streamlit's md breakpoint
-   (768px viewport) <main> becomes position:absolute and the expanded sidebar
-   floats OVER the content by design (mobile pattern: tap outside to close,
-   auto-collapses on resize-down, starts collapsed on a fresh narrow load).
-   That is why a ~1013px window with a wide browser side panel (viewport
-   <= 768px) showed the sidebar covering the main content — it is not an
-   app rule breaking at ~1000px. At viewport >= 768px the sidebar pushes
-   content (flex row); the 900px rule below only caps its width. Do NOT
-   force push-layout below 768px — that would break phone use. */
-section[data-testid="stSidebar"][aria-expanded="true"] {
-  width: 250px !important;
-  min-width: 250px !important;
-  max-width: 250px !important;
-  background: var(--rf-surface);
-  border-right: 1px solid var(--rf-line);
-}
-section[data-testid="stSidebar"][aria-expanded="true"] > [data-testid="stSidebarContent"] {
-  width: 250px !important;
-}
-@media (min-width: 901px) {
-  section[data-testid="stSidebar"][aria-expanded="true"] {
-    width: 250px !important;
-    min-width: 250px !important;
-    max-width: 250px !important;
-  }
-}
-
-/* v3.24.1: the Streamlit header/toolbar is platform chrome, not app content.
-   Give it a solid theme background so scrolled content disappears cleanly
-   behind it instead of showing through / over a floating light bar (#7, #13).
-   Dark theme overrides this below with its own solid colour.
-   v3.24.3 (#5): the header background MUST be fully opaque with !important
-   (the 1.67 header is transparent when it has no logo/nav/toolbar content,
-   so headings sliding under it stayed half-visible); the bottom border marks
-   where content disappears, and the high z-index keeps it above page content. */
-[data-testid="stHeader"] { background: #FFFFFF !important; border-bottom: 1px solid #E2E8F0; z-index: 1000000 !important; }
-[data-testid="stToolbar"] { color: #172B4D; background: #FFFFFF !important; }
-/* v3.24.3 (#4, #6): collapse Streamlit 1.67's sidebar header. The header is
-   3.75rem tall with a 2rem logo spacer (stLogoSpacer — rendered because the
-   app sets no st.logo) plus a bottom margin, which together with the 3.5rem
-   scroll-container padding put the logo ~185px from the top. The spacer
-   serves no purpose here, so hide it; shrink the header to the collapse
-   button alone and drop its margin. The collapse button (stSidebarCollapseButton)
-   is visibility:hidden until the sidebar is hovered (verified in the 1.67
-   bundle: the jx wrapper toggles visibility on showSidebarCollapse) — force
-   it visible on load so it is always reachable.
-   v3.24.5 (#3): the Light gap above the logo is ~2x the Dark gap (~95-105px
-   vs ~48-50px) and NO theme-dependent geometry rule exists in code — every
-   gap rule is theme-independent and DARK_CSS touches no sidebar-header
-   geometry, so the cause could not be identified statically. Fix by
-   construction: pin the header row to exactly 2.5rem (fixed height,
-   overflow hidden, zero padding/margin) in BOTH theme blocks, so both
-   themes MUST render the same 40px header + 0.5rem padding = ~48px gap.
-   If the Light gap is still ~100px live, the next step is a live DOM
-   inspection of the header's children in Light mode. */
-[data-testid="stSidebarHeader"] { height: 2.5rem !important; min-height: 2.5rem !important; max-height: 2.5rem !important; padding: 0 !important; margin-bottom: 0 !important; overflow: hidden !important; justify-content: flex-end !important; }
+[data-testid="stColumn"], [data-testid="stVerticalBlock"], [data-testid="stVerticalBlockBorderWrapper"] { min-width: 0; }
 [data-testid="stLogoSpacer"] { display: none !important; }
 [data-testid="stSidebarCollapseButton"] { visibility: visible !important; opacity: 1 !important; }
-
-/* v3.24.4 (#2): the sidebar top padding is cut from 3.5rem to 0.5rem.
-   The 3.5rem was added in v3.24.1 on the belief that the fixed Streamlit
-   header overlays the top of the sidebar — verified against the 1.67 bundle
-   it does NOT (at viewport >= 768px the header lives inside the main column
-   only; below 768px the sidebar paints ABOVE the header, z-index header+1).
-   The padding was pure dead space: with the header row already collapsed to
-   2.5rem it put the logo ~160px from the top. 0.5rem keeps a small clearance
-   so the collapse button is not jammed at y=0. */
-[data-testid="stSidebar"] > div {
-  padding-top: 0.5rem !important;
-  /* v3.24.2 (#6): anchor/focus scrolling in the sidebar stops below the
-     pinned logo instead of sliding a nav item under it.
-     v3.24.4: 5rem — the stuck logo now pins at top:0 (see below), so its
-     bottom edge sits ~62px down; anchor scrolling must clear 80px. */
-  scroll-padding-top: 5rem !important;
-}
-[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {
-  padding-top: 0 !important;
-}
-/* v3.24.3 (#4): Streamlit 1.67's stSidebarUserContent adds padding-top
-   (spacing.twoXL when page nav sits above) — remove it; the logo must start
-   right below the collapsed sidebar header. */
-[data-testid="stSidebarUserContent"] { padding-top: 0 !important; }
-
-/* v3.19 light sidebar: hairline border, no gradient. The active page is marked
-   by an accent bar on its left edge. Stage entries carry the stage number;
-   the other pages of a stage are indented under it. */
-[data-testid="stSidebar"] {
-  background: var(--rf-surface);
-  border-right: 1px solid var(--rf-line);
-}
-[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .3rem; }
-[data-testid="stSidebar"] h1 {
-  font-size: 1.35rem;
-  line-height: 1.6;
-  margin-bottom: .15rem;
-}
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
-  font-size: .76rem; color: var(--rf-muted);
-}
-[data-testid="stSidebar"] .stButton > button {
-  min-height: 2.6rem; padding: .35rem .75rem; border-radius: 6px;
-  font-size: .9rem; font-weight: 500; justify-content: flex-start; gap: .6rem;
-  background: transparent; color: var(--rf-ink); border: none; box-shadow: none;
-  transform: none; line-height: 1.6; white-space: normal;
-}
-/* Streamlit centers nav content in an inner div INSIDE the button, so
-   justify-content on the button alone cannot move it (v3.13 lesson). */
-[data-testid="stSidebar"] .stButton button div { justify-content: flex-start !important; }
-[data-testid="stSidebar"] .stButton > button p { color: var(--rf-ink); text-align: left; line-height: 1.8; white-space: normal; }
-[data-testid="stSidebar"] .stButton > button:hover {
-  background: #EEF1F4; border: none; color: var(--rf-ink); transform: none;
-}
-[data-testid="stSidebar"] .stButton > button[kind="primary"],
-[data-testid="stSidebar"] .stButton > button[data-testid="stBaseButton-primary"] {
-  background: var(--rf-accent-soft); border: none; color: var(--rf-ink);
-  font-weight: 600; box-shadow: inset 3px 0 0 var(--rf-accent);
-}
-[data-testid="stSidebar"] .stButton > button[kind="primary"] p,
-[data-testid="stSidebar"] .stButton > button[data-testid="stBaseButton-primary"] p {
-  color: var(--rf-ink); font-weight: 600;
-}
-[data-testid="stSidebar"] [class*="st-key-navsub"] button {
-  padding-left: 2.3rem; font-size: .84rem;
-}
-[data-testid="stSidebar"] [class*="st-key-navsub"] button p { color: var(--rf-muted); }
-[data-testid="stSidebar"] [class*="st-key-navsub"] button[kind="primary"] p,
-[data-testid="stSidebar"] [class*="st-key-navsub"] button[data-testid="stBaseButton-primary"] p {
-  color: var(--rf-ink);
-}
-[data-testid="stSidebar"] [data-testid="stExpander"] {
-  background: transparent; border: none; border-radius: 6px;
-}
-[data-testid="stSidebar"] [data-testid="stExpander"] details summary {
-  padding-top: .45rem; padding-bottom: .45rem;
-}
-[data-testid="stSidebar"] hr { border-color: var(--rf-line); }
-
-/* Sidebar top block stays visible (v3.21 logo pin; v3.24: only the logo is
-   pinned — the old current-project label it used to pin below is gone).
-   DECISION (b), user-chosen: the logo STAYS pinned, with a SOLID OPAQUE
-   backing so scrolling content can neither show through it nor cover it.
-   v3.24.4 — REGRESSION in v3.24.3: the logo was NOT pinned at all (it
-   scrolled off the top entirely). Root cause, verified against the 1.67 DOM:
-   the v3.24.3 selector used `stSidebarUserContent > stVerticalBlock`, but
-   the sidebar's children are wrapped in a plain <div> (no testid) BETWEEN
-   them — real DOM: stSidebarUserContent > div > stVerticalBlock >
-   div[data-testid="stElementContainer"] (logo). The `>` combinator matched
-   NOTHING, so the rule was dead. The fix uses a descendant combinator
-   through that wrapper, and targets the logo's element container directly
-   with :has(.rf-logo) — no reliance on child order, no way to match the
-   wrong element. Sticky top is 0 (not 3.75rem): the main header does not
-   cover the sidebar (it lives in the main column at viewport >= 768px, and
-   below 768px the sidebar paints ABOVE it, z-index header+1), so the logo
-   pins at the very top — the user's "keep pinned at top". The wrapper gets
-   an opaque sidebar-coloured background (!important) plus z-index 20, and
-   the .rf-logo element itself gets the same solid background as a second
-   layer (dark: #0F172A via DARK_CSS). At rest nothing is hidden; while
-   scrolling, nav items pass behind the opaque logo — the intended pinned
-   behaviour. The nested-block rule after this one still un-sticks anything
-   inside columns, so the "English" / "🌙 Dark" buttons can never become
-   sticky and paint over the logo again (v3.24.2 root cause). */
-[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] [data-testid="stVerticalBlock"] > div[data-testid="stElementContainer"]:has(.rf-logo) {
-  position: sticky !important; top: 0; z-index: 20; background: var(--rf-surface) !important;
-  border-bottom: 1px solid var(--rf-line); padding-bottom: .15rem;
-}
-/* Never let a button inside a sidebar column become sticky (see above). */
-[data-testid="stSidebar"] [data-testid="stVerticalBlock"] [data-testid="stVerticalBlock"] > div {
-  position: static !important;
-}
-
-/* v3.24: the current-project label is gone (project shows in the stage
-   header and the top bar instead) — its styles were removed with it. */
-
-/* Log out was cramped against the user card — give it room to breathe. */
-[data-testid="stSidebar"] [class*="st-key-logout_btn"] { margin-top: .8rem; }
-[data-testid="stSidebar"] [class*="st-key-logout_btn"] button {
-  padding-top: .55rem; padding-bottom: .55rem; margin-bottom: .4rem;
-}
-
-/* Sidebar logo + user card */
-/* v3.24.3 (logo decision b): the logo element itself carries the same solid
-   opaque sidebar background as its sticky wrapper, so the logo text can
-   never be covered by scrolling content even if the wrapper rule is missed. */
-.rf-logo { display: flex; align-items: center; gap: 10px; padding: 0 4px 14px; background: var(--rf-surface); }
-.rf-logo-tx { color: var(--rf-ink); font-size: 19px; font-weight: 700; line-height: 1.5; }
-.rf-logo-sub { color: var(--rf-muted); font-size: 11px; margin-top: 2px; }
-.rf-user { display: flex; align-items: center; gap: 10px; padding: 12px 10px 4px; margin-top: 8px; border-top: 1px solid var(--rf-line); }
-.rf-user-av { width: 34px; height: 34px; border-radius: 50%; background: var(--rf-accent); color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 15px; flex-shrink: 0; }
-.rf-user-nm { color: var(--rf-ink); font-weight: 600; font-size: 14px; line-height: 1.6; }
-.rf-user-rl { color: var(--rf-muted); font-size: 12px; line-height: 1.6; }
-
-/* Typography and section headings */
-h1, h2, h3 { color: var(--rf-ink); letter-spacing: 0; }
-/* v3.24.1: headings must never slide under the fixed Streamlit header (#13).
-   v3.24.3 (#5): 6rem — the header is 3.75rem tall, so anchor-scrolled
-   headings stop 36px clear of it.
-   v3.24.4 (#3): scroll-padding belongs on the REAL scroll container.
-   The main pane (<main>, data-testid="stMain") is the element with
-   overflow:auto and height:100dvh — the document itself never scrolls, so
-   the old `html { scroll-padding-top }` alone did nothing for anchor jumps.
-   The scroll-to-top-on-page-change itself is done in Python (a gated
-   st.html script just before the page dispatch) — the v3.24.3 note claiming
-   st.html strips <script> was WRONG for 1.67: the Python API exposes
-   st.html(body, unsafe_allow_javascript=True) (html.py:52) and the
-   frontend Html chunk re-creates <script> elements so they run in the main
-   document (not iframed). No native-navigation refactor was needed.
-   v3.24.5 (#1b): free manual scrolling can still stop with content
-   half-under the fixed toolbar — scroll-padding/scroll-margin only affect
-   anchor jumps, not free scroll stops. The CSS mechanism for scroll stops
-   is scroll-snap: `y proximity` on the real scroll container + `start`
-   alignment on headings, the stage card, radio rows and stat cards. With
-   proximity (not mandatory) the snap only engages when the stop is already
-   near a snap point, so normal scrolling feels unchanged; a heading/radio/
-   card that would rest half-under the toolbar instead settles with its top
-   6rem below the viewport top (scroll-padding), i.e. just below the 60px
-   toolbar. If the user dislikes the feel, delete the two scroll-snap lines
-   below — everything else still works.
-   v3.24.5 (#1a): main vertical-block gap 1rem -> 0.65rem. The stage pages
-   stack search bar + stage card + two radio rows + step title; at 743px
-   viewport the title sat half below the fold. Together with the compacted
-   stage card above this reclaims ~35px so the title fits in the first
-   viewport. 0.65rem is still generous spacing everywhere else. */
-h1, h2, h3, .rf-sh, [data-testid="stRadio"], .rf-metric { scroll-margin-top: 6rem; }
-html { scroll-padding-top: 6rem; }
-[data-testid="stMain"] { scroll-padding-top: 6rem; scroll-snap-type: y proximity; }
-h1, h2, h3, .rf-sh, [data-testid="stRadio"], .rf-metric { scroll-snap-align: start; }
-[data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] { gap: 0.65rem; }
-h1 { font-weight: 600; }
-h2, h3 { font-weight: 600; }
-[data-testid="stCaptionContainer"] { color: var(--rf-muted); }
-
-/* Hero banner — light blue-to-cyan gradient */
-.rf-hero {
-  position: relative; overflow: hidden;
-  background: linear-gradient(115deg, #EAF3FF 0%, #DDF3F8 55%, #D9F5EF 100%);
-  border: 1px solid #D5E5F7; border-radius: 18px;
-  padding: 20px 26px; margin: 4px 0 16px;
-  box-shadow: 0 10px 28px rgba(16,38,74,.08);
-}
-.rf-hero:after {
-  content: ""; position: absolute; width: 300px; height: 300px; right: -70px; top: -170px;
-  border-radius: 50%; background: radial-gradient(circle, rgba(24,198,217,.22), rgba(24,198,217,0) 68%);
-  pointer-events: none;
-}
-.rf-hero h1 { color: #10264A; font-size: clamp(24px, 2.6vw, 34px); margin: 0 0 6px; font-weight: 800; line-height: 1.6; overflow-wrap: anywhere; }
-.rf-hero h1 span.b { color: #2563EB; }
-.rf-hero h1 span.t { color: #0D9488; }
-.rf-hero p { color: #475569; font-size: 16px; margin: 0; max-width: 760px; line-height: 1.7; }
-
-/* Dashboard: one clear project heading, one next action, one workflow map. */
-.rf-home-head { display: flex; align-items: center; justify-content: space-between; gap: 18px;
-  background: linear-gradient(115deg, #FFFFFF 0%, #F4F8FF 62%, #F0FBF8 100%);
-  border: 1px solid var(--rf-border); border-radius: 18px; padding: 22px 26px; margin: 4px 0 8px;
-  box-shadow: 0 8px 24px rgba(16,38,74,.05); }
-.rf-home-head h1 { color: var(--rf-ink); font-size: clamp(24px, 2.4vw, 32px); font-weight: 750; line-height: 1.35; margin: 2px 0 4px; overflow-wrap: anywhere; }
-.rf-home-head p { color: var(--rf-muted); font-size: 14px; line-height: 1.6; margin: 0; }
-.rf-home-eyebrow { color: var(--rf-accent); font-size: 11px; font-weight: 800; letter-spacing: .08em; line-height: 1.5; }
-.rf-next-step { min-height: 88px; display: flex; flex-direction: column; justify-content: center; gap: 3px;
-  border-left: 3px solid var(--rf-accent); border-radius: 0 12px 12px 0; background: var(--rf-accent-soft); padding: 10px 16px; }
-.rf-next-step strong { color: var(--rf-ink); font-size: 18px; line-height: 1.5; }
-.rf-next-step span { color: var(--rf-muted); font-size: 13px; line-height: 1.5; }
-.rf-home-stage { min-height: 112px; display: flex; align-items: flex-start; gap: 10px;
-  border: 1px solid var(--rf-border); border-radius: 14px; background: var(--rf-surface); padding: 13px 11px;
-  box-shadow: 0 4px 14px rgba(16,38,74,.04); }
-.rf-home-stage.active { border-color: var(--rf-accent); box-shadow: 0 0 0 2px rgba(37,99,235,.10); }
+h1, h2, h3, [data-testid="stRadio"] { scroll-margin-top: 6rem; }
+html, [data-testid="stMain"] { scroll-padding-top: 6rem; }
+/* Myanmar script needs open line height (same values as before). */
+[data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li { line-height: 1.7; }
+[data-testid="stWidgetLabel"] p, [data-testid="stWidgetLabel"] label { line-height: 1.7; }
+.stApp h1, .stApp h2, .stApp h3, .stApp h4 { line-height: 1.6; }
+.stApp button, .stApp label { line-height: 1.8; }
+/* wide pages (tables, reports) may use the full width */
+.block-container { max-width: 1320px; }
+/* --- stage line above a stage page ---------------------------------------- */
+.rf-stage-line { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin: .6rem 0 .4rem;
+  color: var(--rfd-text2); font-size: .98rem; line-height: 1.7; }
+.rf-stage-line b { color: var(--rfd-text); font-weight: 700; }
+.rf-stage-line .rf-pill { background: var(--rfd-chip); color: var(--rfd-text); border-radius: 999px;
+  padding: .1rem .75rem; font-size: .85rem; font-weight: 600; }
+.rf-stage-line .rf-pill.done { background: var(--rfd-ink); color: var(--rfd-on-ink); }
+.st-key-rf_stagebar .rf-steps { margin: .2rem 0 .6rem; }
+.st-key-rf_stagebar .rf-step-label { font-size: .95rem; }
+/* --- dashboard stage cards (inside the "Stages" expander) ----------------- */
+.rf-home-stage { min-height: 96px; display: flex; align-items: flex-start; gap: 10px; background: var(--rfd-card);
+  border: 1px solid var(--rfd-line); border-radius: 14px; padding: 12px; }
+.rf-home-stage.active { border-color: var(--rfd-ink); box-shadow: 0 0 0 1px var(--rfd-ink); }
 .rf-home-stage-no { width: 30px; height: 30px; flex: 0 0 30px; display: flex; align-items: center; justify-content: center;
-  border-radius: 10px; background: var(--rf-accent-soft); color: var(--rf-accent); font-size: 11px; font-weight: 800; }
-.rf-home-stage-copy { display: flex; min-width: 0; flex-direction: column; gap: 8px; }
-.rf-home-stage-copy strong { color: var(--rf-ink); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-.rf-home-status { font-size: 11px; line-height: 1.5; font-weight: 700; }
-.rf-home-status.done { color: #0E7A5F; }
-.rf-home-status.wip { color: var(--rf-accent); }
-.rf-home-status.todo { color: var(--rf-muted); }
-div[data-testid="stHorizontalBlock"]:has(.rf-home-stage) { gap: .65rem; }
-
-/* Modern metric cards */
-.rf-metric { position: relative; overflow: hidden; background: #FFFFFF; border: 1px solid var(--rf-border); border-radius: 16px; padding: 18px; box-shadow: 0 5px 18px rgba(16,38,74,.06); }
-.rf-metric:before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, #2563EB, #0891B2, #0D9488); }
-.rf-metric-ico { width: 40px; height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 20px; margin-bottom: 10px; }
-.rf-metric-label { color: #64748B; font-size: 13px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
-.rf-metric-value { color: #10264A; font-size: 30px; font-weight: 800; line-height: 1.4; }
-
-/* Workflow cards and progress ring */
-.rf-step {
-  background: linear-gradient(160deg, #FFFFFF 0%, #F8FAFF 100%);
-  border: 1px solid #E5E9F7; border-radius: 15px; padding: 14px 10px;
-  text-align: center;
-  box-shadow: 0 5px 16px rgba(16,38,74,.05);
-  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
-}
-/* v3.21: per-stage sub-items under each workflow card, so stages 3 and 4
-   no longer look alike. */
-.rf-step .subs { text-align: left; margin-top: 8px; border-top: 1px solid #EEF2F8; padding-top: 8px; }
-.rf-step .sub { color: #475569; font-size: 11px; line-height: 1.6; white-space: normal; overflow-wrap: anywhere; }
-.rf-step .sub .ok { color: #0E7A5F; font-weight: 700; }
-.rf-step .sub .no { color: #94A3B8; }
-.rf-step .sub .cm { color: #94A3B8; }
-.rf-step .sub i { color: #94A3B8; font-style: normal; }
-.rf-step:hover { transform: translateY(-3px); border-color: #BFD9F2; box-shadow: 0 10px 24px rgba(18,100,197,.12); }
-.rf-step .ico { width: 52px; height: 52px; border-radius: 50%; margin: 0 auto 8px; display: flex; align-items: center; justify-content: center; font-size: 24px; }
-.rf-step .nm { font-weight: 700; color: #10264A; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
-.rf-step .ds { color: #64748B; font-size: 11px; margin-top: 5px; line-height: 1.6; overflow-wrap: anywhere; }
-.rf-step .st { color: #2563EB; font-size: 12px; font-weight: 700; margin-top: 8px; }
-.rf-ring {
-  width: 104px; height: 104px; border-radius: 50%; margin: 12px auto;
-  background: conic-gradient(from 220deg, #2563EB calc(var(--p)*1%), #0891B2 0, #E9ECF7 0);
-  display: flex; align-items: center; justify-content: center; position: relative;
-  box-shadow: 0 8px 22px rgba(18,100,197,.12);
-}
-.rf-ring:before { content: ""; position: absolute; width: 78px; height: 78px; border-radius: 50%; background: #FFFFFF; }
-.rf-ring span { position: relative; z-index: 1; font-size: 22px; font-weight: 800; color: #10264A; }
-
-/* Recent activity table with status badges */
-/* v3.24.2 (#7): table-layout fixed + overflow-wrap anywhere squeezed the
-   table at 1341px and broke headers/cells mid-word ("Dat e & Tim e").
-   Cells are now nowrap and the table scrolls horizontally inside its own
-   wrapper instead of squeezing — the wrapper's overflow-x already handles it.
-   v3.24.3 (#3): the nowrap fix kept the Status column cut off at the right
-   edge (only a green sliver of the "Completed" pill showed, behind the
-   table's own horizontal scrollbar). The table's natural width (~690px) is
-   far wider than its ~440px column, so scrolling was unavoidable. Now the
-   table is fixed-layout at 100% of its container: Date/Activity/Status wrap
-   at WORD boundaries only (never mid-word), the long File name truncates
-   with an ellipsis (full name on hover via the title attribute), and the
-   Status column gets a guaranteed 20% so the whole pill always fits — no
-   horizontal scrolling at 1341px. */
+  border-radius: 50%; background: var(--rfd-chip); color: var(--rfd-text); font-size: 12px; font-weight: 700; }
+.rf-home-stage.active .rf-home-stage-no { background: var(--rfd-ink); color: var(--rfd-on-ink); }
+.rf-home-stage-copy { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
+.rf-home-stage-copy strong { color: var(--rfd-text); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.rf-home-status { font-size: 12px; line-height: 1.6; font-weight: 600; color: var(--rfd-text2); }
+.rf-home-status.done { color: var(--rfd-text); font-weight: 700; }
+/* --- recent-activity table and badge -------------------------------------- */
 .rf-table-wrap { overflow-x: auto; }
 .rf-table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
 .rf-table th:nth-child(1), .rf-table td:nth-child(1) { width: 26%; }
 .rf-table th:nth-child(2), .rf-table td:nth-child(2) { width: 30%; }
 .rf-table th:nth-child(3), .rf-table td:nth-child(3) { width: 24%; }
 .rf-table th:nth-child(4), .rf-table td:nth-child(4) { width: 20%; }
-.rf-table th { text-align: left; color: #64748B; font-size: 12px; font-weight: 700; letter-spacing: 0; padding: 10px 8px; border-bottom: 1px solid var(--rf-border); line-height: 1.6; white-space: normal; overflow-wrap: normal; word-break: normal; overflow: hidden; }
-.rf-table td { padding: 8px; border-bottom: 1px solid #EEF2F8; color: #10264A; vertical-align: middle; line-height: 1.6; white-space: normal; overflow-wrap: normal; word-break: normal; overflow: hidden; }
+.rf-table th { text-align: left; color: var(--rfd-text2); font-size: 12px; font-weight: 700; padding: 10px 8px;
+  border-bottom: 1px solid var(--rfd-line2); line-height: 1.6; overflow: hidden; }
+.rf-table td { padding: 8px; border-bottom: 1px solid var(--rfd-line); color: var(--rfd-text); vertical-align: middle;
+  line-height: 1.6; overflow: hidden; }
 .rf-table td:nth-child(2) { white-space: nowrap; text-overflow: ellipsis; }
 .rf-table tr:last-child td { border-bottom: none; }
-.rf-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #E2F5EE; color: #0E7A5F; white-space: nowrap; }
-/* v3.24.2 (#7) safety net: on narrow screens the Dashboard bottom row
-   (Recent Activity + Quick Actions + System Status) stacks vertically
-   instead of squeezing its three cards side by side. */
-@media (max-width: 1200px) {
-  [data-testid="stHorizontalBlock"]:has(.rf-table-wrap) { flex-wrap: wrap !important; }
-  [data-testid="stHorizontalBlock"]:has(.rf-table-wrap) > [data-testid="stColumn"] { flex: 1 1 100% !important; min-width: 0 !important; }
-}
-
-/* Guide + system architecture */
-.rf-guide { background: #FFFFFF; border: 1px solid var(--rf-border); border-radius: 16px; padding: 20px 22px; box-shadow: 0 5px 18px rgba(16,38,74,.05); margin: 0 0 16px; }
-.rf-arch { background: #F4F8FF; border: 1px solid var(--rf-border); border-radius: 12px; padding: 14px 16px; text-align: center; font-weight: 700; color: #10264A; }
-.rf-arch small { display: block; font-weight: 500; color: #64748B; font-size: 12px; margin-top: 2px; }
-.rf-arch-arrow { text-align: center; color: #94A3B8; font-size: 18px; line-height: 1.6; padding: 2px 0; }
-
-/* Buttons and form controls */
-.stButton > button, .stDownloadButton > button, [data-testid="stLinkButton"] a {
-  border-radius: 6px; border: 1px solid var(--rf-line); font-weight: 600; font-size: 14px;
-  transition: background .15s ease, border-color .15s ease; box-shadow: none;
-  line-height: 1.6; white-space: normal; height: auto; min-height: 2.5rem;
-}
-/* v3.24.1: Streamlit truncates long button labels with an ellipsis — let
-   labels (incl. Myanmar) wrap instead of "▶ Start Ne…" (#10).
-   v3.24.2 (#7): overflow-wrap anywhere broke labels MID-WORD in narrow
-   columns ("Uplo ad Files", "Creat e") — wrap at word boundaries only. */
-.stButton > button p, .stDownloadButton > button p { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; line-height: 1.6; overflow-wrap: normal; word-break: normal; }
-/* v3.24.1: horizontal radio option bars (Stage 4/5 section + step bars) must
-   wrap instead of crushing long Myanmar labels (#3). */
-[data-testid="stRadio"] div[role="radiogroup"] { flex-wrap: wrap; }
-.stButton > button[kind="primary"] {
-  color: #FFFFFF; border: 0; background: var(--rf-accent); box-shadow: none;
-}
-.stButton > button[kind="primary"] p { color: #FFFFFF; }
-.stButton > button[kind="primary"]:hover { background: #1D4ED8; }
-.stButton > button:hover, .stDownloadButton > button:hover { border-color: var(--rf-accent); }
-[data-testid="stTextInput"] input, [data-testid="stTextArea"] textarea,
-[data-testid="stSelectbox"] div:has(> input), [data-testid="stMultiSelect"] div:has(> input),
-[data-testid="stNumberInput"] input {
-  border-radius: 6px; border-color: var(--rf-line); background: #FFFFFF;
-}
-[data-testid="stFileUploader"] section {
-  border: 1.5px dashed #B6C2CC; border-radius: 8px; background: #FFFFFF;
-}
-
-/* Tables, tabs, expanders, alerts */
-[data-testid="stDataFrame"] { border: 1px solid var(--rf-line); border-radius: 8px; overflow: hidden; }
-[data-testid="stTabs"] button[role="tab"] { font-weight: 600; }
-[data-testid="stTabs"] button[aria-selected="true"] { color: var(--rf-accent); }
-[data-testid="stExpander"] { border: 1px solid var(--rf-line); border-radius: 8px; background: #FFFFFF; }
-[data-testid="stAlertContainer"] { border-radius: 8px; }
-hr { border-color: var(--rf-line); }
-
-/* v3.23 stage header: stage number + name + project + status badge. */
-.rf-sh { display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  background: #FFFFFF; border: 1px solid var(--rf-line); border-left: 4px solid var(--rf-accent);
-  border-radius: 10px; padding: 8px 18px; margin: 0 0 6px; }
-/* v3.24.5 (#1a): stage card compacted (padding 12px->8px, margin 10px->6px)
-   so the step title below the Section/Step radio rows fits in the first
-   viewport at 743px height instead of sitting half below the fold. */
-.rf-sh-k { color: var(--rf-muted); font-size: 12px; font-weight: 600; letter-spacing: 0; line-height: 1.6; }
-.rf-sh-t { color: var(--rf-ink); font-size: 20px; font-weight: 700; line-height: 1.7; overflow-wrap: anywhere; }
-.rf-sh-p { color: var(--rf-muted); font-size: 13px; line-height: 1.6; }
-.rf-sh-b { padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
-.rf-sh-b.done { background: #E2F5EE; color: #0E7A5F; }
-.rf-sh-b.wip { background: #FFF1DD; color: #C26A00; }
-.rf-sh-b.todo { background: #EEF1F4; color: #5E6B78; }
-
-/* v3.24 top bar chips (project + user) + KPI/workflow flex rows + status pills. */
-.rf-chip { background: var(--rf-surface); border: 1px solid var(--rf-line); border-radius: 999px; padding: 9px 14px; font-size: 13px; font-weight: 600; color: var(--rf-ink); white-space: normal; text-align: center; margin-top: 2px; overflow-wrap: anywhere; line-height: 1.6; }
-.rf-kpirow { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-.rf-kpirow .rf-metric { flex: 1 1 200px; min-width: 0; }
-.rf-flow { display: flex; gap: 6px; align-items: stretch; flex-wrap: wrap; margin-bottom: 8px; min-width: 0; }
-.rf-flow .rf-step { flex: 1 1 150px; min-width: 140px; }
-.rf-flow-arrow { flex: 0 0 10px; align-self: center; text-align: center; color: #94A3B8; font-size: 18px; }
-.rf-pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
-.pill-done { background: #E2F5EE; color: #0E7A5F; }
-.pill-wip { background: #DBEAFE; color: #1D4ED8; }
-.pill-todo { background: #EEF1F4; color: #5E6B78; }
-.rf-current { display: inline-block; background: #DBEAFE; color: #1D4ED8; border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 700; margin-bottom: 10px; }
-
-@media (max-width: 1100px) {
-  /* v3.24.1 (#11): under 1100px the arrows eat the width — drop them and let
-     the workflow cards wrap two-per-row instead of clipping. */
-  .rf-flow-arrow { display: none; }
-  .rf-flow .rf-step { flex: 1 1 220px; }
-}
+.rf-badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  background: var(--rfd-chip); color: var(--rfd-text); white-space: nowrap; }
+.rf-side-user { color: var(--rfd-text2); font-size: .9rem; line-height: 1.7; margin: .2rem 0 .4rem; }
 @media (max-width: 900px) {
-  section[data-testid="stSidebar"][aria-expanded="true"],
-  section[data-testid="stSidebar"][aria-expanded="true"] > [data-testid="stSidebarContent"] {
-    width: min(82vw, 280px) !important;
-    min-width: min(82vw, 280px) !important;
-    max-width: min(82vw, 280px) !important;
-  }
-  .block-container { padding: 4.5rem 1rem 6rem; }
-  .rf-hero { padding: 23px 20px; }
-  .rf-step { min-height: 132px; }
   div[data-testid="stHorizontalBlock"]:has(.rf-home-stage) { flex-wrap: wrap !important; }
   div[data-testid="stHorizontalBlock"]:has(.rf-home-stage) > [data-testid="stColumn"] { flex: 1 1 30% !important; min-width: 145px !important; }
+  [data-testid="stHorizontalBlock"]:has(.rf-table-wrap) { flex-wrap: wrap !important; }
+}
+@media (max-width: 640px) {
+  .st-key-rf_stagebar .rf-step-label { font-size: .78rem; }
 }
 </style>
 """
@@ -7387,209 +7040,10 @@ THEMES = {
 _THEME_NAME = st.session_state.get("theme", "light")
 _THEME = THEMES.get(_THEME_NAME, THEMES["light"])
 
-# Dark Mode overrides — applied after CUSTOM_CSS when theme == dark. The
-# :root variables are redefined by the theme block below; these rules cover
-# the component colours that CUSTOM_CSS hardcodes instead of variables.
-# v3.24.1: Streamlit itself still runs its LIGHT theme (this app fakes dark
-# mode with CSS), so every native widget defaults to dark text on a white
-# control. Each widget family gets an explicit dark override below (#2-#8,
-# #12). Dataframes and charts keep Streamlit's styling where CSS cannot
-# reach them — noted as a limitation, not faked.
-DARK_CSS = """<style>
-.stApp { background: #0B1220; color: #F8FAFC; }
-section[data-testid="stSidebar"][aria-expanded="true"] { background: #0F172A; border-right-color: #334155; }
-[data-testid="stSidebar"] { background: #0F172A; border-right-color: #334155; }
-/* v3.24.5 (#3): pin the sidebar header row to exactly 2.5rem in Dark too,
-   so both theme blocks render the same ~48px gap above the logo. */
-[data-testid="stSidebarHeader"] { height: 2.5rem !important; min-height: 2.5rem !important; max-height: 2.5rem !important; padding: 0 !important; margin-bottom: 0 !important; overflow: hidden !important; }
-[data-testid="stSidebar"] .stButton > button:hover { background: #1E293B; }
-[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] [data-testid="stVerticalBlock"] > div[data-testid="stElementContainer"]:has(.rf-logo) { background: #0F172A !important; }
-.rf-logo { background: #0F172A !important; }
-.rf-hero { background: linear-gradient(115deg, #0F1B33 0%, #12233F 55%, #0F2A33 100%); border-color: #1E293B; }
-.rf-hero h1 { color: #F8FAFC; }
-.rf-hero p { color: #CBD5E1; }
-.rf-home-head { background: linear-gradient(115deg, #111827 0%, #17243B 62%, #122A2C 100%); border-color: #334155; }
-.rf-home-head h1, .rf-next-step strong { color: #F8FAFC; }
-.rf-home-head p, .rf-next-step span { color: #CBD5E1; }
-.rf-next-step { background: #1E293B; }
-.rf-home-stage { background: #111827; border-color: #334155; }
-.rf-home-stage.active { border-color: #3B82F6; box-shadow: 0 0 0 2px rgba(59,130,246,.18); }
-.rf-home-stage-no { background: #1E293B; color: #93C5FD; }
-.rf-home-stage-copy strong { color: #F8FAFC; }
-.rf-home-status.done { color: #6EE7B7; }
-.rf-home-status.wip { color: #93C5FD; }
-.rf-home-status.todo { color: #94A3B8; }
-.rf-metric { background: #1E293B; border-color: #334155; }
-.rf-metric-label { color: #CBD5E1; }
-.rf-metric-value { color: #F8FAFC; }
-.rf-step { background: linear-gradient(160deg, #1E293B 0%, #16213A 100%); border-color: #334155; }
-.rf-step .nm { color: #F8FAFC; }
-.rf-step .ds { color: #CBD5E1; }
-.rf-step .subs { border-top-color: #334155; }
-.rf-step .sub { color: #CBD5E1; }
-.rf-step .sub .no, .rf-step .sub .cm, .rf-step .sub i { color: #94A3B8; }
-.rf-step .sub .ok { color: #34D399; }
-.rf-step:hover { border-color: #3B82F6; }
-.rf-ring:before { background: #111827; }
-.rf-ring span { color: #F8FAFC; }
-.rf-sh { background: #1E293B; border-color: #334155; }
-.rf-sh-t { color: #F8FAFC; }
-.rf-sh-p, .rf-sh-k { color: #CBD5E1; }
-.rf-sh-b.done { background: #064E3B; color: #6EE7B7; }
-.rf-sh-b.wip { background: #451A03; color: #FDBA74; }
-.rf-sh-b.todo { background: #1E293B; color: #94A3B8; }
-.pill-done { background: #064E3B; color: #6EE7B7; }
-.pill-wip { background: #1E3A8A; color: #93C5FD; }
-.pill-todo { background: #1E293B; color: #94A3B8; }
-.rf-current { background: #1E3A8A; color: #93C5FD; }
-.rf-table th { color: #94A3B8; border-bottom-color: #334155; }
-.rf-table td { color: #F8FAFC; border-bottom-color: #1E293B; }
-.rf-badge { background: #064E3B; color: #6EE7B7; }
-.rf-guide { background: #1E293B; border-color: #334155; }
-.rf-arch { background: #0F172A; border-color: #334155; color: #F8FAFC; }
-.rf-arch small { color: #94A3B8; }
-.stButton > button, .stDownloadButton > button, [data-testid="stLinkButton"] a { background: #1E293B; color: #F8FAFC; border-color: #334155; }
-.stButton > button[kind="primary"] { background: #2563EB; color: #FFFFFF; }
-.stButton > button[kind="primary"]:hover { background: #1D4ED8; }
-[data-testid="stTextInput"] input, [data-testid="stTextArea"] textarea, [data-testid="stSelectbox"] div:has(> input), [data-testid="stMultiSelect"] div:has(> input), [data-testid="stNumberInput"] input { background: #0F172A; color: #F8FAFC; border-color: #334155; }
-/* v3.24.2 (#1): dropdown menus in Dark — Streamlit 1.67 has no BaseWeb, so
-   the old div[data-baseweb="menu"] rules matched nothing and menus stayed
-   white. Real testids: stSelectboxVirtualDropdown / stMultiSelectDropdown. */
-[data-testid="stSelectboxVirtualDropdown"], [data-testid="stMultiSelectDropdown"] { background: #1E293B; border: 1px solid #334155; }
-[data-testid="stSelectboxVirtualDropdown"] li, [data-testid="stMultiSelectDropdown"] li { color: #F8FAFC; }
-[data-testid="stFileUploader"] section { background: #0F172A; border-color: #475569; }
-[data-testid="stExpander"] { background: #1E293B; border-color: #334155; }
-[data-testid="stDataFrame"] { border-color: #334155; }
-[data-testid="stCodeBlock"] { background: #0F172A; }
-[data-testid="stCodeBlock"] code { color: #E2E8F0; }
-.rf-chip { background: #1E293B; border-color: #334155; color: #F8FAFC; }
-.rf-land { background: linear-gradient(115deg, #0F1B33 0%, #12233F 55%, #0F2A33 100%); border-color: #1E293B; }
-.rf-land h1 { color: #F8FAFC; }
-.rf-land .sub, .rf-land p { color: #CBD5E1; }
-.rf-land .stg { background: #1E293B; border-color: #334155; color: #F8FAFC; }
-.rf-land-note { color: #94A3B8; }
-/* v3.24.1 — Dark theme widget re-theming (#2-#8, #12). */
-/* Streamlit chrome: solid themed header so no white bar floats over dark
-   content or over the sidebar header when the sidebar scrolls (#7, #13).
-   v3.24.3 (#5): bottom border so the header's edge is visible against dark
-   content; the collapse button (forced visible in CUSTOM_CSS) gets a light
-   colour here — the 1.67 bundle gives its icon fadedText60 from the LIGHT
-   theme, which is faint dark-grey on the dark sidebar. */
-[data-testid="stHeader"] { background: #0F172A !important; border-bottom: 1px solid #334155; }
-[data-testid="stHeader"] button { color: #F8FAFC !important; }
-[data-testid="stHeader"] a { color: #F8FAFC !important; }
-[data-testid="stToolbar"] { color: #F8FAFC !important; background: #0F172A !important; }
-[data-testid="stSidebarCollapseButton"] { color: #CBD5E1 !important; }
-[data-testid="stSidebarCollapseButton"] span, [data-testid="stSidebarCollapseButton"] svg { color: #CBD5E1 !important; fill: #CBD5E1 !important; }
-/* Widget labels, captions and radio/checkbox option text (#2, #3).
-   v3.24.3 (#7): radio/checkbox option labels (e.g. "ခွဲခြမ်းစိတ်ဖြာမှု") get
-   line-height 1.8 so Myanmar stacking diacritics are not cramped. */
-[data-testid="stWidgetLabel"] p, [data-testid="stWidgetLabel"] label,
-[data-testid="stWidgetLabel"] div { color: #F8FAFC !important; line-height: 1.7; }
-[data-testid="stCaptionContainer"] { color: #CBD5E1 !important; }
-[data-testid="stRadio"] label p, [data-testid="stRadio"] label div,
-[data-testid="stRadio"] label span,
-[data-testid="stCheckbox"] label p, [data-testid="stCheckbox"] label div,
-[data-testid="stCheckbox"] label span { color: #F8FAFC !important; line-height: 1.8; }
-[data-testid="stRadio"] label:has(input:checked) p,
-[data-testid="stRadio"] label:has(input:checked) div { color: #FFFFFF !important; font-weight: 700; }
-[data-testid="stRadio"] input[type="radio"], [data-testid="stCheckbox"] input[type="checkbox"] { accent-color: #3B82F6; }
-/* Select / dropdown controls + their menus (#4). Streamlit 1.67 removed
-   BaseWeb entirely — every div[data-baseweb="..."] selector in v3.24.1
-   matched NOTHING, which is why fields and menus stayed white in Dark.
-   Verified against the 1.67 frontend bundle: a selectbox field is the div
-   that directly holds the <input> inside [data-testid="stSelectbox"]; a
-   multiselect field is the same inside [data-testid="stMultiSelect"]; the
-   opened menus are [data-testid="stSelectboxVirtualDropdown"] and
-   [data-testid="stMultiSelectDropdown"] (position: fixed, bg from the
-   theme). The old BaseWeb popover/tooltip/calendar/tag rules are dropped —
-   they matched nothing and the app uses no popovers. */
-[data-testid="stSelectbox"] div:has(> input),
-[data-testid="stMultiSelect"] div:has(> input) { background-color: #0F172A !important; color: #F8FAFC !important; border-color: #334155 !important; }
-[data-testid="stSelectbox"] input, [data-testid="stMultiSelect"] input { color: #F8FAFC !important; }
-[data-testid="stSelectbox"] input::placeholder, [data-testid="stMultiSelect"] input::placeholder { color: #94A3B8 !important; opacity: 1 !important; }
-[data-testid="stSelectbox"] button, [data-testid="stMultiSelect"] button { color: #F8FAFC !important; }
-[data-testid="stSelectbox"] svg, [data-testid="stMultiSelect"] svg { fill: #CBD5E1 !important; }
-/* v3.24.3 (#1): the multiselect's WHITE CHEVRON PATCH. The v3.24.2 rule
-   themed only div:has(> input) — inside a multiselect that is the TAGS
-   container, not the field itself. Verified against the 1.67 bundle
-   (Multiselect chunk): the field container is the div directly holding
-   [data-testid="stMultiSelectTagsContainer"], with backgroundColor
-   secondaryBg (white in the light theme Streamlit runs) and the "Open"
-   button (aria-label="Open", transparent background) sitting on it at the
-   right end — so the tags area went dark while the strip behind the chevron
-   stayed white. Theme the field container itself dark, and keep the Open
-   button transparent with a light chevron so the patch disappears. */
-[data-testid="stMultiSelect"] div:has(> [data-testid="stMultiSelectTagsContainer"]) { background-color: #0F172A !important; border-color: #334155 !important; }
-[data-testid="stMultiSelect"] button[aria-label="Open"] { background-color: transparent !important; color: #F8FAFC !important; }
-[data-testid="stMultiSelect"] button[aria-label="Open"] span { color: #F8FAFC !important; }
-[data-testid="stSelectboxVirtualDropdown"],
-[data-testid="stMultiSelectDropdown"] { background-color: #1E293B !important; border: 1px solid #334155 !important; }
-[data-testid="stSelectboxVirtualDropdown"] ul, [data-testid="stMultiSelectDropdown"] ul,
-[data-testid="stSelectboxVirtualDropdown"] li, [data-testid="stMultiSelectDropdown"] li,
-[data-testid="stSelectboxVirtualDropdown"] div, [data-testid="stMultiSelectDropdown"] div { color: #F8FAFC !important; background-color: #1E293B !important; }
-[data-testid="stSelectboxVirtualDropdown"] li:hover, [data-testid="stSelectboxVirtualDropdown"] li[aria-selected="true"],
-[data-testid="stMultiSelectDropdown"] li:hover, [data-testid="stMultiSelectDropdown"] li[aria-selected="true"] { background-color: #334155 !important; }
-[data-testid="stSelectboxVirtualDropdown"] [data-hovered], [data-testid="stMultiSelectDropdown"] [data-hovered],
-[data-testid="stSelectboxVirtualDropdown"] [data-focused], [data-testid="stMultiSelectDropdown"] [data-focused] { background-color: #334155 !important; }
-/* Search + all text placeholders (#8). */
-input::placeholder, textarea::placeholder { color: #94A3B8 !important; opacity: 1 !important; }
-/* File uploader: Browse button + dropzone text + size caption (#5). */
-[data-testid="stFileUploader"] section { background: #0F172A !important; border-color: #475569 !important; color: #F8FAFC !important; }
-[data-testid="stFileUploader"] section p, [data-testid="stFileUploader"] section span,
-[data-testid="stFileUploader"] section small, [data-testid="stFileUploader"] section div { color: #F8FAFC !important; }
-[data-testid="stFileUploader"] section small { color: #CBD5E1 !important; }
-[data-testid="stFileUploader"] button { background: #1E293B !important; color: #F8FAFC !important; border: 1px solid #475569 !important; }
-[data-testid="stFileUploader"] button:hover { background: #334155 !important; }
-[data-testid="stFileUploader"] button p, [data-testid="stFileUploader"] button span { color: #F8FAFC !important; }
-/* Info / alert boxes (#6). Streamlit 1.67: the outer box is
-   [data-testid="stAlertContainer"] — the old [data-testid="stAlert"]
-   matched nothing, so v3.24.1 flipped the text white while the box stayed
-   white (invisible). Background AND text are themed together here. */
-[data-testid="stAlertContainer"] { background-color: #1E293B !important; border: 1px solid #334155 !important; }
-[data-testid="stAlertContainer"] > div { background-color: #1E293B !important; }
-[data-testid="stAlertContainer"] p, [data-testid="stAlertContainer"] div, [data-testid="stAlertContainer"] span, [data-testid="stAlertContainer"] li { color: #F8FAFC !important; }
-[data-testid="stAlertContainer"] a { color: #93C5FD !important; }
-[data-testid="stAlertContentInfo"], [data-testid="stAlertContentSuccess"],
-[data-testid="stAlertContentWarning"], [data-testid="stAlertContentError"] { color: #F8FAFC !important; }
-/* Audio recorder widget (#12). Streamlit 1.67: [data-testid="stAudioInput"]
-   is the OUTER wrapper — the white box is the inner container div, which
-   the old rule never reached. Theme the inner divs + the timer text.
-   NOT fixable via CSS: the waveform itself is a canvas drawn by WaveSurfer
-   with colours passed as JS props from the (light) Streamlit theme
-   (waveColor = primary, playback colour = fadedText40 on secondaryBg), so
-   its dots stay light-grey; the timer/buttons/container are themed here. */
-[data-testid="stAudioInput"] { border: 1px solid #334155 !important; border-radius: 8px; }
-[data-testid="stAudioInput"] div { background-color: #1E293B !important; }
-[data-testid="stAudioInput"] p, [data-testid="stAudioInput"] span { color: #F8FAFC !important; }
-/* v3.24.3 (#2): the TIMER WHITE RECTANGLE. The v3.24.2 rule set only the
-   timer's text colour — but the timer (stAudioInputWaveformTimeCode) is a
-   <span> with its OWN backgroundColor: secondaryBg (verified in the 1.67
-   AudioInput chunk: the ge component is i(`span`, ...) with
-   backgroundColor: e.colors.secondaryBg), and the broad div rule never
-   matched a span — so the digits went white on a white box. Theme the
-   span's background dark as well as its text. */
-[data-testid="stAudioInputWaveformTimeCode"] { color: #F8FAFC !important; background-color: #1E293B !important; }
-[data-testid="stAudioInput"] button { background-color: #334155 !important; color: #F8FAFC !important; border-color: #475569 !important; }
-[data-testid="stAudioInput"] button svg { fill: #F8FAFC !important; }
-/* Tabs, expander headers, number-input steppers, date/time inputs. */
-[data-testid="stTabs"] button[role="tab"] { color: #CBD5E1 !important; }
-[data-testid="stTabs"] button[aria-selected="true"] { color: #60A5FA !important; }
-[data-testid="stExpander"] summary p, [data-testid="stExpander"] summary div { color: #F8FAFC !important; }
-[data-testid="stNumberInput"] button { background: #1E293B !important; color: #F8FAFC !important; }
-[data-testid="stDateInput"] input, [data-testid="stTimeInput"] input { background: #0F172A !important; color: #F8FAFC !important; border-color: #334155 !important; }
-</style>
-"""
-
-st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
-# Theme variables override CUSTOM_CSS's :root (same names, later in the
-# cascade) — one place decides every surface/text/accent colour.
-_theme_root = "<style>\n:root {\n" + "\n".join(
-    f"  --rf-{_k}: {_v};" for _k, _v in _THEME.items()
-) + "\n}\n</style>"
-st.markdown(_theme_root, unsafe_allow_html=True)
-if _THEME_NAME == "dark":
-    st.markdown(DARK_CSS, unsafe_allow_html=True)
+# Design copy: one call draws the whole look; the app's own Light/Dark choice
+# (st.session_state["theme"], unchanged) picks the mode.
+rf.apply_theme(mode=_THEME_NAME)
+st.markdown(LEGACY_CSS, unsafe_allow_html=True)
 
 # v3.24.5 (#2): Myanmar diacritics — full diagnosis, verified 2026-11-16.
 # What was RULED OUT (with evidence):
@@ -7667,18 +7121,6 @@ PAGE_STAGE = {
 if "page" not in st.session_state:
     st.session_state["page"] = "Dashboard"
 
-st.sidebar.markdown(
-    '<div class="rf-logo">'
-    '<svg width="32" height="32" viewBox="0 0 32 32" fill="none">'
-    '<rect x="2" y="19" width="6" height="10" rx="2" fill="#2563EB"/>'
-    '<rect x="11" y="12" width="6" height="17" rx="2" fill="#0891B2"/>'
-    '<rect x="20" y="5" width="6" height="24" rx="2" fill="#0D9488"/>'
-    '</svg>'
-    '<div><div class="rf-logo-tx">ResearchFlow</div>'
-    '<div class="rf-logo-sub">Market Research AI</div></div></div>',
-    unsafe_allow_html=True,
-)
-
 # v3.18 language switch. The value is kept in session_state["lang"] (a plain key,
 # not a widget key) so it survives the login screen and page changes.
 # v3.24: language is chosen with two segmented buttons below (the old radio
@@ -7724,22 +7166,18 @@ if current not in projects and st.session_state.pop("_active_from_prefs", None):
     st.session_state["active_project"] = "Default"
 if current not in projects:
     projects = [current] + projects
-if "project_select_target" in st.session_state:
-    st.session_state["project_select"] = st.session_state.pop("project_select_target")
-# v3.24: the "📁 Default" label is gone — the sidebar shows ONLY the
-# "+ New project" button (the current project already shows in the stage
-# header and in the top bar). The switch dropdown still appears only when
-# more than one project exists.
+# Design copy: the project picker sits in the top bar (rf.render_topbar) instead
+# of the sidebar. The switch itself (the block right below) is unchanged.
 selected = current
-if len(projects) > 1:
-    selected = st.sidebar.selectbox(
-        T("Switch project", "Project ပြောင်းမယ်"), projects,
-        index=projects.index(current),
-        key="project_select",
-    )
-    # v3.29: the dropdown truncates long names — the full name is shown
-    # here as a caption (it wraps; no fragile CSS on the native selectbox).
-    st.sidebar.caption("📁 " + selected)
+_ps_target = st.session_state.pop("project_select_target", None)
+if _ps_target in projects:
+    selected = _ps_target
+_tb_picked = rf.render_topbar(
+    projects, current, initials="SM", key="main",
+    search_placeholder=T("Search projects, pages, or files...", "Project, စာမျက်နှာ၊ ဖိုင် ရှာပါ..."),
+)
+if selected == current and _tb_picked in projects:
+    selected = _tb_picked
 if selected != current:
     st.session_state["active_project"] = selected
     st.session_state["drive_synced"] = False
@@ -7748,40 +7186,8 @@ if selected != current:
     st.rerun()
 refresh_project_dirs(selected)
 
-# v3.21: a single visible button — it opens the New Project page, where the
-# details are entered. No collapsed expander form in the sidebar any more.
-if st.sidebar.button(T("＋ New project", "＋ Project အသစ်"), key="new_project_btn", use_container_width=True):
-    st.session_state["page"] = "New Project"
-    st.rerun()
-
-# v3.24: language + theme as segmented buttons, below the Project area,
-# above the nav. Plain session-state keys + rerun (no widget keys that could
-# go stale); both choices are saved to .ui_prefs.json so they survive a reload.
-st.sidebar.caption(T("Language", "ဘာသာစကား"))
-_lc1, _lc2 = st.sidebar.columns(2)
-with _lc1:
-    if st.button("English", key="lang_en", type="primary" if st.session_state.get("lang", "EN") == "EN" else "secondary", use_container_width=True):
-        st.session_state["lang"] = "EN"
-        _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="EN")
-        st.rerun()
-with _lc2:
-    if st.button("မြန်မာ", key="lang_mm", type="primary" if st.session_state.get("lang", "EN") == "MM" else "secondary", use_container_width=True):
-        st.session_state["lang"] = "MM"
-        _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="MM")
-        st.rerun()
-st.sidebar.caption(T("Theme", "အပြင်အဆင်"))
-_tc1, _tc2 = st.sidebar.columns(2)
-with _tc1:
-    if st.button("☀️ Light", key="theme_light", type="primary" if st.session_state.get("theme", "light") == "light" else "secondary", use_container_width=True):
-        st.session_state["theme"] = "light"
-        _update_ui_prefs(theme="light", lang=st.session_state.get("lang", "EN"))
-        st.rerun()
-with _tc2:
-    if st.button("🌙 Dark", key="theme_dark", type="primary" if st.session_state.get("theme", "light") == "dark" else "secondary", use_container_width=True):
-        st.session_state["theme"] = "dark"
-        _update_ui_prefs(theme="dark", lang=st.session_state.get("lang", "EN"))
-        st.rerun()
-
+# Design copy: "New project" is a sidebar menu item; language and theme sit in
+# the "Settings" box under the menu (same keys, same code — see below).
 _PAGE_ICONS = {
     "Dashboard": ":material/home:", "Client Brief": ":material/description:",
     "Proposal & Quotation": ":material/request_quote:",
@@ -7912,28 +7318,82 @@ def _nav_btn(label, key, active, target):
         st.rerun()
 
 
+# Design copy: line icons (rf_design) per page — sidebar, page titles, cards.
+_RF_ICONS = {
+    "Dashboard": "home", "New Project": "plus", "Prompt Library": "book",
+    "Client Brief": "brief", "Proposal & Quotation": "quote",
+    "Research Design": "checklist", "Fieldworks": "mic",
+    "Upload & Transcribe": "folder-up", "Batch Processing": "layers", "Upload & Split": "scissors",
+    "Transcripts": "transcript", "Data Cleansing": "shield-check",
+    "Market Analysis": "magnifier-chart", "Quantitative Analysis": "pie", "Insights": "bulb",
+    "Reports": "report", "Report Editor": "edit", "Presentation": "slides",
+}
+_RF_STAGE_ICONS = {1: "brief", 2: "checklist", 3: "mic", 4: "folder", 5: "magnifier-chart"}
+
+
+def _rf_stage_pages(stage_no):
+    """Pages of a stage in menu order (from _STAGE_SECTIONS; one-page stages: their home)."""
+    _secs = _STAGE_SECTIONS.get(stage_no)
+    if not _secs:
+        return [_STAGE_HOME[stage_no]]
+    return [p for _sec in _secs for p, _a, _b in _sec[2]]
+
+
 _cur_stage = PAGE_STAGE.get(st.session_state["page"])
-_nav_btn(page_label("Dashboard"), "nav_Dashboard", st.session_state["page"] == "Dashboard", "Dashboard")
-for _n in range(1, 6):
-    _nm = _STAGE_NAME_EN[_n]
-    _nav_btn(
-        f"{_n}  {T(_nm, _STAGE_MM.get(_nm))}", f"nav_stage{_n}", _cur_stage == _n,
-        st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n]),
-    )
-st.sidebar.divider()
-_nav_btn(page_label("Prompt Library"), "nav_Prompt Library", st.session_state["page"] == "Prompt Library", "Prompt Library")
+st.session_state["page"] = rf.render_sidebar(
+    [{"label": T(_STAGE_NAME_EN[_n], _STAGE_MM.get(_STAGE_NAME_EN[_n])),
+      "pages": _rf_stage_pages(_n), "icon": _RF_STAGE_ICONS[_n]} for _n in range(1, 6)],
+    st.session_state["page"],
+    page_labels={_p: page_label(_p) for _p in PAGE_STAGE},
+    page_icons=_RF_ICONS,
+    top_items=[("Dashboard", page_label("Dashboard"), "home")],
+    bottom_items=[("New Project", T("New project", "Project အသစ်"), "plus"),
+                  ("Prompt Library", page_label("Prompt Library"), "book")],
+    # a stage button reopens the last page used in that stage (as before)
+    stage_targets=[st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n]) for _n in range(1, 6)],
+)
 
 _storage_label = (
-    T("💾 Storage: Google Drive (OAuth)", "💾 သိမ်းဆည်းမှု: Google Drive (OAuth)") if DRIVE_AUTH == "oauth"
-    else T("💾 Storage: Google Drive", "💾 သိမ်းဆည်းမှု: Google Drive") if DRIVE_AUTH == "service"
-    else T("💾 Storage: Local (PC)", "💾 သိမ်းဆည်းမှု: Local (PC)")
+    T("Storage: Google Drive (OAuth)", "သိမ်းဆည်းမှု: Google Drive (OAuth)") if DRIVE_AUTH == "oauth"
+    else T("Storage: Google Drive", "သိမ်းဆည်းမှု: Google Drive") if DRIVE_AUTH == "service"
+    else T("Storage: Local (PC)", "သိမ်းဆည်းမှု: Local (PC)")
 )
-st.sidebar.caption(f"{_storage_label} · v{APP_VERSION}")
+with st.sidebar.expander(T("Settings", "ဆက်တင်"), icon=":material/settings:"):
+    # language + theme: plain session-state keys + rerun; saved to .ui_prefs.json (unchanged)
+    st.caption(T("Language", "ဘာသာစကား"))
+    _lc1, _lc2 = st.columns(2)
+    with _lc1:
+        if st.button("English", key="lang_en", type="primary" if st.session_state.get("lang", "EN") == "EN" else "secondary", use_container_width=True):
+            st.session_state["lang"] = "EN"
+            _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="EN")
+            st.rerun()
+    with _lc2:
+        if st.button("မြန်မာ", key="lang_mm", type="primary" if st.session_state.get("lang", "EN") == "MM" else "secondary", use_container_width=True):
+            st.session_state["lang"] = "MM"
+            _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="MM")
+            st.rerun()
+    st.caption(T("Theme", "အပြင်အဆင်"))
+    _tc1, _tc2 = st.columns(2)
+    with _tc1:
+        if st.button("Light", key="theme_light", type="primary" if st.session_state.get("theme", "light") == "light" else "secondary", use_container_width=True):
+            st.session_state["theme"] = "light"
+            _update_ui_prefs(theme="light", lang=st.session_state.get("lang", "EN"))
+            st.rerun()
+    with _tc2:
+        if st.button("Dark", key="theme_dark", type="primary" if st.session_state.get("theme", "light") == "dark" else "secondary", use_container_width=True):
+            st.session_state["theme"] = "dark"
+            _update_ui_prefs(theme="dark", lang=st.session_state.get("lang", "EN"))
+            st.rerun()
+    st.markdown('<div class="rf-side-user">Soe Moe · Research Team</div>', unsafe_allow_html=True)
+    st.caption(f"{_storage_label} · v{APP_VERSION}")
+    if _MY_EMAIL:
+        if st.button(T("Log out", "Log out ထွက်မယ်"), key="logout_btn"):
+            st.logout()
 
 _pending_q = [i for i in _load_sync_queue()
               if i.get("project", "Default") == st.session_state.get("active_project", "Default")]
 if _pending_q:
-    st.sidebar.warning(T(f"⏳ Sync queue: {len(_pending_q)} file(s) waiting to upload to Drive", f"⏳ Sync queue: {len(_pending_q)} ဖိုင် Drive ကို တင်ဖို့ စောင့်နေတယ်"))
+    st.sidebar.warning(T(f"Sync queue: {len(_pending_q)} file(s) waiting to upload to Drive", f"Sync queue: {len(_pending_q)} ဖိုင် Drive ကို တင်ဖို့ စောင့်နေတယ်"))
     if st.sidebar.button(T("↻ Retry upload", "↻ ပြန်တင်မယ်"), key="retry_queue"):
         _done, _left = retry_sync_queue()
         if _left:
@@ -7942,43 +7402,29 @@ if _pending_q:
             st.sidebar.success(T(f"{_done} file(s) uploaded ✓", f"{_done} ဖိုင် တင်ပြီးပြီ ✓"))
         st.rerun()
 
-st.sidebar.markdown(
-    '<div class="rf-user"><div class="rf-user-av">S</div>'
-    '<div><div class="rf-user-nm">Soe Moe</div>'
-    '<div class="rf-user-rl">Research Team</div></div></div>',
-    unsafe_allow_html=True,
-)
-
-if _MY_EMAIL:
-    if st.sidebar.button(T("Log out", "Log out ထွက်မယ်"), key="logout_btn"):
-        st.logout()
-
 page = st.session_state["page"]
 
-# v3.24 top bar: global search + current project + user. No notification
-# bell — there is no notification system, so nothing fake is shown.
-_tb_search, _tb_proj, _tb_user = st.columns([5.6, 1.8, 1.6])  # v3.24.1 (#10): wider chip columns so project/user pills are never truncated
-with _tb_search:
-    _search_q = st.text_input(
-        "Search", key="global_search", label_visibility="collapsed",
-        placeholder=T("🔍 Search projects, files, or features...", "🔍 Project, ဖိုင်၊ feature ရှာပါ..."),
-    )
-with _tb_proj:
-    st.markdown(f'<div class="rf-chip">📁 {html.escape(current)}</div>', unsafe_allow_html=True)
-with _tb_user:
-    st.markdown('<div class="rf-chip">👤 Soe Moe</div>', unsafe_allow_html=True)
+# Design copy: the top bar is drawn above (rf.render_topbar). The search text it
+# holds feeds the app's own search below, unchanged.
+_search_q = st.session_state.get("rf_tbq_main", "")
+if page in _RF_ICONS:
+    rf.title_icon(_RF_ICONS[page])
 if _search_q:
     _q = _search_q.strip().lower()
     _hits = []
     for _p in st.session_state.get("project_list", ["Default"]):
         if _q in _p.lower():
-            _hits.append((f"📁 Project: {_p}", _p, "project"))
+            _hits.append((f"Project: {_p}", _p, "project"))
+    for _pg in _RF_ICONS:
+        _pg_lab = T("New project", "Project အသစ်") if _pg == "New Project" else page_label(_pg)
+        if _q in _pg.lower() or _q in str(_pg_lab).lower() or _q in str(_PAGE_MM.get(_pg, "")).lower():
+            _hits.append((T("Page", "စာမျက်နှာ") + f": {_pg_lab}", _pg, "page"))
     _scan = ((AUDIO_DIR, "Upload & Transcribe"), (OUTPUT_DIR, "Transcripts"),
              (ANALYSIS_DIR, "Market Analysis"), (REPORTS_DIR, "Reports"))
     for _folder, _target in _scan:
         for _f in _folder.glob("*"):
             if _f.is_file() and _q in _f.name.lower():
-                _hits.append((f"📄 {_f.name}", _target, "file"))
+                _hits.append((f"{_f.name}", _target, "file"))
     if _hits:
         for _i, (_label, _target, _kind) in enumerate(_hits[:6]):
             if st.button(_label, key=f"search_hit_{_i}"):
@@ -8175,6 +7621,17 @@ if st.session_state.get("_flash_msg"):
     else:
         st.success(_fm_text)
 
+# v3.60 fix F5: name any damaged data file of this project on every page.
+_dmg_files = _damaged_notes_files()
+if _dmg_files:
+    st.error(T(
+        "Damaged data file(s) in this project: " + ", ".join(_dmg_files)
+        + ". They cannot be read, so the page shows them as empty. Saving over them is blocked. "
+        + _damaged_repair_hint(_dmg_files[0])[0],
+        "ဒီ project ထဲမှာ ပျက်နေတဲ့ data ဖိုင်: " + ", ".join(_dmg_files)
+        + "။ ဖတ်လို့မရလို့ စာမျက်နှာမှာ အလွတ်အဖြစ် ပြနေတာပါ။ အပေါ်ကနေ ထပ်သိမ်းတာကို ပိတ်ထားတယ်။ "
+        + _damaged_repair_hint(_dmg_files[0])[1]))
+
 # v3.23 stage header + section / step bars (shown on stage pages only).
 _stage_no = PAGE_STAGE.get(page)
 if _stage_no:
@@ -8182,36 +7639,25 @@ if _stage_no:
     _stg = stage_status()[_stage_no - 1]
     _sh_txt, _sh_cls = _stage_badge(_stg)
     _sh_nm = _STAGE_NAME_EN[_stage_no]
+    # Design copy: 5-step tracker (real status) + one quiet line; the page's own
+    # title follows. The section / step radio rows are gone — the sidebar lists the
+    # pages of the open stage instead.
+    with st.container(key="rf_stagebar"):
+        rf.render_progress([
+            (T(_STAGE_NAME_EN[_i + 1], _STAGE_MM.get(_STAGE_NAME_EN[_i + 1])),
+             "current" if _i + 1 == _stage_no else ("done" if _stage_badge(_s)[1] == "done" else "todo"))
+            for _i, _s in enumerate(stage_status())
+        ])
     st.markdown(
-        '<div class="rf-sh"><div><div class="rf-sh-k">' + T("Stage", "အဆင့်") + f" {_stage_no} / 5</div>"
-        '<div class="rf-sh-t">' + html.escape(T(_sh_nm, _STAGE_MM.get(_sh_nm))) + "</div>"
-        '<div class="rf-sh-p">📁 ' + html.escape(current_project()) + "</div></div>"
-        '<span class="rf-sh-b ' + _sh_cls + '">' + _sh_txt + "</span></div>",
+        '<div class="rf-stage-line"><span>' + T("Stage", "အဆင့်") + f" {_stage_no} / 5</span><b>"
+        + html.escape(T(_sh_nm, _STAGE_MM.get(_sh_nm))) + "</b>"
+        '<span class="rf-pill ' + _sh_cls + '">' + html.escape(_sh_txt.split(" ", 1)[-1]) + "</span>"
+        "<span>" + html.escape(current_project()) + "</span></div>",
         unsafe_allow_html=True,
     )
     _secs = _STAGE_SECTIONS.get(_stage_no)
     if _secs:
-        _si = _section_index(_stage_no, page)
-        if len(_secs) > 1:
-            _sec_key = f"sec_radio_{_stage_no}"
-            st.session_state[_sec_key] = _si
-            st.radio(
-                T("Section", "အပိုင်း"), list(range(len(_secs))),
-                format_func=lambda _i, _secs=_secs: T(_secs[_i][0], _secs[_i][1]),
-                horizontal=True, key=_sec_key, label_visibility="collapsed",
-                on_change=_go_section, args=(_stage_no,),
-            )
-        _steps = _secs[_si][2]
-        if len(_steps) > 1:
-            _step_key = f"step_radio_{_stage_no}_{_si}"
-            st.session_state[_step_key] = [p for p, _a, _b in _steps].index(page)
-            st.radio(
-                T("Step", "အဆင့်ခွဲ"), list(range(len(_steps))),
-                format_func=lambda _i, _steps=_steps: T(_steps[_i][1], _steps[_i][2]),
-                horizontal=True, key=_step_key, label_visibility="collapsed",
-                on_change=_go_step, args=(_stage_no, _si),
-            )
-        st.session_state[f"sec_last_{_stage_no}_{_si}"] = page
+        st.session_state[f"sec_last_{_stage_no}_{_section_index(_stage_no, page)}"] = page
 
 # v3.24.4 (#3): scroll the main pane to the top when the page CHANGES.
 # Streamlit preserves main's scroll position across reruns, so a page opened
@@ -8250,104 +7696,92 @@ REPORT_TYPES = ["Summary", "Topline report", "Full report", "Presentation",
 REPORT_TYPES_BUILT = {"Summary", "Topline report", "Full report", "Presentation", "Data only", "Tabulation", "Transcripts"}
 
 if page == "Dashboard":
-    st.markdown(
-        '<div class="rf-home-head"><div><div class="rf-home-eyebrow">'
-        + T("RESEARCH PROJECT", "သုတေသန Project")
-        + '</div><h1>' + html.escape(current_project()) + '</h1><p>'
-        + T("One clear path from client brief to evidence-backed report.",
-            "Client Brief ကနေ သက်သေအထောက်အထားပါတဲ့ Report အထိ အဆင့်လိုက်လုပ်ဆောင်ပါ။")
-        + '</p></div></div>', unsafe_allow_html=True,
+    rf.render_banner(
+        current_project(),
+        T("One clear path from client brief to evidence-backed report.",
+          "Client Brief ကနေ သက်သေအထောက်အထားပါတဲ့ Report အထိ အဆင့်လိုက်လုပ်ဆောင်ပါ။"),
+        eyebrow=T("Project dashboard", "Project ပင်မစာမျက်နှာ"),
     )
-    _ha1, _ha2 = st.columns([1, 5])
-    with _ha1:
-        if st.button(T("＋ New project", "＋ Project အသစ်"), key="hero_new_project", type="primary", use_container_width=True):
-            st.session_state["page"] = "New Project"
-            st.rerun()
-    with _ha2:
-        with st.expander(T("How the workflow works", "Workflow အလုပ်လုပ်ပုံ")):
-            st.markdown(T(
-                "**1 · Client Brief** — capture the request → prepare proposal and quotation → record approval  \n"
-                "**2 · Research Design** — build and save the Screener → draft and review the Discussion Guide  \n"
-                "**3 · Fieldworks** — brief the team and collect interviews, surveys and field notes  \n"
-                "**4 · Data Cleansing** — upload, transcribe, merge and quality-check the data  \n"
-                "**5 · Analysis & Reports** — analyze findings → prepare client reports and presentations",
-                "**၁ · Client Brief** — လိုအပ်ချက်မှတ်တမ်းတင် → Proposal/Quotation ပြင်ဆင် → အတည်ပြုချက်မှတ်  \n"
-                "**၂ · Research Design** — Screener ရေးပြီးသိမ်း → Discussion Guide ရေးပြီးစစ်  \n"
-                "**၃ · Fieldworks** — အဖွဲ့ကိုရှင်းပြပြီး interview, survey နဲ့ field note စု  \n"
-                "**၄ · Data Cleansing** — upload, transcript, merge နဲ့ data quality စစ်  \n"
-                "**၅ · Analysis & Reports** — ရလဒ်ခွဲခြမ်း → client report နဲ့ presentation ပြင်ဆင်",
-            ))
-
     _projects = st.session_state.get("project_list", ["Default"])
     _transcripts = get_transcript_files()
     _reports = list(REPORTS_DIR.glob("*.pptx")) + list(REPORTS_DIR.glob("*.docx"))
     _audio = [f for f in AUDIO_DIR.glob("*") if f.is_file()]
-    _cards = [
-        ("📁", T("Workspace projects", "Workspace ထဲက Project များ"), len(_projects), "#2563EB"),
-        ("📝", T("Transcripts", "Transcript များ"), len(_transcripts), "#0D9488"),
-        ("📊", T("Research Reports", "သုတေသန Report များ"), len(_reports), "#0891B2"),
-        ("🎙️", T("Audio Files", "Audio ဖိုင်များ"), len(_audio), "#7C3AED"),
-    ]
-    _kpi_html = "".join(
-        f'<div class="rf-metric"><div class="rf-metric-ico" style="background:{_c}1A">{_ico}</div>'
-        f'<div class="rf-metric-label">{_lbl}</div>'
-        f'<div class="rf-metric-value">{_val}</div></div>'
-        for _ico, _lbl, _val, _c in _cards
-    )
-    st.markdown(f'<div class="rf-kpirow">{_kpi_html}</div>', unsafe_allow_html=True)
 
     _stages = stage_status()
     _done = sum(1 for _s in _stages if _stage_badge(_s)[1] == "done")
     _wip = sum(1 for _s in _stages if _stage_badge(_s)[1] == "wip")
     _pct = round((_done + 0.5 * _wip) / len(_stages) * 100) if _stages else 0
     _cur_step = next((i + 1 for i, _s in enumerate(_stages) if _stage_badge(_s)[1] != "done"), None)
-    st.subheader(T("Project workflow", "Project workflow"))
-    st.progress(_pct / 100, text=T(f"{_pct}% complete · {_done} of 5 stages", f"{_pct}% ပြီးပြီ · အဆင့် ၅ ဆင့်အနက် {_done} ဆင့်"))
+    # tracker: real status of each stage (done / in progress / not started)
+    rf.render_progress([
+        (T(_s[0].split(" · ", 1)[1], _STAGE_MM.get(_s[0].split(" · ", 1)[1])),
+         "done" if _stage_badge(_s)[1] == "done" else ("current" if _i + 1 == _cur_step else "todo"))
+        for _i, _s in enumerate(_stages)
+    ])
+    st.caption(T(f"{_pct}% complete · {_done} of 5 stages", f"{_pct}% ပြီးပြီ · အဆင့် ၅ ဆင့်အနက် {_done} ဆင့်"))
     if _cur_step:
         _cur_label, _cur_desc, _cur_started, _cur_subs = _stages[_cur_step - 1]
         _cur_name = _cur_label.split(" · ", 1)[1]
-        _next_col, _next_action = st.columns([4, 1.25], vertical_alignment="center")
-        with _next_col:
-            st.markdown(
-                '<div class="rf-next-step"><div class="rf-home-eyebrow">'
-                + T(f"NEXT · STAGE {_cur_step}", f"နောက်တစ်ဆင့် · အဆင့် {_cur_step}")
-                + '</div><strong>' + html.escape(T(_cur_name, _STAGE_MM.get(_cur_name)))
-                + '</strong><span>' + html.escape(_cur_desc) + '</span></div>',
-                unsafe_allow_html=True,
-            )
-        with _next_action:
-            if st.button(T("Continue →", "ဆက်လုပ်မယ် →"), key="workflow_continue", type="primary", use_container_width=True):
-                st.session_state["page"] = _STAGE_HOME[_cur_step]
-                st.rerun()
+        if rf.render_next_step(
+            T(_cur_name, _STAGE_MM.get(_cur_name)), _cur_desc,
+            T("Continue", "ဆက်လုပ်မယ်"), key="workflow_continue",
+            eyebrow=T(f"Next step · Stage {_cur_step}", f"နောက်တစ်ဆင့် · အဆင့် {_cur_step}"),
+            icon=_RF_STAGE_ICONS[_cur_step],
+        ):
+            st.session_state["page"] = _STAGE_HOME[_cur_step]
+            st.rerun()
     else:
         st.success(T("All five stages are complete for this project.", "ဒီ Project ရဲ့ အဆင့်ငါးဆင့်လုံး ပြီးပါပြီ။"))
 
-    _stage_cols = st.columns(5)
-    for _i, (_stage, _col) in enumerate(zip(_stages, _stage_cols)):
-        _label, _desc, _started, _subs = _stage
-        _status_text, _status_class = _stage_badge(_stage)
-        _stage_no = _i + 1
-        _stage_name = _label.split(" · ", 1)[1]
-        _active_cls = " active" if _stage_no == _cur_step else ""
-        with _col:
-            st.markdown(
-                '<div class="rf-home-stage' + _active_cls + '"><div class="rf-home-stage-no">'
-                + f"{_stage_no:02d}</div><div class=\"rf-home-stage-copy\"><strong>"
-                + html.escape(T(_stage_name, _STAGE_MM.get(_stage_name)))
-                + '</strong><span class="rf-home-status ' + _status_class + '">'
-                + html.escape(_status_text) + '</span></div></div>',
-                unsafe_allow_html=True,
-            )
-            if st.button(T("Open stage", "အဆင့်ဖွင့်မယ်"), key=f"home_stage_{_stage_no}", use_container_width=True):
-                st.session_state["page"] = _STAGE_HOME[_stage_no]
-                st.rerun()
+    # number cards: the same four real counts as before
+    rf.render_stat_cards([
+        {"value": len(_projects), "label": T("Workspace projects", "Workspace ထဲက Project များ"), "icon": "folder"},
+        {"value": len(_transcripts), "label": T("Transcripts", "Transcript များ"), "icon": "transcript"},
+        {"value": len(_reports), "label": T("Research Reports", "သုတေသန Report များ"), "icon": "report"},
+        {"value": len(_audio), "label": T("Audio Files", "Audio ဖိုင်များ"), "icon": "waveform"},
+    ])
 
-    with st.expander(T("Activity and project tools", "လုပ်ဆောင်ချက်နဲ့ Project tools")):
+    with st.expander(T("Stages", "အဆင့်များ")):
+        _stage_cols = st.columns(5)
+        for _i, (_stage, _col) in enumerate(zip(_stages, _stage_cols)):
+            _label, _desc, _started, _subs = _stage
+            _status_text, _status_class = _stage_badge(_stage)
+            _stage_no = _i + 1
+            _stage_name = _label.split(" · ", 1)[1]
+            _active_cls = " active" if _stage_no == _cur_step else ""
+            with _col:
+                st.markdown(
+                    '<div class="rf-home-stage' + _active_cls + '"><div class="rf-home-stage-no">'
+                    + f"{_stage_no:02d}</div><div class=\"rf-home-stage-copy\"><strong>"
+                    + html.escape(T(_stage_name, _STAGE_MM.get(_stage_name)))
+                    + '</strong><span class="rf-home-status ' + _status_class + '">'
+                    + html.escape(_status_text.split(" ", 1)[-1]) + '</span></div></div>',
+                    unsafe_allow_html=True,
+                )
+                if st.button(T("Open stage", "အဆင့်ဖွင့်မယ်"), key=f"home_stage_{_stage_no}", use_container_width=True):
+                    st.session_state["page"] = _STAGE_HOME[_stage_no]
+                    st.rerun()
+
+    with st.expander(T("How the workflow works", "Workflow အလုပ်လုပ်ပုံ")):
+        st.markdown(T(
+            "**1 · Client Brief** — capture the request → prepare proposal and quotation → record approval  \n"
+            "**2 · Research Design** — build and save the Screener → draft and review the Discussion Guide  \n"
+            "**3 · Fieldworks** — brief the team and collect interviews, surveys and field notes  \n"
+            "**4 · Data Cleansing** — upload, transcribe, merge and quality-check the data  \n"
+            "**5 · Analysis & Reports** — analyze findings → prepare client reports and presentations",
+            "**၁ · Client Brief** — လိုအပ်ချက်မှတ်တမ်းတင် → Proposal/Quotation ပြင်ဆင် → အတည်ပြုချက်မှတ်  \n"
+            "**၂ · Research Design** — Screener ရေးပြီးသိမ်း → Discussion Guide ရေးပြီးစစ်  \n"
+            "**၃ · Fieldworks** — အဖွဲ့ကိုရှင်းပြပြီး interview, survey နဲ့ field note စု  \n"
+            "**၄ · Data Cleansing** — upload, transcript, merge နဲ့ data quality စစ်  \n"
+            "**၅ · Analysis & Reports** — ရလဒ်ခွဲခြမ်း → client report နဲ့ presentation ပြင်ဆင်",
+        ))
+
+    with st.expander(T("Activity and project tools", "လုပ်ဆောင်ချက်နဲ့ Project tools"), key="home_tools_box"):
         _activity_tab, _backup_tab, _system_tab = st.tabs([
             T("Recent activity", "နောက်ဆုံးလုပ်ဆောင်ချက်များ"),
             T("Backup & restore", "Backup နဲ့ Restore"),
             T("System status", "စနစ်အခြေအနေ"),
-        ])
+        ], key="home_tools_tabs")
         with _activity_tab:
             _act = recent_activity()
             if _act:
@@ -8400,23 +7834,23 @@ if page == "Dashboard":
                          else T("Local only", "Local သာ"))
             _gem_st = (T("Ready", "အဆင်သင့်") if get_gemini_client() is not None
                        else T("No API key", "API key မရှိပါ"))
-            st.write(f"☁️ **{T('Google Drive', 'Google Drive')}** — {_drive_st}")
-            st.write(f"✦ **{T('Gemini AI', 'Gemini AI')}** — {_gem_st}")
-            st.write(f"💾 **{T('Local storage', 'Local storage')}** — {T('Healthy', 'ပုံမှန်')}")
-            st.write(f"📦 **{T('Backup', 'Backup')}** — {T('On demand', 'လိုအပ်သလို')}")
+            st.write(f"**{T('Google Drive', 'Google Drive')}** — {_drive_st}")
+            st.write(f"**{T('Gemini AI', 'Gemini AI')}** — {_gem_st}")
+            st.write(f"**{T('Local storage', 'Local storage')}** — {T('Healthy', 'ပုံမှန်')}")
+            st.write(f"**{T('Backup', 'Backup')}** — {T('On demand', 'လိုအပ်သလို')}")
             st.caption(T("System check does not use Gemini request quota.", "System check လုပ်ရာမှာ Gemini request quota မသုံးပါ။"))
             if st.button(T("Run system check", "စနစ်စစ်မယ်"), key="run_system_check"):
                 with st.spinner(T("Checking...", "စစ်ဆေးနေသည်...")):
                     st.session_state["sys_check"] = run_system_check()
             for _ok, _lab, _det in st.session_state.get("sys_check", []):
-                _icon = "✅" if _ok else ("⚠️" if _ok is None else "❌")
+                _icon = "✓" if _ok else ("!" if _ok is None else "✗")
                 st.write(f"{_icon} **{_lab}** — {_det}")
 
 elif page == "New Project":
     # v3.21: the ONE place to create a project. Reached only from the sidebar
     # "+ New project" button (or the Dashboard hero button) — no sidebar
     # expander, no duplicate form on the Client Brief page.
-    st.title(T("＋ New Project", "＋ Project အသစ်"))
+    st.title(T("New Project", "Project အသစ်"))
     st.caption(T("One project = one container: brief, design, fieldwork, "
                  "cleansing, analysis and reports, saved per project to Drive + local.",
                  "Project တစ်ခုက container တစ်ခု: brief, ဒီဇိုင်း, ကွင်းဆင်း, သန့်စင်, "
@@ -8456,7 +7890,7 @@ elif page == "New Project":
 elif page == "Client Brief":
     # Stage 1 / Step 1: client intake and brief only. Approval is recorded
     # after proposal and quotation on the next Stage 1 step.
-    st.title(T("📋 Client Brief", "📋 Client Brief"))
+    st.title(T("Client Brief", "Client Brief"))
     _brief = load_brief()
     _appr = _brief.get("approval", "Draft")
     st.caption(T("Capture the client's request and research brief.", "Client လိုအပ်ချက်နဲ့ သုတေသန brief ကို မှတ်တမ်းတင်ပါ။"))
@@ -8550,7 +7984,7 @@ elif page == "Client Brief":
         _notes = st.text_area(T("Notes (optional)", "မှတ်စု (မဖြစ်မနေ မဟုတ်)"), value=_brief.get("notes", ""), height=80, key="brief_notes")
         st.subheader(T("Client-provided guide or reference notes", "Client ပေးထားတဲ့ Guide သို့မဟုတ် ကိုးကားမှတ်စု"))
         _dg = st.text_area(T("Reference material only — the moderator DG is drafted in Research Design", "ကိုးကားရန်သာ — Moderator DG ကို Research Design အဆင့်မှာ ရေးမယ်"), value=_brief.get("discussion_guide", ""), height=120, key="brief_dg")
-        if st.form_submit_button(T("💾 Save brief", "💾 Brief သိမ်းမယ်"), type="primary"):
+        if st.form_submit_button(T("Save brief", "Brief သိမ်းမယ်"), type="primary"):
             _data = {
                 "client_name": _client_name.strip(), "client_contact": _client_contact.strip(),
                 "client_email": _client_email.strip(), "project_code": _project_code.strip(),
@@ -8574,7 +8008,7 @@ elif page == "Client Brief":
 elif page == "Proposal & Quotation":
     # Stage 1 / Step 2: agree the research approach, sample and fieldwork plan,
     # prepare proposal/quotation, then record the client's approval.
-    st.title(T("🧾 Proposal & Quotation", "🧾 Proposal နဲ့ Quotation"))
+    st.title(T("Proposal & Quotation", "Proposal နဲ့ Quotation"))
     _brief = load_brief()
     _design = load_design()
     _quote = load_quotation()
@@ -8773,7 +8207,7 @@ elif page == "Proposal & Quotation":
 elif page == "Research Design":
     # Stage 2: build and review the Screener first, then the Discussion Guide.
     # Method, sampling and fieldwork plan are agreed in Stage 1.
-    st.title(T("📐 Research Design", "📐 သုတေသန ဒီဇိုင်း"))
+    st.title(T("Research Design", "သုတေသန ဒီဇိုင်း"))
     _brief = load_brief()
     _design = load_design()
     _has_brief = bool(_brief)
@@ -8795,7 +8229,7 @@ elif page == "Research Design":
         ("Screener", "Screener", _saved_screener_ready),
         ("Discussion Guide", "Discussion Guide", bool((_design.get("dg_text") or "").strip()) or list(_design.get("methods") or []) == ["Survey"]),
     ]
-    st.caption(" · ".join(("✅ " if _done else "○ ") + T(_en, _mm) for _en, _mm, _done in _summary_items))
+    st.caption(" · ".join(("✓ " if _done else "○ ") + T(_en, _mm) for _en, _mm, _done in _summary_items))
     st.caption(T("Create and review the Screener first. Draft the Discussion Guide after it.",
                  "Screener ကို အရင်ရေးပြီး စစ်ပါ။ ပြီးမှ Discussion Guide ကို ရေးပါ။"))
     _screener_tab, _discussion_guide_tab = st.tabs([
@@ -8857,7 +8291,7 @@ elif page == "Research Design":
             st.session_state.pop("q_confirm_overwrite", None)
             st.rerun()
 
-        if st.button(T("✨ AI Draft Questionnaire", "✨ AI နဲ့ Questionnaire ရေးခိုင်းမယ်"), key="q_draft", type="primary", disabled=not _has_brief):
+        if st.button(T("AI Draft Questionnaire", "AI နဲ့ Questionnaire ရေးခိုင်းမယ်"), key="q_draft", type="primary", disabled=not _has_brief):
             if _qs and not st.session_state.get("q_confirm_overwrite"):
                 st.session_state["q_confirm_overwrite"] = True
                 st.rerun()
@@ -8925,7 +8359,7 @@ elif page == "Research Design":
         _q_has_saved = bool((_q_saved_q.get("questions") or [])) if isinstance(_q_saved_q, dict) else False
         st.caption(T("AI review: uses 1 AI request. Recommendations only — the saved questionnaire is never changed.",
                      "AI review: AI request 1 ခု သုံးတယ်။ အကြံပြုချက်ပဲ — သိမ်းပြီးသား questionnaire ကို မပြင်ဘူး။"))
-        if st.button(T("🤖 AI review — Questionnaire", "🤖 AI နဲ့ Questionnaire ပြန်စစ်မယ်"), key="q_ai_review_btn", disabled=not _q_has_saved):
+        if st.button(T("AI review — Questionnaire", "AI နဲ့ Questionnaire ပြန်စစ်မယ်"), key="q_ai_review_btn", disabled=not _q_has_saved):
             with st.spinner(T("AI is reviewing the questionnaire…", "AI က questionnaire ပြန်စစ်နေတယ်…")):
                 _dg_other = _dg_section_titles(_design.get("dg_text") or "")
                 _q_items, _q_err = _run_ai_review("questionnaire", _brief, _draft_design, _q_compact_text(_q_saved_q), _dg_other)
@@ -9071,7 +8505,7 @@ elif page == "Research Design":
         _has_saved_screener = _saved_screener_ready
         if not _has_saved_screener:
             st.info(T("Save the Screener first. The Discussion Guide comes next.", "Discussion Guide မရေးခင် Screener ကို အရင်သိမ်းပါ။"))
-        if st.button(T("✨ AI Draft Discussion Guide", "✨ AI နဲ့ Discussion Guide ရေးခိုင်းမယ်"), key="dg_draft", type="primary", disabled=(not _has_brief) or _survey_only or not _has_saved_screener):
+        if st.button(T("AI Draft Discussion Guide", "AI နဲ့ Discussion Guide ရေးခိုင်းမယ်"), key="dg_draft", type="primary", disabled=(not _has_brief) or _survey_only or not _has_saved_screener):
             _has_saved_dg = bool((_design.get("dg_text") or "").strip())
             if _has_saved_dg and not st.session_state.get("dg_confirm_overwrite"):
                 st.session_state["dg_confirm_overwrite"] = True
@@ -9113,7 +8547,7 @@ elif page == "Research Design":
         _dg_has_saved = bool(_dg_saved)
         st.caption(T("AI review: uses 1 AI request. Recommendations only — the saved guide is never changed.",
                      "AI review: AI request 1 ခု သုံးတယ်။ အကြံပြုချက်ပဲ — သိမ်းပြီးသား guide ကို မပြင်ဘူး။"))
-        if st.button(T("🤖 AI review — Discussion Guide", "🤖 AI နဲ့ Discussion Guide ပြန်စစ်မယ်"), key="dg_ai_review_btn", disabled=not _dg_has_saved):
+        if st.button(T("AI review — Discussion Guide", "AI နဲ့ Discussion Guide ပြန်စစ်မယ်"), key="dg_ai_review_btn", disabled=not _dg_has_saved):
             with st.spinner(T("AI is reviewing the Discussion Guide…", "AI က Discussion Guide ပြန်စစ်နေတယ်…")):
                 _q_other = _q_compact_text(_design.get("questionnaire") or {})
                 _dg_items, _dg_err = _run_ai_review("dg", _brief, _draft_design, _dg_saved, _q_other)
@@ -9156,7 +8590,7 @@ elif page == "Research Design":
                 # save — warn and keep everything. No rerun on this path, so the
                 # warning stays visible.
                 if (st.session_state.get("dg_pending_draft") or "").strip():
-                    st.warning(T("The editor is empty but a new AI draft exists — it was NOT saved. Click “✨ AI Draft Discussion Guide” again, or paste the draft into the editor, then Save.", "Editor ဗလာဖြစ်နေတယ်၊ ဒါပေမယ့် AI draft အသစ် ရှိတယ် — မသိမ်းလိုက်ဘူး။ “✨ AI Draft Discussion Guide” ကို ပြန်နှိပ်ပါ၊ ဒါမှမဟုတ် draft ကို editor ထဲ paste လုပ်ပြီး Save နှိပ်ပါ။"))
+                    st.warning(T("The editor is empty but a new AI draft exists — it was NOT saved. Click “AI Draft Discussion Guide” again, or paste the draft into the editor, then Save.", "Editor ဗလာဖြစ်နေတယ်၊ ဒါပေမယ့် AI draft အသစ် ရှိတယ် — မသိမ်းလိုက်ဘူး။ “AI Draft Discussion Guide” ကို ပြန်နှိပ်ပါ၊ ဒါမှမဟုတ် draft ကို editor ထဲ paste လုပ်ပြီး Save နှိပ်ပါ။"))
                 elif (_design.get("dg_text") or "").strip():
                     st.warning(T("The editor is empty — the saved Discussion Guide was kept, not erased.", "Editor ဗလာဖြစ်နေတယ် — သိမ်းပြီးသား Discussion Guide ကို ဖျက်မပစ်ဘူး၊ ထားထားတယ်။"))
                 else:
@@ -9196,7 +8630,7 @@ elif page == "Fieldworks":
     # tracking, plus the existing chunk recorder (unchanged, last section).
     # The form runs here behind the login gate; a public link-only route for
     # respondents needs an auth exception and is NOT built in v3.26.
-    st.title(T("🎙️ Fieldworks", "🎙️ ကွင်းဆင်းလုပ်ငန်း"))
+    st.title(T("Fieldworks", "ကွင်းဆင်းလုပ်ငန်း"))
     # Workflow status reminder only; this does not block fieldwork actions.
     if load_brief().get("approval") != "Approved":
         st.warning(
@@ -9216,7 +8650,7 @@ elif page == "Fieldworks":
         _fw_qs = []
     _fw_lang = _fw_design.get("questionnaire_language", "Myanmar")
     _fw_plan = _fw_plan_sessions(_fw_design)
-    _fw_sum = [("✅ " if _fw_qs else "○ ") + T("Form", "Form"),
+    _fw_sum = [("✓ " if _fw_qs else "○ ") + T("Form", "Form"),
                T(f"Responses: {_fw_counts['responses']}", f"Responses: {_fw_counts['responses']}"),
                T(f"Participants: {_fw_counts['participants']}", f"Participants: {_fw_counts['participants']}"),
                T(f"Notes: {_fw_counts['notes']}", f"Notes: {_fw_counts['notes']}")]
@@ -9694,12 +9128,12 @@ elif page == "Fieldworks":
             st.write(f"Chunks: {len(chunks)}")
             for n, f in chunks:
                 txt = OUTPUT_DIR / (f.stem + ".txt")
-                status = "✅ transcribed" if txt.exists() else "⏳ pending"
+                status = "✓ transcribed" if txt.exists() else "pending"
                 st.write(f"- Chunk {n}: {f.name} — {status}")
         else:
             st.info(T("No chunks yet — record one below.", "Chunk မရှိသေးဘူး — အောက်မှာ record လုပ်ပါ။"))
 
-        audio_data = st.audio_input(T("🎙️ Record a chunk (about 15 min)", "🎙️ Record a chunk (15 မိနစ် လောက်)"))
+        audio_data = st.audio_input(T("Record a chunk (about 15 min)", "Record a chunk (15 မိနစ် လောက်)"))
         if audio_data is not None:
             audio_bytes = audio_data.read()
             audio_hash = hashlib.sha256(audio_bytes).hexdigest()
@@ -9746,8 +9180,99 @@ elif page == "Fieldworks":
                         st.warning(T("429 — quota is full, try again later.", "429 — quota ပြည့်နေတယ်, နောက်မှ ပြန်လုပ်။"))
                         break
 
+elif page == "Upload & Transcribe":
+    # v3.60 fix F1: page body restored from v3.47 (bda6fc7e); it was dropped in 127000c8.
+    st.title(T("Upload & Transcribe", "Upload နဲ့ Transcript လုပ်ခြင်း"))
+
+    uploaded = st.file_uploader(T("Upload an audio file (mp3 / wav / m4a)", "Audio file တင်ပါ (mp3 / wav / m4a)"), type=["mp3", "wav", "m4a"], key="dc_audio_upload")
+    audio_path = None
+    if uploaded is not None:
+        safe_name = Path(uploaded.name).name
+        if safe_name != uploaded.name or safe_name in {"", ".", ".."}:
+            st.error(T("Invalid file name.", "ဖိုင်အမည် မမှန်ပါ။"))
+            st.stop()
+        audio_path = _safe_storage_path("audio", safe_name)
+        # v3.60: key on the upload itself (file_id), so the bytes are hashed
+        # once per upload, not on every rerun.
+        upload_key = (current_project(), safe_name, getattr(uploaded, "file_id", None) or uploaded.size)
+        if st.session_state.get("last_audio_upload") != upload_key:
+            # v3.60: a DIFFERENT recording with the same name is already saved
+            # (phone recorders reuse names). Do not replace it silently.
+            if audio_path.exists() and _file_sha256(audio_path) != hashlib.sha256(uploaded.getbuffer()).hexdigest():
+                st.error(T(f"Not saved. A different audio file named '{safe_name}' already exists in this project. Rename your file and upload it again, so the earlier recording is not replaced.",
+                           f"မသိမ်းလိုက်ပါ။ '{safe_name}' နာမည်နဲ့ မတူတဲ့ audio ဖိုင် ဒီ project ထဲမှာ ရှိပြီးသားပါ။ အရင်အသံဖိုင် အစားမထိုးမိအောင် ဖိုင်နာမည်ပြောင်းပြီး ပြန်တင်ပါ။"))
+                audio_path = None
+            else:
+                store_write_bytes("audio", safe_name, uploaded.getbuffer())
+                st.session_state["last_audio_upload"] = upload_key
+        if audio_path is not None:
+            st.caption(T(f"Saved: {uploaded.name}", f"သိမ်းပြီး: {uploaded.name}"))
+    else:
+        existing = sorted(AUDIO_DIR.glob("*.mp3")) + sorted(AUDIO_DIR.glob("*.wav")) + sorted(AUDIO_DIR.glob("*.m4a"))
+        if existing:
+            audio_names = [f.name for f in existing]
+            audio_selected = st.selectbox(T("Choose an existing audio file", "ရှိပြီးသား audio ရွေးပါ"), audio_names, key="dc_audio_existing")
+            audio_path = AUDIO_DIR / audio_selected
+        else:
+            st.info(T("No audio file yet — upload one first.", "Audio file မရှိသေးပါ — အရင် upload လုပ်ပါ။"))
+
+    if audio_path is not None and st.button("Transcribe"):
+        with st.spinner(T("Transcribing... (long audio can take a few minutes)", "Transcribing... (audio ကြာရင် မိနစ်အနည်းငယ် ကြာနိုင်တယ်)")):
+            text, model = transcribe_audio(audio_path)
+        if text:
+            out_file = store_write_text("transcripts", audio_path.stem + ".txt", text)
+            st.success(f"Done — model: {model}")
+            st.caption(T(f"Saved: {out_file.name} — you can reopen it on the Transcripts page.", f"Saved: {out_file.name} — Transcripts page မှာ ပြန်ဖွင့်လို့ရတယ်။"))
+        else:
+            st.error(f"Failed: {model}")
+elif page == "Batch Processing":
+    # v3.60 fix F2: page body restored from v3.47 (bda6fc7e); it was dropped in 127000c8.
+    st.title(T("Batch Processing", "Batch လုပ်ဆောင်ခြင်း"))
+
+    audio_files = sorted(AUDIO_DIR.glob("*.mp3")) + sorted(AUDIO_DIR.glob("*.wav")) + sorted(AUDIO_DIR.glob("*.m4a"))
+    if not audio_files:
+        st.info(T("No audio file yet — upload one on the Upload & Transcribe page.", "Audio file မရှိသေးပါ — Upload & Transcribe page မှာ upload လုပ်ပါ။"))
+    else:
+        pending = []
+        done = []
+        for f in audio_files:
+            if (OUTPUT_DIR / (f.stem + ".txt")).exists():
+                done.append(f.name)
+            else:
+                pending.append(f.name)
+        st.write(T(f"Total: {len(audio_files)} | Done: {len(done)} | Remaining: {len(pending)}", f"စုစုပေါင်း: {len(audio_files)} | ပြီးပြီ: {len(done)} | ကျန်သေးတယ်: {len(pending)}"))
+        if pending:
+            st.write(T("Remaining files:", "ကျန်တဲ့ file တွေ:"))
+            for name in pending:
+                st.write(f"- {name}")
+        if pending and st.button(T("Transcribe next 5", "နောက် 5 ခု transcribe လုပ်မယ်")):
+            progress = st.progress(0)
+            batch = pending[:5]
+            for i, name in enumerate(batch):
+                audio_path = AUDIO_DIR / name
+                with st.spinner(f"Transcribing {name}... ({i+1}/{len(batch)})"):
+                    text, model = transcribe_audio(audio_path)
+                if text:
+                    store_write_text("transcripts", audio_path.stem + ".txt", text)
+                    st.success(f"Done — {name} ({model})")
+                else:
+                    st.error(f"Failed — {name}: {model}")
+                    if "429" in model:
+                        st.warning(T("429 — quota is full, batch stopped. Try again later.", "429 — quota ပြည့်နေတယ်, batch ရပ်လိုက်ပြီ။ နောက်မှ ပြန်လုပ်။"))
+                        break
+                progress.progress((i + 1) / len(batch))
+                if i < len(batch) - 1:
+                    time.sleep(60)
+            st.info(T("Batch done — to do the next 5, wait 15 minutes, then press the button again.", "Batch ပြီးပြီ — နောက် 5 ခု လုပ်ချင်ရင် 15 မိနစ် နားပြီးမှ ခလုတ် ပြန်နှိပ်ပါ။"))
+        elif not pending:
+            # v3.21: a done batch used to leave a near-empty page — show the
+            # processed files instead.
+            st.success(T("All audio transcribed.", "Audio အားလုံး transcript ပြီးပြီ။"))
+            st.write(T("Transcribed files:", "Transcript ပြီးတဲ့ file တွေ:"))
+            for name in done:
+                st.write(f"- {name} ✓")
 elif page == "Upload & Split":
-    st.title(T("✂️ Upload & Split", "✂️ Upload နဲ့ ခွဲခြင်း"))
+    st.title(T("Upload & Split", "Upload နဲ့ ခွဲခြင်း"))
     st.caption(T("Split a long audio (recorded on a device) into 15-minute chunks → then transcribe with Batch Processing.", "အရှည်ကြီး audio (device နဲ့ record လုပ်ထားတာ) ကို 15 မိနစ် အပိုင်းတွေ ခွဲ → ပြီးမှ Batch Processing နဲ့ transcribe လုပ်."))
     if DRIVE_MODE:
         st.info(T("Splitting needs ffmpeg (for mp3/m4a). WAV works without ffmpeg. An uploaded file is saved straight to Google Drive (ResearchFlow / project / audio).", "Split လုပ်ဖို့ ffmpeg လိုတယ် (mp3/m4a အတွက်). WAV ဆိုရင် ffmpeg မရှိလည်း ရတယ်. Upload လုပ်တဲ့ file က Google Drive (ResearchFlow / project / audio) ထဲ တိုက်ရိုက် သိမ်းမယ်."))
@@ -9759,10 +9284,18 @@ elif page == "Upload & Split":
     if src_mode == "upload":
         up = st.file_uploader(T("Upload an audio file (mp3 / wav / m4a)", "Audio file တင်ပါ (mp3 / wav / m4a)"), type=["mp3", "wav", "m4a"], key="split_upload")
         if up is not None:
-            src_path = AUDIO_DIR / up.name
-            if not src_path.exists():
-                store_write_bytes("audio", up.name, up.getbuffer())
-            st.caption(f"Saved: {up.name}")
+            # v3.60 fix F7: after a split the original is moved to
+            # audio/originals/, but the uploader still holds the file, so the
+            # next rerun saved it into audio/ again. Remember the split upload.
+            _split_key = (current_project(), up.name, getattr(up, "file_id", None) or up.size)
+            if st.session_state.get("split_done_upload") == _split_key:
+                st.caption(T(f"Already split: {up.name} (original kept in audio/originals/). Upload another file to split again.",
+                             f"ခွဲပြီးသား: {up.name} (မူရင်းက audio/originals/ ထဲမှာ)။ ထပ်ခွဲချင်ရင် file အသစ် တင်ပါ။"))
+            else:
+                src_path = AUDIO_DIR / up.name
+                if not src_path.exists():
+                    store_write_bytes("audio", up.name, up.getbuffer())
+                st.caption(f"Saved: {up.name}")
     else:
         existing = sorted(AUDIO_DIR.glob("*.mp3")) + sorted(AUDIO_DIR.glob("*.wav")) + sorted(AUDIO_DIR.glob("*.m4a"))
         if existing:
@@ -9792,20 +9325,22 @@ elif page == "Upload & Split":
                 orig_dir.mkdir(exist_ok=True)
                 shutil.move(str(src_path), str(orig_dir / src_path.name))
                 drive_move_to_originals(src_path.name)
+                if src_mode == "upload" and up is not None:
+                    st.session_state["split_done_upload"] = _split_key  # v3.60 F7
                 st.caption(T("Original file moved to audio/originals/ — the chunks are now in Batch Processing.", "မူရင်း file ကို audio/originals/ ထဲ ရွှေ့ပြီးပြီ — Batch Processing မှာ chunks တွေ ပေါ်နေပြီ။"))
             else:
                 st.warning(T("No chunks — the file may be shorter than one chunk.", "Chunk မထွက်ဘူး — file က chunk တစ်ပိုင်းထက် တိုနေလို့ဖြစ်နိုင်တယ်။"))
 
 elif page == "Transcripts":
-    st.title(T("📝 Transcripts", "📝 Transcript များ"))
+    st.title(T("Transcripts", "Transcript များ"))
 
-    st.subheader(T("🔗 Merge chunks — full transcript", "🔗 Chunk တွေ ပေါင်း — full transcript"))
+    st.subheader(T("Merge chunks — full transcript", "Chunk တွေ ပေါင်း — full transcript"))
     groups = get_chunk_groups()
     multi_groups = {k: v for k, v in groups.items() if len(v) > 1}
     if multi_groups:
         for key, files_in_group in sorted(multi_groups.items()):
             merged = MERGED_DIR / f"{key}_full.txt"
-            status = "✅ merged" if merged.exists() else f"{len(files_in_group)} chunks"
+            status = "✓ merged" if merged.exists() else f"{len(files_in_group)} chunks"
             with st.expander(f"{key}: {status}"):
                 for i, f in enumerate(files_in_group, start=1):
                     st.write(f"{i}. {f.name}")
@@ -9822,7 +9357,7 @@ elif page == "Transcripts":
 
     st.divider()
 
-    st.subheader(T("📄 Full transcripts (merged)", "📄 Full transcript များ (merge ပြီးသား)"))
+    st.subheader(T("Full transcripts (merged)", "Full transcript များ (merge ပြီးသား)"))
     merged_files = sorted(MERGED_DIR.glob("*_full.txt"), key=lambda f: f.name)
     if merged_files:
         for file in merged_files:
@@ -9848,7 +9383,7 @@ elif page == "Transcripts":
         st.warning(T("No transcript file found yet.", "Transcript ဖိုင် မတွေ့ရှိသေးပါ။"))
 
 elif page == "Data Cleansing":
-    st.title(T("🧹 Data Cleansing", "🧹 ဒေတာ သန့်စင်ခြင်း"))
+    st.title(T("Data Cleansing", "ဒေတာ သန့်စင်ခြင်း"))
     st.caption(T("Prepare qualitative transcripts and survey data for analysis. Review flagged issues; source files stay unchanged.",
                  "Analysis မလုပ်ခင် qualitative transcript နဲ့ survey data ကို ပြင်ဆင်ပါ။ ပြဿနာပြထားတာတွေကို စစ်ပြီး source ဖိုင်တွေကို မပြင်ဘဲ ထားပါတယ်။"))
     _qc_full_files, _qc_pending_groups = get_full_transcripts()
@@ -10067,7 +9602,7 @@ elif page == "Data Cleansing":
                            f"ဒီ survey ဖိုင်ကို ဖတ်မရပါ: {_survey_qc_error}"))
 
 elif page == "Market Analysis":
-    st.title(T("📊 Market Analysis", "📊 ဈေးကွက် ခွဲခြမ်းစိတ်ဖြာမှု"))
+    st.title(T("Market Analysis", "ဈေးကွက် ခွဲခြမ်းစိတ်ဖြာမှု"))
 
     # Analysis uses FULL transcripts only — never chunks.
     full_files, pending = get_full_transcripts()
@@ -10132,7 +9667,7 @@ elif page == "Market Analysis":
         if pending:
             st.caption(T("Not merged yet: " + ", ".join(f"{k} ({n} chunks)" for k, n in pending) + " — merge on the Transcripts page.", "Merge မလုပ်ရသေးဘူး: " + ", ".join(f"{k} ({n} chunks)" for k, n in pending) + " — Transcripts page မှာ Merge လုပ်ပါ။"))
 
-        st.subheader(T("📋 Analysis Planner", "📋 Analysis Planner"))
+        st.subheader(T("Analysis Planner", "Analysis Planner"))
         st.caption(T("Before analysis: look at the Brief + Discussion Guide + Questionnaire + transcripts together and plan first.", "Analysis မလုပ်ခင်: Brief + Discussion Guide + Questionnaire + transcript ပေါင်းကြည့်ပြီး plan အရင် ဆွဲမယ်။"))
         # Use the saved Brief, Discussion Guide and Screener as the analysis
         # pre-read; the DG and Screener are stored in Research Design.
@@ -10290,7 +9825,7 @@ elif page == "Market Analysis":
                     st.error(f"Failed: {model}")
 
         st.divider()
-        st.subheader(T("💾 Saved analyses", "💾 သိမ်းထားတဲ့ analysis များ"))
+        st.subheader(T("Saved analyses", "သိမ်းထားတဲ့ analysis များ"))
         saved = sorted(ANALYSIS_DIR.glob("*_analysis.txt"), key=lambda f: f.name)
         if saved:
             saved_names = [f.name for f in saved]
@@ -10315,7 +9850,7 @@ elif page == "Market Analysis":
                 st.caption("Evidence: " + _ec_score)
             else:
                 st.caption(T("Evidence: not yet verified.", "Evidence: မစစ်ရသေးဘူး။"))
-            if st.button(T("🔍 Verify evidence", "🔍 Evidence စစ်မယ်"), key="ma_verify_evidence"):
+            if st.button(T("Verify evidence", "Evidence စစ်မယ်"), key="ma_verify_evidence"):
                 with st.spinner(T("Verifying quotes against transcripts... (no AI call)", "Transcript တွေနဲ့ quote တွေ တိုက်စစ်နေတယ်... (AI မသုံးဘူး)")):
                     _ev_results, _ev_score, _ev_path = run_evidence_check(saved_selected)
                 st.success(T(f"Verified: {_ev_score[0]} of {_ev_score[1]} findings",
@@ -10341,7 +9876,7 @@ elif page == "Market Analysis":
             st.info(T("No saved analysis yet.", "သိမ်းထားတဲ့ analysis မရှိသေးပါ။"))
 
         st.divider()
-        st.subheader(T("🔀 Cross-interview themes", "🔀 Theme တွေ — transcript တိုင်းမှာ ပါမပါ"))
+        st.subheader(T("Cross-interview themes", "Theme တွေ — transcript တိုင်းမှာ ပါမပါ"))
         _th_themes, _th_files = cross_interview_themes()
         if not _th_themes:
             st.info(T("No single-transcript analyses yet — analyze transcripts one by one first.",
@@ -10355,7 +9890,7 @@ elif page == "Market Analysis":
                          "✓ n = အဲဒီ transcript မှာ အဲဒီ theme အောက် finding အရေအတွက်။ Multi-interview analysis တွေ ဒီမှာ မပါဘူး — သူတို့က interview တွေ ပေါင်းပြီးသား။"))
 
 elif page == "Quantitative Analysis":
-    st.title("📊 Quantitative Analysis")
+    st.title("Quantitative Analysis")
     st.caption("Survey data (Google Forms / SurveyMonkey / Kobo Collect export — CSV / XLSX) → counts, %, charts, cross-tab.")
     _quant_clean_files = sorted(NOTES_DIR.glob("*_cleaned_v*.csv"), key=lambda f: f.name)
     if _quant_clean_files:
@@ -10399,13 +9934,13 @@ elif page == "Quantitative Analysis":
             series = df[col].dropna()
             n = len(series)
             nunique = series.nunique()
-            st.subheader(f"❓ {col}")
+            st.subheader(f"{col}")
             summary_lines.append(f"## {col} (n={n})")
             if pd.api.types.is_numeric_dtype(series):
                 counts = series.value_counts().sort_index()
                 table = pd.DataFrame({"Count": counts, "%": (counts / n * 100).round(1)})
                 st.dataframe(table)
-                st.bar_chart(counts)
+                st.bar_chart(counts, color=rf.CHART_COLOR)
                 st.caption(f"Mean: {series.mean():.2f}")
                 summary_lines.append(f"Mean: {series.mean():.2f}")
                 for val, cnt in counts.items():
@@ -10416,7 +9951,7 @@ elif page == "Quantitative Analysis":
                 counts = series.value_counts()
                 table = pd.DataFrame({"Count": counts, "%": (counts / n * 100).round(1)})
                 st.dataframe(table)
-                st.bar_chart(counts)
+                st.bar_chart(counts, color=rf.CHART_COLOR)
                 for val, cnt in counts.items():
                     summary_lines.append(f"- {val}: {cnt} ({cnt / n * 100:.1f}%)")
                 cat_cols.append(col)
@@ -10428,7 +9963,7 @@ elif page == "Quantitative Analysis":
             summary_lines.append("")
         if len(cat_cols) >= 2:
             st.divider()
-            st.subheader("🔀 Cross-tab")
+            st.subheader("Cross-tab")
             col_a = st.selectbox(T("First question", "ပထမ မေးခွန်း"), cat_cols, key="xtab_a")
             col_b = st.selectbox(T("Second question", "ဒုတိယ မေးခွန်း"), cat_cols, index=1 if len(cat_cols) > 1 else 0, key="xtab_b")
             if col_a != col_b:
@@ -10446,7 +9981,7 @@ elif page == "Quantitative Analysis":
                 file_name=out_file.name,
                 mime="text/plain",
             )
-        if st.button("📈 Interpret with AI"):
+        if st.button("Interpret with AI"):
             _qprompt = PROMPT_LIBRARY["quantitative"]["template"] + "\n\nSurvey results:\n" + "\n".join(summary_lines)
             with st.spinner("Interpreting..."):
                 _qres, _qmodel = ask_gemini(_qprompt)
@@ -10456,8 +9991,112 @@ elif page == "Quantitative Analysis":
             else:
                 st.error(f"Failed: {_qmodel}")
 
+elif page == "Insights":
+    # v3.60 fix F3 (also brings back the save_insights calls): page body restored from v3.47 (bda6fc7e); it was dropped in 127000c8.
+    # Stage 5 (v3.27): build insight cards from SAVED outputs — Qual
+    # analysis files + Quant summaries. Nothing is invented: a missing
+    # input is shown as missing, with a link to the page that makes it.
+    st.title(T("Insights", "Insights"))
+    _ins_qual = _ins_qual_findings()
+    _ins_quant = _ins_quant_numbers()
+    _ins_design = load_design()
+    _ins_personas = [p.get("name") for p in (_ins_design.get("personas") or []) if isinstance(p, dict) and p.get("name")]
+    _ins_sections = _ins_dg_sections()
+    st.write(("✓ " if _ins_qual else "○ ") + T(f"Qualitative findings saved: {len(_ins_qual)}", f"သိမ်းထားတဲ့ Qualitative finding: {len(_ins_qual)}"))
+    st.write(("✓ " if _ins_quant else "○ ") + T(f"Quantitative numbers saved: {len(_ins_quant)}", f"သိမ်းထားတဲ့ Quantitative နံပါတ်: {len(_ins_quant)}"))
+    if not _ins_qual and not _ins_quant:
+        st.info(T("No analysis saved yet — analyze on the Market Analysis page (Qual) and save a quant summary on the Quantitative Analysis page first.",
+                  "Analysis မသိမ်းရသေးဘူး — အရင် Market Analysis မှာ Qual analyse လုပ်ပြီး Quantitative Analysis မှာ quant summary သိမ်းပါ။"))
+        if st.button(T("Open Market Analysis", "Market Analysis ဖွင့်မယ်"), key="ins_goto_ma"):
+            st.session_state["page"] = "Market Analysis"
+            st.rerun()  # v3.60: open the page on this click
+        if st.button(T("Open Quantitative Analysis", "Quantitative Analysis ဖွင့်မယ်"), key="ins_goto_quant"):
+            st.session_state["page"] = "Quantitative Analysis"
+            st.rerun()  # v3.60: open the page on this click
+    else:
+        st.subheader(T("Build an insight", "Insight တစ်ခု ဆောက်မယ်"))
+        _q_labels = [f"{q['section']} — {q['statement'][:90]}" for q in _ins_qual]
+        _qi = 0
+        if _q_labels:
+            _qi = st.selectbox(T("Pick a Qual finding", "Qual finding ရွေးပါ"), range(len(_q_labels)),
+                               format_func=lambda i: _q_labels[i], key="ins_pick_qual")
+        _picked = _ins_qual[_qi] if _ins_qual else None
+        if _picked:
+            st.caption(T("Qual evidence:", "Qual evidence:"))
+            for _qq in _picked.get("quotes", []):
+                st.write(f"> \"{_qq.get('quote', '')}\" — Speaker {_qq.get('speaker', '')}, {_qq.get('source', '')}")
+            if not _picked.get("quotes"):
+                st.caption(T("This finding has no verbatim quote attached.", "ဒီ finding မှာ verbatim quote မပါဘူး။"))
+        _qnum_labels = [f"{n['label']}: {n['value']} ({n['source']})" for n in _ins_quant]
+        _picked_nums = []
+        if _qnum_labels:
+            _sel_nums = st.multiselect(T("Attach Quant numbers (optional)", "Quant နံပါတ်တွေ တွဲမယ် (မတွဲလည်းရတယ်)"), range(len(_qnum_labels)),
+                                       format_func=lambda i: _qnum_labels[i], key="ins_pick_quant")
+            _picked_nums = [_ins_quant[i] for i in _sel_nums]
+        _sec_opts = _ins_sections if _ins_sections else [T("General", "အထွေထွေ")]
+        _sec = st.selectbox(T("DG section it answers", "ဘယ် DG section ကို ဖြေတာလဲ"), _sec_opts, key="ins_section")
+        _per_opts = _ins_personas if _ins_personas else [T("All", "အားလုံး")]
+        _per = st.selectbox(T("Persona", "Persona"), _per_opts, key="ins_persona")
+        _stmt_default = _picked["statement"] if _picked else ""
+        _stmt = st.text_area(T("Insight statement (edit freely)", "Insight စာသား (စိတ်ကြိုက် ပြင်လို့ရတယ်)"),
+                             value=_stmt_default, height=120, key=f"ins_statement_{_qi}")
+        if st.button(T("Save insight", "Insight သိမ်းမယ်"), key="ins_save"):
+            if not _stmt.strip():
+                st.warning(T("Write the insight statement first.", "Insight စာသား အရင် ရေးပါ။"))
+            else:
+                _data = load_insights()
+                _now = datetime.datetime.now(ZoneInfo("Asia/Rangoon"))
+                _data.setdefault("insights", []).append({
+                    "id": _now.strftime("%Y%m%d%H%M%S%f"),
+                    "statement": _stmt.strip(),
+                    "qual_evidence": _picked.get("quotes", []) if _picked else [],
+                    "qual_source": _picked.get("analysis_file", "") if _picked else "",
+                    "quant_evidence": _picked_nums,
+                    "section": _sec, "persona": _per,
+                    "created": _now.strftime("%Y-%m-%d %H:%M"),
+                })
+                save_insights(_data)
+                st.success(T("Insight saved.", "Insight သိမ်းပြီးပြီ။"))
+    _saved_ins = load_insights().get("insights", [])
+    if _saved_ins:
+        st.divider()
+        st.subheader(T("Saved insights", "သိမ်းထားတဲ့ insight များ"))
+        for _n, _ins in enumerate(_saved_ins):
+            if not isinstance(_ins, dict):
+                continue
+            st.markdown(f"**{_ins.get('statement', '')}**")
+            st.caption(T(f"Section: {_ins.get('section', '')} | Persona: {_ins.get('persona', '')} | {_ins.get('created', '')}",
+                         f"Section: {_ins.get('section', '')} | Persona: {_ins.get('persona', '')} | {_ins.get('created', '')}"))
+            for _qq in _ins.get("qual_evidence", []):
+                st.write(f"> \"{_qq.get('quote', '')}\" — Speaker {_qq.get('speaker', '')}, {_qq.get('source', '')}")
+            for _qn in _ins.get("quant_evidence", []):
+                st.write(f"- {_qn.get('label', '')}: {_qn.get('value', '')} ({_qn.get('source', '')})")
+            if st.button(T("Delete insight", "Insight ဖျက်မယ်"), key=f"ins_del_{_n}_{_ins.get('id', '')}"):
+                # v3.60: remove exactly this one card. Matching by id removed
+                # every insight without an id at once (and two such cards
+                # crashed the page with a duplicate button key).
+                _data = load_insights()
+                _items = _data.get("insights", [])
+                if _n < len(_items) and _items[_n] == _ins:
+                    del _items[_n]
+                elif _ins in _items:
+                    _items.remove(_ins)
+                _data["insights"] = _items
+                save_insights(_data)
+                st.rerun()
+elif page == "Presentation":
+    # v3.60 fix F4: page body restored from v3.47 (bda6fc7e); it was dropped in 127000c8.
+    # Stage 5 shell page: presentation is part of Stage 5 — the PPTX comes
+    # from the report on the Reports page.
+    st.title(T("Presentation", "တင်ပြမှု"))
+    st.info(
+        T("Presentation is part of Stage 5 — export the PPTX from the report "
+          "on the Reports page.",
+          "Presentation က Stage 5 ထဲမှာ ပါတယ် — Reports စာမျက်နှာမှာ report ကနေ "
+          "PPTX ထုတ်လို့ရတယ်။")
+    )
 elif page == "Reports":
-    st.title(T("📑 Reports", "📑 Report များ"))
+    st.title(T("Reports", "Report များ"))
     # Reports use the saved brief and research design as export context.
     _pbrief = load_brief()
     _pdesign = load_design()
@@ -10661,7 +10300,7 @@ elif page == "Reports":
                 with st.spinner(T("Exporting Transcripts...", "Transcripts ထုတ်နေပါတယ်...")):
                     analysis_to_docx(_tr_text, f"{title_text} — Transcripts", _tr_path)
                 store_upload_existing("reports", _tr_path.name)
-                st.success(f"Done — {_tr_path.name} ({len(_tr_names)} transcripts)")
+                st.success(f"Done — {_tr_path.name} ({len(_tr_names)} transcript{'' if len(_tr_names) == 1 else 's'})")  # v3.60 F9
                 st.download_button(
                     "Download Transcripts (DOCX)",
                     data=_tr_path.read_bytes(),
@@ -10674,7 +10313,7 @@ elif page == "Reports":
 
         # v3.28: pre-export checks — warnings only, exports are never blocked.
         st.subheader(T("Pre-export checks", "ထုတ်ခင် စစ်ဆေးခြင်း"))
-        if st.button(T("🔍 Run pre-export checks", "🔍 ထုတ်ခင် စစ်မယ်"), key="report_precheck_btn"):
+        if st.button(T("Run pre-export checks", "ထုတ်ခင် စစ်မယ်"), key="report_precheck_btn"):
             _en_issues = report_english_check(_pptx_text)
             _unverified, _ev_total, _ev_note = report_evidence_warnings(_analysis_text)
             st.session_state["report_precheck"] = {"en": _en_issues, "unverified": _unverified, "total": _ev_total, "note": _ev_note, "stem": _stem}
@@ -10723,7 +10362,7 @@ elif page == "Reports":
             )
 
         st.divider()
-        if st.button("📝 Create executive summary (topline)"):
+        if st.button("Create executive summary (topline)"):
             analysis_text = (ANALYSIS_DIR / selected).read_text(encoding="utf-8")
             if looks_like_html(analysis_text):
                 analysis_text = html_to_text(analysis_text)
@@ -10743,13 +10382,19 @@ elif page == "Reports":
                 st.error(f"Failed: {_smodel}")
 
         st.divider()
-        st.subheader("📁 Saved reports")
-        reports = sorted(REPORTS_DIR.glob("*.pptx")) + sorted(REPORTS_DIR.glob("*.docx"))
+        st.subheader("Saved reports")
+        # v3.60 fix F8: the exports also write .xlsx (tabulation) and .zip (data only).
+        reports = (sorted(REPORTS_DIR.glob("*.pptx")) + sorted(REPORTS_DIR.glob("*.docx"))
+                   + sorted(REPORTS_DIR.glob("*.xlsx")) + sorted(REPORTS_DIR.glob("*.zip")))
         if reports:
             report_names = [f.name for f in reports]
             report_selected = st.selectbox(T("Pick a saved report", "သိမ်းထားတဲ့ report ရွေးပါ"), report_names)
             if report_selected.endswith(".pptx"):
                 mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            elif report_selected.endswith(".xlsx"):
+                mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            elif report_selected.endswith(".zip"):
+                mime = "application/zip"
             else:
                 mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             st.download_button(
@@ -10773,7 +10418,7 @@ elif page == "Reports":
                 st.info(T("This report template does not apply to this project's method.", "ဒီ report ပုံစံက ဒီ project ရဲ့ method နဲ့ မကိုက်ဘူး။"))
             else:
                 for _row in _rows:
-                    st.write(("✅ " if _row["present"] else "○ ") + _row["label"]
+                    st.write(("✓ " if _row["present"] else "○ ") + _row["label"]
                              + (f" — {_row['detail']}" if _row.get("detail") else ""))
             if _rep_missing:
                 st.caption(T("Sections with no source data are left out of the export — add them in Google Docs/PowerPoint.", "Source data မရှိတဲ့ အပိုင်းတွေ export မှာ မပါဘူး — Google Docs/PowerPoint မှာ ဖြည့်ပါ။"))
@@ -10781,7 +10426,7 @@ elif page == "Reports":
 
 
 elif page == "Report Editor":
-    st.title("✏️ Report Editor")
+    st.title("Report Editor")
     st.caption(T("Edit in Google Docs — open the Doc, edit, then press Import back. The original file is untouched.", "Google Docs မှာ ပြင် — Doc ဖွင့်, ပြင်ပြီး, Import back နှိပ်. မူရင်း file ကို မထိဘူး."))
 
     saved = sorted(ANALYSIS_DIR.glob("*_analysis.txt"), key=lambda f: f.name)
@@ -10804,7 +10449,7 @@ elif page == "Report Editor":
 
         if docs_available():
             col_c, col_i = st.columns(2)
-            if col_c.button("📄 Create Google Doc"):
+            if col_c.button("Create Google Doc"):
                 title = stem.replace("_", " ")
                 with st.spinner(T("Creating the Google Doc...", "Google Doc ဖန်တီးနေပါတယ်...")):
                     try:
@@ -10825,8 +10470,8 @@ elif page == "Report Editor":
             doc_url_default = st.session_state.get(f"editor_doc_url_{selected}", "")
             doc_input = st.text_input(T("Google Doc link (or ID)", "Google Doc link (သို့မဟုတ် ID)"), value=doc_url_default, key="editor_doc_input")
             if st.session_state.get(f"editor_doc_url_{selected}"):
-                st.link_button("🔗 Open Google Doc", st.session_state[f"editor_doc_url_{selected}"])
-            if col_i.button("⬇️ Import back from Doc"):
+                st.link_button("Open Google Doc", st.session_state[f"editor_doc_url_{selected}"])
+            if col_i.button("Import back from Doc"):
                 doc_id = _doc_id_from_input(doc_input)
                 if not doc_id:
                     st.warning(T("Add the Doc link first.", "Doc link အရင် ထည့်ပါ."))
@@ -10842,7 +10487,7 @@ elif page == "Report Editor":
                             st.error(f"Import မရဘူး: {e}")
         else:
             st.info(T("Google is not connected yet — Docs cannot open. Edit here and save as a new version.", "Google နဲ့ မချိတ်ရသေးဘူး — Doc ဖွင့်လို့ မရသေးဘူး. ဒီမှာ ပြင်ပြီး version အသစ် အဖြစ် သိမ်းလို့ရတယ်."))
-            if st.button("💾 Save as new version"):
+            if st.button("Save as new version"):
                 out_name = f"{stem}_v{next_version_number(stem)}_analysis.txt"
                 store_write_text("analysis", out_name, edited or "")
                 st.success(T(f"Saved: {out_name} — the original {selected} is unchanged.", f"Saved: {out_name} — မူရင်း {selected} က မပြောင်းဘူး."))
@@ -10867,10 +10512,10 @@ elif page == "Report Editor":
             st.caption(T("No new version yet.", "Version အသစ် မရှိသေးဘူး။"))
 
 elif page == "Prompt Library":
-    st.title("📚 Prompt Library")
+    st.title("Prompt Library")
     st.caption("Every prompt Gemini is given, in one place. Prompts live in the code — to change one, ask SM.")
     for _key, _eng in PROMPT_LIBRARY.items():
-        with st.expander(f"{_eng['icon']} {_eng['name']}"):
+        with st.expander(f"{_eng['name']}"):
             st.write(_eng["purpose"])
             st.caption(f"Used by: {_eng['used_by']}")
             st.code(_eng["template"], language="text")

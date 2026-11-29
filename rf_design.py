@@ -1,0 +1,1062 @@
+"""
+rf_design.py - ResearchFlow visual theme and UI helpers for Streamlit.
+
+Look: "black & white design 1" (black / white / greys only), light and dark.
+The earlier teal version is kept beside this file as rf_design.teal.py.
+
+Only streamlit + the standard library. Google Fonts is the only external resource.
+Needs Streamlit >= 1.39 for key-based styling (st.container(key=...), st-key-* classes).
+On older versions the app still works, but the Next Step card and sidebar
+buttons look less polished.
+
+See the usage example at the very end of this file.
+"""
+
+from __future__ import annotations
+
+import html
+from urllib.parse import quote
+
+import streamlit as st
+
+# --------------------------------------------------------------------------- #
+# Palette
+# --------------------------------------------------------------------------- #
+INK = "#111111"        # black used for active items, buttons, icons (light mode)
+INK_DARK = "#000000"
+MUTED = "#3F3F46"      # secondary text (light mode)
+WHITE = "#FFFFFF"
+# Charts: black / white / grey only. One series = CHART_COLOR; several series = CHART_GREYS in
+# order (also set as theme.chartCategoricalColors in .streamlit/config.toml). In dark mode the
+# chart picture is turned over by _DARK_GRID_CSS, so these light-mode values come out as
+# near-white / lighter greys on a near-black chart; do NOT give dark-mode colours here.
+CHART_COLOR = "#111111"
+CHART_GREYS = ["#111111", "#8E8E96", "#55555C", "#BDBDC4"]
+# Old names from the teal version, kept so older calling code does not break.
+TEAL = INK
+TEAL_DARK = INK_DARK
+
+# Every colour the CSS uses, per mode. Greys only (r = g = b, or within a few points).
+_PALETTES = {
+    "light": {
+        "bg": "#FFFFFF",        # page
+        "card": "#FFFFFF",      # cards, sidebar, fields
+        "soft": "#F0F0F2",      # banner card, table heads, hover
+        "soft2": "#F5F5F7",     # next-step card
+        "chip": "#E2E2E6",      # pills, number circles, avatar, icon circles
+        "ink": "#111111",       # solid fills: active pill, primary button, done steps
+        "ink-hover": "#2E2E2E",
+        "on-ink": "#FFFFFF",    # text / icons on a solid fill
+        "ink-chip": "#3C3C3C",  # number circle on the active pill
+        "on-ink-chip": "#FFFFFF",
+        "text": "#111111",      # headings, body, stage names
+        "text2": "#3F3F46",     # secondary text (labels under numbers, upcoming steps)
+        "muted": "#5B5B63",     # placeholders, captions
+        "line": "#D6D6DB",      # card borders, dividers
+        "line2": "#B4B4BC",     # field borders, upcoming step circles and line
+        "art1": "#E6E6EA", "art2": "#DCDCE1", "art3": "#D2D2D8",   # grey wave shapes
+        "paper": "#FFFFFF",     # the document drawing
+        "shadow": "0 1px 2px rgba(17,17,17,.05), 0 6px 18px rgba(17,17,17,.04)",
+        "track-filter": "none",
+    },
+    "dark": {
+        "bg": "#0B0B0C",
+        "card": "#161618",
+        "soft": "#1D1D20",
+        "soft2": "#19191B",
+        "chip": "#303034",
+        "ink": "#FFFFFF",
+        "ink-hover": "#DCDCDC",
+        "on-ink": "#0B0B0C",
+        "ink-chip": "#D2D2D6",
+        "on-ink-chip": "#0B0B0C",
+        "text": "#F5F5F5",
+        "text2": "#CFCFD4",
+        "muted": "#A6A6AD",
+        "line": "#34343A",
+        "line2": "#5E5E66",
+        "art1": "#242427", "art2": "#2B2B2F", "art3": "#333338",
+        "paper": "#161618",
+        "shadow": "0 1px 2px rgba(0,0,0,.5), 0 6px 18px rgba(0,0,0,.35)",
+        "track-filter": "invert(1)",
+    },
+}
+
+# --------------------------------------------------------------------------- #
+# Inline SVG line icons (24x24 grid, stroke only, no emoji)
+# --------------------------------------------------------------------------- #
+_ICONS = {
+    "document": '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>'
+                '<path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/>',
+    "cube": '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
+    "people": '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.5-3.2 2.7-5 5.5-5s5 1.8 5.5 5"/>'
+              '<circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c2.6-.3 4.5 1.2 5 4.3"/>',
+    "waveform": '<path d="M4 11v2M8 8v8M12 4v16M16 8v8M20 11v2"/>',
+    "bars": '<rect x="4" y="12" width="4" height="8" rx="1.2"/>'
+            '<rect x="10" y="4" width="4" height="16" rx="1.2"/>'
+            '<rect x="16" y="9" width="4" height="11" rx="1.2"/>',
+    "check": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    "upload": '<path d="M12 19V6M6.5 11.5L12 6l5.5 5.5"/>',
+    "arrow": '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    "search": '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+    "chevron": '<path d="M6 9.5l6 6 6-6"/>',
+    # --- research / analysis set (pass 3) ---
+    "home": '<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>',
+    "brief": '<rect x="5" y="4.5" width="14" height="16.5" rx="2"/><rect x="9" y="2.5" width="6" height="4" rx="1.2"/>'
+             '<path d="M9 11h6M9 14.5h6M9 18h3.5"/>',
+    "quote": '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'
+             '<path d="M8.5 12.5h7M8.5 16h7M11 12.5c2.2 0 2.2 3.5 0 3.5l3 3"/>',
+    "checklist": '<rect x="5" y="4.5" width="14" height="16.5" rx="2"/><rect x="9" y="2.5" width="6" height="4" rx="1.2"/>'
+                 '<path d="M8.2 11.2l1.3 1.3 2.3-2.5M8.2 16.2l1.3 1.3 2.3-2.5M14 11.5h2.5M14 16.5h2.5"/>',
+    "mic": '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7"/>',
+    "folder": '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+    "folder-up": '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>'
+                 '<path d="M12 17v-5.5M9.5 13.8L12 11.3l2.5 2.5"/>',
+    "layers": '<path d="M12 3.5l8.5 4.5-8.5 4.5L3.5 8z"/><path d="M3.5 12.2l8.5 4.5 8.5-4.5M3.5 16.2l8.5 4.5 8.5-4.5"/>',
+    "scissors": '<circle cx="6.5" cy="6.5" r="2.6"/><circle cx="6.5" cy="17.5" r="2.6"/>'
+                '<path d="M8.6 8.2L20 18M8.6 15.8L20 6"/>',
+    "transcript": '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'
+                  '<path d="M8.5 12h2M12.5 12h3M8.5 15h4M14.5 15h1M8.5 18h3"/>',
+    "shield-check": '<path d="M12 3l7.5 2.8v5.4c0 4.6-3 8-7.5 9.8-4.5-1.8-7.5-5.2-7.5-9.8V5.8z"/>'
+                    '<path d="M8.6 12.2l2.5 2.5 4.4-4.8"/>',
+    "magnifier-chart": '<circle cx="10.5" cy="10.5" r="6.8"/><path d="M15.6 15.6L21 21"/>'
+                       '<path d="M7.8 13v-2M10.5 13V8M13.2 13v-3.5"/>',
+    "pie": '<path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5H12z"/><path d="M15 3.2A8.6 8.6 0 0 1 20.8 9H15z"/>',
+    "bulb": '<path d="M8.5 14.5A6 6 0 1 1 15.5 14.5c-.8.7-1.2 1.5-1.2 2.5H9.7c0-1-.4-1.8-1.2-2.5z"/><path d="M9.8 20h4.4"/>',
+    "report": '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'
+              '<path d="M9 17.5v-3M12 17.5V11M15 17.5v-4.5"/>',
+    "edit": '<path d="M12 5H6.5a2 2 0 0 0-2 2v10.5a2 2 0 0 0 2 2H17a2 2 0 0 0 2-2V12"/>'
+            '<path d="M17.8 3.9a1.9 1.9 0 0 1 2.7 2.7L12.5 14.6 9 15.4l.8-3.5z"/>',
+    "slides": '<rect x="3.5" y="4.5" width="17" height="11.5" rx="1.5"/><path d="M12 16v2.5M8 21l4-2.5 4 2.5"/>'
+              '<path d="M8 12.5v-2M12 12.5V8M16 12.5v-3.2"/>',
+    "book": '<path d="M12 6.5c-2-1.5-4.6-2-8-2v13.5c3.4 0 6 .5 8 2 2-1.5 4.6-2 8-2V4.5c-3.4 0-6 .5-8 2z"/><path d="M12 6.5V20"/>',
+    "plus": '<circle cx="12" cy="12" r="8.5"/><path d="M12 8.2v7.6M8.2 12h7.6"/>',
+    "gear": '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>',
+}
+# Where each icon is meant to be used (also drawn on the icon sheet).
+ICON_USES = {
+    "home": "Dashboard (sidebar)", "plus": "New project (sidebar, page title)", "book": "Prompt Library",
+    "brief": "Stage 1 Client Brief; Client Brief page", "quote": "Proposal & Quotation page",
+    "checklist": "Stage 2 Research Design; Research Design page",
+    "mic": "Stage 3 Fieldworks; Fieldworks page", "people": "Interviews / respondents stat card",
+    "folder": "Stage 4 Data Cleansing; projects stat card", "folder-up": "Upload & Transcribe page",
+    "layers": "Batch Processing page", "scissors": "Upload & Split page", "transcript": "Transcripts page; transcripts stat card",
+    "shield-check": "Data Cleansing (Quality Control) page", "waveform": "Audio files stat card",
+    "magnifier-chart": "Stage 5 Analysis & Reports; Market Analysis page", "pie": "Quantitative Analysis page",
+    "bulb": "Insights page", "report": "Reports page; reports stat card", "edit": "Report Editor page",
+    "slides": "Presentation page", "bars": "generic number card", "document": "generic document",
+    "gear": "Settings (sidebar)", "search": "Search field", "check": "done mark", "arrow": "button arrow",
+}
+# Default icon for stage 1..5 (used when a stage does not specify its own).
+_STAGE_ICONS = ["brief", "checklist", "mic", "folder", "magnifier-chart"]
+
+
+def _svg(name: str, size: int = 22, color: str = "currentColor", stroke: float = 2) -> str:
+    """Return an inline <svg> string for a named icon (takes the text colour by default)."""
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" '
+        f'viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="{stroke}" '
+        f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        f'{_ICONS.get(name, _ICONS["document"])}</svg>'
+    )
+
+
+def _icon_uri(name: str, color: str = "#000000", stroke: float = 2) -> str:
+    """CSS-ready data URI of an icon. Used as a CSS mask, so the icon is painted in
+    the current text colour and follows light / dark by itself."""
+    return "data:image/svg+xml;utf8," + quote(_svg(name, 24, color, stroke))
+
+
+def _esc(value) -> str:
+    return html.escape(str(value), quote=True)
+
+
+# --------------------------------------------------------------------------- #
+# Global CSS
+# --------------------------------------------------------------------------- #
+_CSS = """
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Myanmar:wght@400;500;600;700&display=swap');
+
+/* Black & white design 1. Variable names start with --rfd- so they cannot
+   collide with the app's own older --rf-* variables. Greys only.
+   The colour values are written by apply_theme(mode=...) in a :root block
+   placed after this text, so the same rules serve light and dark. */
+:root{
+  --rfd-radius:16px;
+  --rfd-font:'Inter','Noto Sans Myanmar','Pyidaungsu','Myanmar Text',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+}
+
+/* ---- base: font, background, text colour ------------------------------ */
+html, body, .stApp,
+.stApp :is(p, li, label, h1, h2, h3, h4, h5, h6, input, textarea, button, select, td, th, a, summary, small),
+.stApp [data-testid="stMarkdownContainer"], .stApp :is([class^="rf-"], [class*=" rf-"], .rfd-logo span) { font-family: var(--rfd-font) !important; }
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] { background: var(--rfd-bg); color: var(--rfd-text); }
+.stApp :is(p, li, label, td, th, summary, [data-testid="stMarkdownContainer"]) { color: var(--rfd-text); }
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p { color: var(--rfd-text2) !important; opacity: 1 !important; }
+/* leftovers pass: the top strip is solid, so page text no longer shows through it when scrolled */
+[data-testid="stHeader"] { background: var(--rfd-bg) !important; height: 2.75rem; }
+[data-testid="stHeader"] :is(button, a, span, svg), [data-testid="stToolbar"] { color: var(--rfd-text) !important; }
+[data-testid="stSidebarCollapseButton"] :is(button, span), [data-testid="stExpandSidebarButton"] :is(button, span) { color: var(--rfd-text2) !important; }
+footer, [data-testid="stDecoration"] { display: none; }
+.block-container { max-width: 1180px; padding: 2.9rem 2.4rem 4rem; }
+.stApp :is(h1, h2, h3, h4, h5, h6) { color: var(--rfd-text); font-weight: 700; line-height: 1.45; }
+h2 { font-size: 1.4rem; margin-top: 1.4rem; }
+h3 { font-size: 1.15rem; }
+.stApp a, .stApp a:visited { color: var(--rfd-text); text-decoration: underline; text-underline-offset: 3px; }
+.stApp a:hover { text-decoration-thickness: 2px; }
+.stApp hr { border-color: var(--rfd-line); margin: 1.5rem 0; }
+::selection { background: var(--rfd-ink); color: var(--rfd-on-ink); }
+
+/* ---- buttons: pill-shaped; primary = solid ink ------------------------- */
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button,
+[data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-primary"] {
+  border-radius: 999px; min-height: 2.7rem; padding: .35rem 1.4rem;
+  font-weight: 600; border: 1.5px solid var(--rfd-line2);
+  background: var(--rfd-card); color: var(--rfd-text); box-shadow: none;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.stButton > button:hover, .stDownloadButton > button:hover, .stFormSubmitButton > button:hover {
+  border-color: var(--rfd-ink); color: var(--rfd-text); background: var(--rfd-soft);
+}
+.stButton > button:active, .stDownloadButton > button:active, .stFormSubmitButton > button:active {
+  background: var(--rfd-chip); color: var(--rfd-text); border-color: var(--rfd-ink);
+}
+.stButton > button p, .stDownloadButton > button p, .stFormSubmitButton > button p { color: inherit; }
+.stApp button[kind="primary"], .stApp [data-testid="stBaseButton-primary"] {
+  background: var(--rfd-ink); border-color: var(--rfd-ink); color: var(--rfd-on-ink);
+}
+.stApp button[kind="primary"]:hover, .stApp [data-testid="stBaseButton-primary"]:hover,
+.stApp button[kind="primary"]:active, .stApp [data-testid="stBaseButton-primary"]:active,
+.stApp button[kind="primary"]:focus:not(:active) {
+  background: var(--rfd-ink-hover); border-color: var(--rfd-ink-hover); color: var(--rfd-on-ink);
+}
+.stApp button[kind="primary"] p, .stApp [data-testid="stBaseButton-primary"] p { color: var(--rfd-on-ink); }
+button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--rfd-ink) !important; outline-offset: 2px; box-shadow: none !important;
+}
+.stButton > button:focus:not(:active), .stDownloadButton > button:focus:not(:active) {
+  border-color: var(--rfd-ink); box-shadow: none;
+}
+.stButton > button[kind="secondary"]:focus:not(:active) { color: var(--rfd-text); }
+
+/* ---- inputs (Streamlit 1.67 has no BaseWeb: fields are data-testid / role=group) */
+[data-testid="stTextInputRootElement"], [data-testid="stTextAreaRootElement"],
+[data-testid="stNumberInputContainer"], [data-testid="stDateInput"] > div > div,
+[data-testid="stSelectbox"] [role="group"], [data-testid="stMultiSelect"] [role="group"] {
+  border-radius: 12px !important; background-color: var(--rfd-card) !important;
+  border: 1.5px solid var(--rfd-line2) !important; color: var(--rfd-text) !important;
+}
+[data-testid="stTextInputRootElement"]:focus-within, [data-testid="stTextAreaRootElement"]:focus-within,
+[data-testid="stNumberInputContainer"]:focus-within,
+[data-testid="stSelectbox"] [role="group"]:focus-within, [data-testid="stMultiSelect"] [role="group"]:focus-within {
+  border-color: var(--rfd-ink) !important; box-shadow: 0 0 0 3px var(--rfd-chip) !important;
+}
+.stApp input, .stApp textarea { caret-color: var(--rfd-text); color: var(--rfd-text) !important; background-color: transparent !important; }
+.stApp input::placeholder, .stApp textarea::placeholder { color: var(--rfd-muted) !important; opacity: 1 !important; }
+[data-testid="stSelectbox"] button, [data-testid="stMultiSelect"] button, [data-testid="stNumberInput"] button {
+  color: var(--rfd-text) !important; background-color: transparent !important;
+}
+[data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] :is(p, div, span, label) { color: var(--rfd-text) !important; }
+[data-testid="stWidgetLabel"] p { font-weight: 500; }
+[data-testid="stSelectboxVirtualDropdown"], [data-testid="stMultiSelectDropdown"] {
+  background-color: var(--rfd-card) !important; border: 1px solid var(--rfd-line2) !important; border-radius: 12px;
+}
+[data-testid="stSelectboxVirtualDropdown"] :is(ul, li, div), [data-testid="stMultiSelectDropdown"] :is(ul, li, div) {
+  color: var(--rfd-text) !important; background-color: var(--rfd-card) !important;
+}
+[data-testid="stSelectboxVirtualDropdown"] li:hover, [data-testid="stMultiSelectDropdown"] li:hover,
+[data-testid="stSelectboxVirtualDropdown"] li[aria-selected="true"], [data-testid="stMultiSelectDropdown"] li[aria-selected="true"],
+[data-testid="stSelectboxVirtualDropdown"] :is([data-hovered], [data-focused]),
+[data-testid="stMultiSelectDropdown"] :is([data-hovered], [data-focused]),
+[data-testid="stSelectboxVirtualDropdown"] :is(li:hover, li[aria-selected="true"], [data-hovered], [data-focused]) div,
+[data-testid="stMultiSelectDropdown"] :is(li:hover, li[aria-selected="true"], [data-hovered], [data-focused]) div {
+  background-color: var(--rfd-chip) !important;
+}
+[data-testid="stFileUploaderDropzone"], [data-testid="stFileUploader"] section {
+  border-radius: var(--rfd-radius); border: 1.5px dashed var(--rfd-line2) !important; background: var(--rfd-card) !important;
+}
+[data-testid="stFileUploader"] section :is(p, span, small, div) { color: var(--rfd-text) !important; }
+[data-testid="stFileUploader"] section small { color: var(--rfd-muted) !important; }
+[data-testid="stCodeBlock"], [data-testid="stCodeBlock"] pre { background: var(--rfd-soft) !important; }
+[data-testid="stCodeBlock"] code, .stApp code { color: var(--rfd-text) !important; background: var(--rfd-soft) !important; }
+
+/* Tick boxes, radio buttons, switches, slider, tags, progress bar: ink, not the
+   Streamlit accent colour. */
+[data-testid="stCheckbox"] label > div:first-of-type { border-color: var(--rfd-line2) !important; background-color: var(--rfd-card) !important; }
+[data-testid="stCheckbox"] label:has(input[role="switch"]) > div:first-of-type { background-color: var(--rfd-line2) !important; }
+[data-testid="stCheckbox"] label:has(input[role="switch"]) > div:first-of-type > div { background-color: var(--rfd-on-ink) !important; }
+[data-testid="stCheckbox"] label:has(input:checked) > div:first-of-type {
+  background-color: var(--rfd-ink) !important; border-color: var(--rfd-ink) !important;
+}
+[data-testid="stCheckbox"] label:has(input:checked) > div:first-of-type svg { color: var(--rfd-on-ink) !important; stroke: var(--rfd-on-ink) !important; }
+[data-testid="stCheckbox"] label :is(p, span, div), [data-testid="stRadio"] label :is(p, span) { color: var(--rfd-text) !important; }
+label[data-testid="stRadioOption"] > div > div:first-child { border-color: var(--rfd-line2) !important; background-color: var(--rfd-card) !important; }
+label[data-testid="stRadioOption"]:not(:has(input:checked)) > div > div:first-child > div { background-color: var(--rfd-card) !important; }
+label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child {
+  background-color: var(--rfd-ink) !important; border-color: var(--rfd-ink) !important;
+}
+label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > div { background-color: var(--rfd-on-ink) !important; }
+/* the slider track is an inline gradient built from the config colours; in dark it is flipped */
+[data-testid="stSlider"] [role="group"] > div > div:first-child { filter: var(--rfd-track-filter); }
+[data-testid="stSlider"] div:has(> div > input[type="range"]) { background-color: var(--rfd-ink) !important; box-shadow: none !important; }
+[data-testid="stSlider"] [data-testid="stSliderThumbValue"], [data-testid="stSlider"] [data-testid="stSliderThumbValue"] p,
+[data-testid="stSlider"] [data-testid="stSliderTickBar"] * { color: var(--rfd-text) !important; }
+[data-testid="stMultiSelectTagsContainer"] [role="group"] > span { background-color: var(--rfd-ink) !important; color: var(--rfd-on-ink) !important; }
+[data-testid="stMultiSelectTagsContainer"] [role="group"] > span :is(span, button, svg) { color: var(--rfd-on-ink) !important; }
+[data-testid="stProgress"] [role="progressbar"] > div, [data-testid="stProgressBarTrack"] { background-color: var(--rfd-chip) !important; }
+[data-testid="stProgressBarTrack"] > div, [data-testid="stProgress"] [role="progressbar"] > div > div { background-color: var(--rfd-ink) !important; }
+[data-testid="stSpinner"] i { border-top-color: var(--rfd-ink) !important; }
+
+/* ---- expanders, tabs, tables, alerts, metrics -------------------------- */
+[data-testid="stExpander"] details {
+  border: 1px solid var(--rfd-line) !important; border-radius: var(--rfd-radius); background: var(--rfd-card) !important;
+}
+[data-testid="stExpander"] summary { background-color: var(--rfd-soft) !important; padding: .8rem 1.1rem; font-weight: 600; color: var(--rfd-text) !important; }
+[data-testid="stExpander"] summary :is(p, span, div) { color: var(--rfd-text) !important; }
+[data-testid="stExpander"] summary:hover svg { fill: var(--rfd-text); }
+[data-testid="stExpanderDetails"] { border-color: var(--rfd-line) !important; }
+[data-testid="stTabs"] [role="tablist"] { border-bottom-color: var(--rfd-line) !important; box-shadow: inset 0 -1px 0 var(--rfd-line); }
+[data-testid="stTabs"] [role="tab"] { color: var(--rfd-text2) !important; font-weight: 500; }
+[data-testid="stTabs"] [role="tab"]:hover { color: var(--rfd-text) !important; }
+[data-testid="stTabs"] [role="tab"] p { color: inherit !important; }
+/* leftovers pass: the small scroll arrows at the ends of a long tab row follow the page colour (they were white in dark) */
+[data-testid="stTabsScrollRight"] { background: linear-gradient(to right, transparent, var(--rfd-bg) 40%) !important; color: var(--rfd-text2) !important; }
+[data-testid="stTabsScrollLeft"] { background: linear-gradient(to left, transparent, var(--rfd-bg) 40%) !important; color: var(--rfd-text2) !important; }
+:is([data-testid="stTabsScrollRight"], [data-testid="stTabsScrollLeft"]) svg { color: var(--rfd-text2) !important; fill: currentColor; }
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] { color: var(--rfd-text) !important; font-weight: 700; }
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] > div[data-rac] { background-color: var(--rfd-ink) !important; }
+[data-testid="stDataFrame"], [data-testid="stTable"] {
+  border: 1px solid var(--rfd-line); border-radius: 14px; overflow: hidden; background: var(--rfd-card);
+}
+[data-testid="stTable"] table { border-collapse: collapse; width: 100%; }
+[data-testid="stTable"] th { background: var(--rfd-soft) !important; color: var(--rfd-text) !important; font-weight: 600; text-align: left; }
+[data-testid="stTable"] td { background: var(--rfd-card) !important; color: var(--rfd-text) !important; }
+[data-testid="stTable"] th, [data-testid="stTable"] td { padding: .6rem .8rem; border: none !important; border-bottom: 1px solid var(--rfd-line) !important; }
+[data-testid="stAlert"] { border-radius: 14px; }
+/* Information and success notes are grey. Warning and error notes keep their
+   own warning colours on purpose (both modes), so a problem is never missed. */
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"]),
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) {
+  background: var(--rfd-soft) !important; color: var(--rfd-text) !important;
+  border: 1px solid var(--rfd-line); border-left: 4px solid var(--rfd-ink);
+}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"]) :is(p, li, span, svg, div),
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) :is(p, li, span, svg, div) {
+  color: var(--rfd-text) !important; fill: var(--rfd-text) !important;
+}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) :is(p, li, span, div),
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) :is(p, li, span, div) { color: #1B1B1B !important; }
+[data-testid="stMetric"] {
+  background: var(--rfd-card); border: 1px solid var(--rfd-line); border-radius: var(--rfd-radius); padding: .9rem 1.1rem;
+}
+[data-testid="stMetric"] :is(p, div, label) { color: var(--rfd-text) !important; }
+/* Generic card: wrap content in st.container(key="rf_card_<name>") */
+[class*="st-key-rf_card"] {
+  background: var(--rfd-card); border: 1px solid var(--rfd-line); border-radius: 18px; padding: 1.3rem 1.5rem;
+  box-shadow: var(--rfd-shadow);
+}
+
+/* ---- sidebar (white / dark card) --------------------------------------- */
+section[data-testid="stSidebar"], section[data-testid="stSidebar"] > div { background: var(--rfd-card) !important; }
+section[data-testid="stSidebar"] { border-right: 1px solid var(--rfd-line); }
+@media (min-width: 992px) {
+  section[data-testid="stSidebar"][aria-expanded="true"] { width: 312px !important; min-width: 312px !important; }
+}
+[data-testid="stSidebarHeader"] { height: 2.75rem !important; min-height: 2.75rem; padding-top: .4rem; padding-bottom: 0; }
+section[data-testid="stSidebar"] [data-testid="stSidebarContent"] { padding-left: .2rem; padding-right: .2rem; }
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding: .15rem .75rem 1.5rem !important; }
+section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
+.rfd-logo { display: flex; align-items: center; gap: .7rem; padding: .2rem .7rem 1.9rem; height: 46px; box-sizing: content-box; color: var(--rfd-text); }
+.rfd-logo svg { flex: 0 0 auto; }
+.rfd-logo span { font-size: 1.62rem; font-weight: 700; color: var(--rfd-text); }
+.rfd-logo span.rf-latin { letter-spacing: -0.02em; }
+
+/* nav buttons (keys: rf_nav_*, rf_navon_*, rf_sub_*, rf_subon_*) */
+[class*="st-key-rf_nav"], [class*="st-key-rf_sub"] { width: 100%; }
+[class*="st-key-rf_nav"] button, [class*="st-key-rf_sub"] button {
+  width: 100%; display: flex; justify-content: flex-start; align-items: center; gap: .65rem;
+  background: transparent; border: none; border-radius: 16px; box-shadow: none;
+  padding: .8rem .35rem .8rem .95rem; min-height: 4.1rem; color: var(--rfd-text); font-weight: 500; text-align: left;
+}
+.stApp [class*="st-key-rf_nav"] button p, .stApp [class*="st-key-rf_sub"] button p {
+  text-align: left; color: inherit; line-height: 1.45; font-size: 1.05rem; font-weight: inherit;
+}
+[class*="st-key-rf_nav"] [data-testid="stElementContainer"], [class*="st-key-rf_sub"] [data-testid="stElementContainer"],
+[class*="st-key-rf_nav"][data-testid="stElementContainer"], [class*="st-key-rf_sub"][data-testid="stElementContainer"],
+[class*="st-key-rf_nav"] .stButton, [class*="st-key-rf_sub"] .stButton { width: 100% !important; }
+[class*="st-key-rf_nav"] button > div, [class*="st-key-rf_sub"] button > div {
+  flex: 1 1 auto; display: flex; justify-content: flex-start; align-items: center; gap: .55rem; text-align: left;
+}
+[class*="st-key-rf_nav"] button::before {      /* stage icon: a mask, painted in the text colour */
+  content: ""; flex: 0 0 30px; height: 30px; background-color: currentColor;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center;
+  -webkit-mask-size: contain; mask-size: contain;
+}
+[class*="st-key-rf_nav"] button > div::before { /* small numbered circle; the number comes from per-button CSS */
+  flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--rfd-chip); color: var(--rfd-text); font-size: .8rem; font-weight: 600; line-height: 1;
+}
+[class*="st-key-rf_nav"] button:hover, [class*="st-key-rf_sub"] button:hover,
+[class*="st-key-rf_nav"] button:focus:not(:active), [class*="st-key-rf_sub"] button:focus:not(:active) {
+  background: var(--rfd-soft); color: var(--rfd-text); border: none;
+}
+[class*="st-key-rf_navon_"] button, [class*="st-key-rf_navon_"] button:hover,
+[class*="st-key-rf_navon_"] button:focus:not(:active), [class*="st-key-rf_navon_"] button:active {
+  background: var(--rfd-ink); color: var(--rfd-on-ink); font-weight: 600; border: none;
+  box-shadow: 0 6px 14px rgba(0,0,0,.16);
+}
+.stApp [class*="st-key-rf_navon_"] button p { color: var(--rfd-on-ink); }
+[class*="st-key-rf_navon_"] button > div::before { background: var(--rfd-ink-chip); color: var(--rfd-on-ink-chip); }
+/* pages under the active stage: reachable, but quiet */
+[class*="st-key-rf_sub"] button { min-height: 2.05rem; padding: .2rem .8rem .2rem 4.35rem; position: relative; color: var(--rfd-text2); border-radius: 10px; }
+.stApp [class*="st-key-rf_sub"] button p { font-size: .93rem; }
+[class*="st-key-rf_sub"] button { padding-left: 4.9rem; }
+[class*="st-key-rf_sub"] button::after {       /* small line icon per page (mask; falls back to nothing) */
+  content: ""; position: absolute; left: 3.25rem; top: 50%; width: 19px; height: 19px; margin-top: -9.5px;
+  background-color: var(--rfd-muted);
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center;
+  -webkit-mask-size: contain; mask-size: contain;
+}
+[class*="st-key-rf_subon_"] button { color: var(--rfd-text); font-weight: 700; background: var(--rfd-soft); }
+[class*="st-key-rf_subon_"] button::after { background-color: var(--rfd-ink); }
+/* items outside the stages (Dashboard, New project, Prompt Library): same row, no number circle */
+[class*="st-key-rf_navx"] button { min-height: 3.1rem; padding-top: .45rem; padding-bottom: .45rem; }
+[class*="st-key-rf_navx"] button::before { flex-basis: 26px; height: 26px; margin: 0 2px; }
+[class*="st-key-rf_navx"] button > div::before { display: none; }
+[class*="st-key-rf_navxon_"] button, [class*="st-key-rf_navxon_"] button:hover,
+[class*="st-key-rf_navxon_"] button:focus:not(:active), [class*="st-key-rf_navxon_"] button:active {
+  background: var(--rfd-ink); color: var(--rfd-on-ink); font-weight: 600; border: none;
+}
+.stApp [class*="st-key-rf_navxon_"] button p { color: var(--rfd-on-ink); }
+.rf-nav-gap { height: .5rem; border-top: 1px solid var(--rfd-line); margin: .6rem .7rem 0; }
+
+/* ---- top bar: project picker pill, search field, initials avatar -------- */
+[class*="st-key-rf_topbar"] { margin: 0 0 1.2rem; gap: .8rem; }
+[class*="st-key-rf_topbar"] [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; align-items: center; gap: 1rem; }
+[class*="st-key-rf_topbar"] [data-testid="stColumn"] { min-width: 0 !important; }
+[class*="st-key-rf_topbar"] [data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }
+[class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(1) { flex: 0 1 250px !important; width: 250px !important; }
+[class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(2) { flex: 1 1 auto !important; width: auto !important; }
+[class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(2) > div { max-width: 620px; margin: 0 auto; width: 100%; }
+[class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(3) { flex: 0 0 54px !important; width: 54px !important; }
+[class*="st-key-rf_topbar"] [data-testid="stSelectbox"] [role="group"],
+[class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"] {
+  border-radius: 999px !important; height: 54px; min-height: 54px; border: 1.5px solid var(--rfd-line2) !important;
+  background-color: var(--rfd-card) !important; align-items: center;
+}
+[class*="st-key-rf_topbar"] [data-testid="stSelectbox"] input { font-weight: 700; font-size: 1.12rem; padding-left: 1.35rem; height: 50px; }
+[class*="st-key-rf_topbar"] [data-testid="stSelectbox"] button { padding-right: .7rem; }
+[class*="st-key-rf_topbar"] [data-testid="stSelectbox"] button svg { width: 1.5rem; height: 1.5rem; }
+[class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"] { position: relative; }
+[class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"]::before {
+  content: ""; position: absolute; left: 1.25rem; top: 50%; width: 24px; height: 24px; margin-top: -12px;
+  background-color: var(--rfd-text); pointer-events: none;
+  -webkit-mask: url("__SEARCH__") center / contain no-repeat; mask: url("__SEARCH__") center / contain no-repeat;
+}
+[class*="st-key-rf_topbar"] [data-testid="stTextInputField"] { padding-left: 3.4rem; font-size: 1.1rem; height: 50px; }
+[class*="st-key-rf_topbar"] [data-testid="InputInstructions"] { display: none; }
+.rf-avatar {
+  width: 54px; height: 54px; border-radius: 50%; background: var(--rfd-chip); color: var(--rfd-text);
+  display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.1rem; line-height: 1;
+}
+.rf-tb-brand { display: none; align-items: center; justify-content: space-between; }
+.rf-tb-brand .rfd-logo { padding: 0; height: auto; }
+
+/* ---- page header (plain) and header banner card ------------------------ */
+.rf-page-header { margin: 0 0 1.3rem; }
+.rf-page-header h1 { font-size: 2rem; line-height: 1.45; margin: 0; padding: 0; color: var(--rfd-text); }
+.rf-page-header p { margin: .35rem 0 0; color: var(--rfd-text2); font-size: 1.05rem; line-height: 1.6; }
+.rf-eyebrow { font-size: 1rem; font-weight: 500; color: var(--rfd-text2); line-height: 1.6; margin: 0 0 .1rem; }
+.rf-eyebrow.rf-latin { text-transform: uppercase; letter-spacing: .07em; }
+.rf-page-header.rf-banner {
+  position: relative; overflow: hidden; background: var(--rfd-soft); border: 1px solid var(--rfd-line);
+  border-radius: 22px; padding: 1.9rem 2.4rem 2.1rem; margin: 0 0 2rem;
+}
+.rf-banner h1 { font-size: 3.1rem; font-weight: 700; line-height: 1.35; position: relative; z-index: 1; }
+.rf-banner h1.rf-latin { letter-spacing: -0.02em; line-height: 1.25; }
+.rf-banner p, .rf-banner .rf-eyebrow { position: relative; z-index: 1; }
+.rf-banner p { color: var(--rfd-text); font-size: 1.25rem; margin-top: .4rem; }
+.rf-banner-art { position: absolute; right: 0; top: 0; height: 100%; width: 50%; pointer-events: none; }
+.rf-banner-art svg { width: 100%; height: 100%; display: block; }
+.rf-a1 { fill: var(--rfd-art1); } .rf-a2 { fill: var(--rfd-art2); } .rf-a3 { fill: var(--rfd-art3); }
+.rf-paper { fill: var(--rfd-paper); stroke: var(--rfd-text); }
+.rf-pen { fill: none; stroke: var(--rfd-text); }
+.rf-dot { fill: var(--rfd-ink); } .rf-dot-pen { fill: none; stroke: var(--rfd-on-ink); }
+
+/* ---- progress tracker (numbered circles) ------------------------------- */
+.rf-steps { display: flex; margin: .2rem 0 1.9rem; }
+.rf-step {
+  flex: 1 1 0; min-width: 0; position: relative; display: flex; flex-direction: column;
+  align-items: center; text-align: center; gap: .75rem; padding: 0 .25rem;
+}
+.rf-step::before {            /* connector to previous step */
+  content: ""; position: absolute; top: 19px; right: 50%; width: 100%; height: 2px;
+  background: var(--rfd-line2);
+}
+.rf-step:first-child::before { display: none; }
+.rf-step.line-on::before { background: var(--rfd-ink); height: 3px; top: 18.5px; }
+.rf-node {
+  position: relative; z-index: 1; width: 40px; height: 40px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--rfd-card); border: 2px solid var(--rfd-line2);
+  color: var(--rfd-text2); font-size: 1.15rem; font-weight: 600; line-height: 1;
+}
+.rf-step.done .rf-node { background: var(--rfd-ink); border-color: var(--rfd-ink); color: var(--rfd-on-ink); }
+.rf-step.current .rf-node { border: 3px solid var(--rfd-ink); color: var(--rfd-text); font-weight: 700; }
+.rf-step-label { font-size: 1.15rem; line-height: 1.4; color: var(--rfd-text2); font-weight: 500; max-width: 9.5rem; }
+.rf-step.done .rf-step-label, .rf-step.current .rf-step-label { color: var(--rfd-text); }
+.rf-step.current .rf-step-label { font-weight: 700; }
+
+/* ---- next-step card ---------------------------------------------------- */
+[class*="st-key-rf_next_"] {
+  position: relative; overflow: hidden; background: var(--rfd-soft2); border: 1px solid var(--rfd-line);
+  border-radius: 22px; padding: 1.9rem 2.2rem 2.1rem; margin: .2rem 0 .9rem; gap: 1.1rem;
+}
+.rf-next-body { max-width: calc(100% - 300px); position: relative; z-index: 1; }
+.rf-next-eyebrow {
+  display: inline-block; background: var(--rfd-chip); color: var(--rfd-text); font-weight: 600;
+  font-size: 1.1rem; line-height: 1.5; padding: .3rem 1.1rem; border-radius: 999px; margin-bottom: .9rem;
+}
+.rf-next-title { font-size: 2.2rem; font-weight: 700; line-height: 1.4; color: var(--rfd-text); }
+.rf-next-title.rf-latin { letter-spacing: -0.015em; line-height: 1.3; }
+.rf-next-text { margin-top: .45rem; margin-bottom: .35rem; color: var(--rfd-text); font-size: 1.25rem; line-height: 1.6; }
+.rf-next-art { position: absolute; top: 50%; right: 2.2rem; width: 290px; transform: translateY(-50%); pointer-events: none; }
+.rf-next-art svg { width: 100%; height: auto; display: block; }
+[class*="st-key-rf_next_"] .stButton { position: relative; z-index: 1; }
+[class*="st-key-rf_next_"] .stButton > button {
+  min-height: 3.6rem; padding: .4rem 2.5rem; gap: .9rem; display: flex; align-items: center; justify-content: center;
+}
+[class*="st-key-rf_next_"] .stButton > button p { font-size: 1.14rem; font-weight: 600; }
+[class*="st-key-rf_next_"] .stButton > button > div { flex: 0 1 auto; width: auto; }
+[class*="st-key-rf_next_"] .stButton > button::after {   /* arrow, painted in the button's text colour */
+  content: ""; flex: 0 0 22px; width: 22px; height: 22px; background-color: currentColor;
+  -webkit-mask: url("__ARROW__") center / contain no-repeat; mask: url("__ARROW__") center / contain no-repeat;
+}
+
+/* ---- stat cards -------------------------------------------------------- */
+.rf-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.4rem; margin: .3rem 0 1.4rem; }
+.rf-stat {
+  display: flex; align-items: center; gap: 1.3rem; background: var(--rfd-card);
+  border: 1px solid var(--rfd-line); border-radius: 18px; padding: 1.5rem 1.6rem; box-shadow: var(--rfd-shadow);
+}
+.rf-stat-icon {
+  flex: 0 0 76px; height: 76px; border-radius: 50%; background: var(--rfd-chip); color: var(--rfd-text);
+  display: flex; align-items: center; justify-content: center;
+}
+.rf-stat-value { font-size: 2.25rem; font-weight: 700; line-height: 1.2; color: var(--rfd-text); }
+.rf-stat-label { color: var(--rfd-text2); font-size: 1.15rem; line-height: 1.5; margin-top: .1rem; }
+
+/* ---- narrower windows: keep things from crowding ---------------------- */
+@media (max-width: 1100px) {
+  .rf-banner h1 { font-size: 2.3rem; }
+  .rf-next-title { font-size: 1.7rem; }
+  .rf-stat { padding: 1.1rem 1.2rem; gap: 1rem; }
+  .rf-stat-icon { flex-basis: 60px; height: 60px; }
+}
+
+/* ---- phones ------------------------------------------------------------ */
+@media (max-width: 640px) {
+  .block-container { padding: 3.1rem 1rem 3rem; }
+  .rf-tb-brand { display: flex; }
+  .rf-tb-brand .rfd-logo span { font-size: 1.45rem; }
+  .rf-tb-brand .rf-avatar { width: 44px; height: 44px; font-size: .95rem; }
+  [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] [role="group"], [class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"] { height: 50px; min-height: 50px; }
+  [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] input, [class*="st-key-rf_topbar"] [data-testid="stTextInputField"] { height: 46px; }
+  [class*="st-key-rf_topbar"] { margin-bottom: 1.3rem; gap: 1rem; }
+  [class*="st-key-rf_topbar"] [data-testid="stHorizontalBlock"] { gap: .7rem; }
+  [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(1) { flex: 1 1 auto !important; width: auto !important; }
+  [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(2) { flex: 0 0 50px !important; width: 50px !important; transition: flex-basis .15s; }
+  /* open while it is being used OR while it still holds a search word (so the word stays readable next to its results) */
+  [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(2):is(:focus-within, :has(input:not(:placeholder-shown))) { flex: 1 1 62% !important; }
+  [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(3) { display: none !important; }
+  [class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"]::before { left: 12px; }
+  [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(2):not(:focus-within):has(input:placeholder-shown) [data-testid="stTextInputField"] { padding-left: 0; opacity: 0; }
+  /* the app keeps columns side by side on a phone; number cards and button rows then
+     got cut ("Full ...", "Open F..."). Number cards go two per row, button rows stack. */
+  [data-testid="stMain"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [data-testid="stMetric"]) { flex-wrap: wrap !important; }
+  [data-testid="stMain"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [data-testid="stMetric"]) > [data-testid="stColumn"] { flex: 1 1 calc(50% - .5rem) !important; min-width: calc(50% - .5rem) !important; }
+  [data-testid="stMetric"] { padding: .7rem .85rem; }
+  [data-testid="stMetricValue"] { font-size: 1.3rem !important; }
+  [data-testid="stMetricValue"], [data-testid="stMetricValue"] *, [data-testid="stMetricLabel"], [data-testid="stMetricLabel"] * { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere; }
+  [data-testid="stMain"] [data-testid="stHorizontalBlock"]:not(:has(.rf-home-stage)):has(> [data-testid="stColumn"] .stButton):not(:has([data-testid="stMetric"])) { flex-wrap: wrap !important; }
+  [data-testid="stMain"] [data-testid="stHorizontalBlock"]:not(:has(.rf-home-stage)):has(> [data-testid="stColumn"] .stButton):not(:has([data-testid="stMetric"])) > [data-testid="stColumn"] { flex: 1 1 100% !important; min-width: 100% !important; }
+  .rf-page-header h1 { font-size: 1.55rem; }
+  .rf-page-header.rf-banner { padding: 1.1rem 1.2rem 1.25rem; border-radius: 18px; margin-bottom: 1.4rem; }
+  .rf-page-header.rf-banner.rf-phone-hide { display: none; }
+  .rf-banner h1 { font-size: 1.8rem; }
+  .rf-banner p { font-size: 1rem; }
+  .rf-banner-art { width: 60%; opacity: .8; }
+  .rf-steps { margin: .3rem -.35rem 1.5rem; }
+  .rf-step { gap: .5rem; padding: 0 .05rem; }
+  .rf-step::before { top: 15px; }
+  .rf-step.line-on::before { top: 14.5px; }
+  .rf-node { width: 32px; height: 32px; font-size: .95rem; }
+  .rf-step-label { font-size: .78rem; line-height: 1.4; }
+  [class*="st-key-rf_next_"] { padding: 1.25rem 1.2rem 1.35rem; border-radius: 18px; gap: .9rem; }
+  .rf-next-body { max-width: calc(100% - 108px); }
+  .rf-next-eyebrow { font-size: .92rem; padding: .22rem .85rem; margin-bottom: .7rem; }
+  .rf-next-title { font-size: 1.45rem; }
+  .rf-next-text { font-size: 1rem; }
+  .rf-next-art { width: 104px; top: .5rem; right: .3rem; transform: none; }
+  [class*="st-key-rf_next_"] [data-testid="stElementContainer"]:has(.stButton),
+  [class*="st-key-rf_next_"] .stButton, [class*="st-key-rf_next_"] .stButton > button { width: 100% !important; }
+  .rf-stats { grid-template-columns: 1fr; gap: .55rem; }
+  .rf-stat { padding: .85rem 1.1rem; gap: 1.1rem; border-radius: 16px; }
+  .rf-stat-icon { flex-basis: 52px; height: 52px; }
+  .rf-stat-icon svg { width: 27px; height: 27px; }
+  .rf-stat-value { font-size: 1.5rem; }
+  .rf-stat-label { font-size: .98rem; }
+}
+""".replace("__ARROW__", _icon_uri("arrow", "#000000", 2.2)).replace("__SEARCH__", _icon_uri("search", "#000000", 2))
+
+
+def _vars_css(mode: str) -> str:
+    pal = _PALETTES[mode]
+    return ":root{" + "".join(f"--rfd-{k}:{v};" for k, v in pal.items()) + f"color-scheme:{mode};" + "}"
+
+
+def current_mode() -> str:
+    """"light" or "dark": the mode last passed to apply_theme() in this session."""
+    return st.session_state.get("_rf_mode", "light")
+
+
+# Dark mode, interactive tables (st.dataframe / st.data_editor): these are painted by
+# Streamlit on a canvas in Streamlit's own theme, which the Light/Dark buttons of the app
+# cannot switch. As the tables are black/white/grey only, the picture is turned over
+# instead (white -> near-black, dark text -> light). A display workaround, not a theme
+# setting: delete this block to get the light tables back. The small pop-up that opens
+# while typing in a cell is drawn outside the table and keeps Streamlit's light look.
+# Leftovers pass: the same is done for charts (st.bar_chart) and for the sound recorder box
+# (st.audio_input), which Streamlit also paints in its own light theme. Bars are drawn
+# near-black (CHART_COLOR), so turned over they show near-white in dark.
+_DARK_GRID_CSS = """
+[data-testid="stDataFrame"] > * { filter: invert(.92) hue-rotate(180deg); }
+[data-testid="stVegaLiteChart"] { filter: invert(.92) hue-rotate(180deg); }
+[data-testid="stAudioInput"] > :not(label):not([data-testid="stWidgetLabel"]) { filter: invert(.92) hue-rotate(180deg); }
+"""
+
+
+def apply_theme(mode: str = "light") -> None:
+    """Inject the ResearchFlow CSS. Call once, right after st.set_page_config().
+
+    mode: "light" (default; old calls apply_theme() are unchanged) or "dark".
+          Both are black / white / grey only. Dark = near-black page, dark-grey
+          cards, white text; the active stage and the main button turn white with
+          black text. Warning and error notes keep their own colours in both.
+    """
+    mode = "dark" if str(mode).lower() == "dark" else "light"
+    st.session_state["_rf_mode"] = mode
+    st.markdown(f"<style>{_CSS}\n{_vars_css(mode)}{_DARK_GRID_CSS if mode == 'dark' else ''}</style>", unsafe_allow_html=True)
+
+
+def _latin(text) -> str:
+    """CSS class for text with no Myanmar script (only then is letter-spacing applied)."""
+    return " rf-latin" if str(text).isascii() else ""
+
+
+_LOGO_SVG = (
+    '<svg width="34" height="34" viewBox="0 0 30 30" aria-hidden="true">'
+    '<rect x="2" y="14" width="7" height="14" rx="3.5" fill="currentColor"/>'
+    '<rect x="11.5" y="8" width="7" height="20" rx="3.5" fill="currentColor"/>'
+    '<rect x="21" y="2" width="7" height="26" rx="3.5" fill="currentColor"/></svg>'
+)
+
+
+def _logo_html(name: str = "ResearchFlow") -> str:
+    return f'<div class="rfd-logo">{_LOGO_SVG}<span class="{_latin(name).strip()}">{_esc(name)}</span></div>'
+
+
+# --------------------------------------------------------------------------- #
+# Sidebar
+# --------------------------------------------------------------------------- #
+def _norm_stages(stages) -> list[dict]:
+    """Accept dicts {"label","pages","icon"} or tuples (label, pages[, icon])."""
+    out = []
+    for i, s in enumerate(stages):
+        if isinstance(s, dict):
+            label = s.get("label") or s.get("name") or f"Stage {i + 1}"
+            pages, icon = s.get("pages") or [label], s.get("icon")
+        else:
+            label = s[0]
+            pages = s[1] if len(s) > 1 else [label]
+            icon = s[2] if len(s) > 2 else None
+        pages = [pages] if isinstance(pages, str) else list(pages)
+        out.append({"label": str(label), "pages": pages,
+                    "icon": icon or _STAGE_ICONS[i % len(_STAGE_ICONS)]})
+    return out
+
+
+def _goto(page) -> None:
+    """Button callback: runs before the rerun, so no st.rerun() is needed."""
+    st.session_state["rf_page"] = page
+    st.session_state["_rf_clicked"] = True
+
+
+def render_sidebar(stages, current_page=None, page_labels=None, page_icons=None,
+                   top_items=None, bottom_items=None, stage_targets=None):
+    """Draw the sidebar (logo + numbered stages; the active one is a solid pill) and return the selected page.
+
+    stages: list of {"label": str, "pages": [str, ...], "icon": optional icon name}
+            (or tuples (label, pages[, icon])). Pages are shown only under the
+            active stage, and only when that stage has more than one page.
+    current_page: the page the app currently considers active.
+    page_labels:  optional {page: text shown} for the pages under a stage (e.g. Myanmar names).
+    page_icons:   optional {page: icon name}; the small icon in front of a page under a stage.
+    top_items / bottom_items: optional lists of (page, label, icon) drawn above / below the
+                  stages, for pages outside the stages (Dashboard, New project, ...).
+    stage_targets: optional list, one page per stage: the page a stage button opens
+                  (default: the stage's first page).
+    """
+    page_labels, page_icons = page_labels or {}, page_icons or {}
+    top_items, bottom_items = list(top_items or []), list(bottom_items or [])
+    items = _norm_stages(stages)
+    all_pages = [p for s in items for p in s["pages"]] + [t[0] for t in top_items + bottom_items]
+    ss = st.session_state
+
+    # A sidebar click made on this run wins. Otherwise follow the app's own page,
+    # including pages outside the stages (e.g. Dashboard): then no stage is lit.
+    if ss.pop("_rf_clicked", False) and ss.get("rf_page") in all_pages:
+        page = ss["rf_page"]
+    elif current_page is not None:
+        page = current_page
+    else:
+        page = ss.get("rf_page")
+        if page not in all_pages:
+            page = all_pages[0] if all_pages else None
+    ss["rf_page"] = page
+
+    active = next((i for i, s in enumerate(items) if page in s["pages"]), None)
+
+    # Stage icons are painted by CSS on the button's ::before (st.button labels can't hold SVG).
+    # They are CSS masks filled with the button's text colour, so they follow light / dark.
+    icon_css = []
+
+    def _extra(group, tag):
+        for i, it in enumerate(group):
+            p, label = it[0], it[1]
+            icon = it[2] if len(it) > 2 else "document"
+            prefix = "rf_navxon_" if p == page else "rf_navx_"
+            st.button(str(label), key=f"{prefix}{tag}{i}", on_click=_goto, args=(p,))
+            uri = _icon_uri(icon)
+            icon_css.append(f'.st-key-{prefix}{tag}{i} button::before{{-webkit-mask-image:url("{uri}");mask-image:url("{uri}")}}')
+
+    with st.sidebar:
+        st.markdown(_logo_html(), unsafe_allow_html=True)
+        _extra(top_items, "t")
+        for i, s in enumerate(items):
+            on = i == active
+            prefix = "rf_navon_" if on else "rf_nav_"
+            # The stage number is not typed into the label: it is drawn by CSS as a
+            # small circle, like the mockup.
+            st.button(s["label"], key=f"{prefix}{i}",
+                      on_click=_goto, args=(page if on else (
+                          stage_targets[i] if stage_targets and i < len(stage_targets)
+                          and stage_targets[i] in s["pages"] else s["pages"][0]),))
+            uri = _icon_uri(s["icon"])
+            icon_css.append(
+                f'.st-key-{prefix}{i} button::before{{-webkit-mask-image:url("{uri}");mask-image:url("{uri}")}}'
+                f'.st-key-{prefix}{i} button > div::before{{content:"{i + 1}"}}'
+            )
+            if on and len(s["pages"]) > 1:
+                for j, p in enumerate(s["pages"]):
+                    pon = p == page
+                    skey = f"{'rf_subon_' if pon else 'rf_sub_'}{i}_{j}"
+                    st.button(str(page_labels.get(p, p)), key=skey, on_click=_goto, args=(p,))
+                    suri = _icon_uri(page_icons.get(p, "document"))
+                    icon_css.append(f'.st-key-{skey} button::after{{-webkit-mask-image:url("{suri}");mask-image:url("{suri}")}}')
+        if bottom_items:
+            st.markdown('<div class="rf-nav-gap"></div>', unsafe_allow_html=True)
+        _extra(bottom_items, "b")
+        st.markdown(f"<style>{''.join(icon_css)}</style>", unsafe_allow_html=True)
+    return page
+
+
+# --------------------------------------------------------------------------- #
+# Top bar
+# --------------------------------------------------------------------------- #
+def _tb_changed(flag_key: str) -> None:
+    st.session_state[flag_key] = True
+
+
+def render_topbar(projects, current=None, initials: str = "SM", key: str = "main",
+                  search_placeholder: str = "Search project...", show_search: bool = True):
+    """Top bar of the mockup: project picker pill, search field, round initials avatar.
+    On a phone: logo + avatar on one row, then the picker and a round search button
+    (tap it and it opens into a field).
+
+    Look only. The caller decides what a new selection or a search text means.
+
+    projects: list of project names.   current: the project the app has open.
+    Returns the selected project name (current, unless the user just picked another).
+    The search text is in st.session_state[f"rf_tbq_{key}"] (empty string when unused).
+    """
+    projects = [str(p) for p in projects]
+    ss = st.session_state
+    sel_key, q_key, flag = f"rf_tbsel_{key}", f"rf_tbq_{key}", f"_rf_tbchg_{key}"
+    current = str(current) if current is not None else (projects[0] if projects else None)
+    if current is not None and current not in projects:
+        projects = [current] + projects
+    # A pick made by the user on this run wins; otherwise the picker follows the app.
+    if not ss.pop(flag, False) and current is not None and ss.get(sel_key) != current:
+        ss[sel_key] = current
+    avatar = f'<div class="rf-avatar" aria-label="User">{_esc(initials)}</div>'
+    try:
+        box = st.container(key=f"rf_topbar_{key}")
+    except TypeError:
+        box = st.container()
+    with box:
+        # phone-only row (hidden on wide screens, where the logo sits in the sidebar)
+        st.markdown(f'<div class="rf-tb-brand">{_logo_html()}{avatar}</div>', unsafe_allow_html=True)
+        c1, c2, c3 = st.columns([2, 6, 1])
+        with c1:
+            selected = st.selectbox("Project", projects, key=sel_key, label_visibility="collapsed",
+                                    on_change=_tb_changed, args=(flag,)) if projects else None
+        with c2:
+            if show_search:
+                st.text_input("Search", key=q_key, placeholder=search_placeholder, label_visibility="collapsed")
+        with c3:
+            st.markdown(avatar, unsafe_allow_html=True)
+    return selected
+
+
+# --------------------------------------------------------------------------- #
+# Page header
+# --------------------------------------------------------------------------- #
+_BANNER_ART = (
+    '<svg viewBox="0 0 400 160" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+    '<path class="rf-a1" d="M0 160C70 152 120 118 180 80 250 36 310 10 400 0v160z"/>'
+    '<path class="rf-a2" d="M110 160c50-14 92-44 146-70 52-25 92-36 144-38v108z"/>'
+    '<path class="rf-a3" d="M230 160c36-12 66-30 98-44 26-11 48-15 72-15v59z"/></svg>'
+)
+
+
+def page_header(title: str, subtitle: str = "", eyebrow: str = "", banner: bool = False,
+                hide_on_phone: bool = False) -> None:
+    """Page title with an optional subtitle.
+
+    eyebrow: optional small label above the title (shown in small capitals when it is English).
+    banner:  True draws the grey header banner card of the dashboard mockup.
+    hide_on_phone: with banner=True, do not show the banner on a phone (the mockup's
+                   phone screen has no banner; the project name is in the picker).
+    Old calls page_header(title) and page_header(title, subtitle) work unchanged.
+    """
+    eye = f'<div class="rf-eyebrow{_latin(eyebrow)}">{_esc(eyebrow)}</div>' if eyebrow else ""
+    sub = f"<p>{_esc(subtitle)}</p>" if subtitle else ""
+    art = f'<div class="rf-banner-art">{_BANNER_ART}</div>' if banner else ""
+    cls = "rf-page-header rf-banner" if banner else "rf-page-header"
+    if banner and hide_on_phone:
+        cls += " rf-phone-hide"
+    st.markdown(f'<div class="{cls}">{art}{eye}<h1 class="{_latin(title).strip()}">{_esc(title)}</h1>{sub}</div>',
+                unsafe_allow_html=True)
+
+
+def title_icon(icon: str) -> None:
+    """Put a line icon in front of the page title drawn by st.title() on this page
+    (replaces the emoji that used to be typed into the title). Call once per page."""
+    uri = _icon_uri(icon)
+    st.markdown(
+        '<style>.stApp [data-testid="stMain"] [data-testid="stHeading"] h1::before{content:"";display:inline-block;'
+        'width:1.05em;height:1.05em;margin-right:.45em;vertical-align:-.16em;background-color:currentColor;'
+        f'-webkit-mask:url("{uri}") center / contain no-repeat;mask:url("{uri}") center / contain no-repeat}}</style>',
+        unsafe_allow_html=True)
+
+
+def render_icon_sheet(names=None) -> None:
+    """Every icon with its name and where it is used (for review)."""
+    names = list(names or ICON_USES.keys())
+    cells = "".join(
+        f'<div class="rf-stat" style="padding:.8rem 1rem;gap:.9rem"><div class="rf-stat-icon" style="flex:0 0 52px;height:52px">'
+        f'{_svg(n, 28, "currentColor", 2)}</div><div><div style="font-weight:700;color:var(--rfd-text)">{_esc(n)}</div>'
+        f'<div class="rf-stat-label" style="font-size:.9rem">{_esc(ICON_USES.get(n, ""))}</div></div></div>' for n in names)
+    st.markdown(f'<div class="rf-stats" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:.8rem">{cells}</div>',
+                unsafe_allow_html=True)
+
+
+def render_banner(title: str, subtitle: str = "", eyebrow: str = "Project dashboard",
+                  hide_on_phone: bool = False) -> None:
+    """Grey header banner card: small label, big bold name, subtitle."""
+    page_header(title, subtitle, eyebrow=eyebrow, banner=True, hide_on_phone=hide_on_phone)
+
+
+# --------------------------------------------------------------------------- #
+# Progress tracker
+# --------------------------------------------------------------------------- #
+def _norm_status(stage_status) -> list[tuple[str, str]]:
+    """Accept {label: status}, [(label, status)] or [{"label":..,"status":..}]."""
+    pairs = stage_status.items() if isinstance(stage_status, dict) else stage_status
+    out = []
+    for p in pairs:
+        label, status = (p["label"], p.get("status")) if isinstance(p, dict) else (p[0], p[1])
+        s = str(status).lower()
+        if s in ("done", "complete", "completed", "finished"):
+            s = "done"
+        elif s in ("current", "active", "in_progress", "doing"):
+            s = "current"
+        else:
+            s = "todo"
+        out.append((str(label), s))
+    return out
+
+
+def render_progress(stage_status) -> None:
+    """Horizontal step tracker with numbered circles.
+
+    done    = solid circle with the number in the opposite colour; the line between
+              two done steps (and into the current step) is solid and thicker.
+    current = ring in the solid colour with a bold number and bold label.
+    to do   = card-coloured circle with a grey outline and number.
+    """
+    parts, prev_done = [], False
+    for i, (label, status) in enumerate(_norm_status(stage_status)):
+        line_on = i > 0 and prev_done and status in ("done", "current")
+        cls = f"rf-step {status}" + (" line-on" if line_on else "")
+        inner = str(i + 1)
+        parts.append(f'<div class="{cls}" role="listitem"><div class="rf-node">{inner}</div>'
+                     f'<div class="rf-step-label">{_esc(label)}</div></div>')
+        prev_done = status == "done"
+    # Single line, no blank lines: keeps Markdown from treating the HTML as code.
+    st.markdown(f'<div class="rf-steps" role="list">{"".join(parts)}</div>', unsafe_allow_html=True)
+
+
+# --------------------------------------------------------------------------- #
+# Next-step card
+# --------------------------------------------------------------------------- #
+_NEXT_ART = (
+    '<svg viewBox="0 0 240 170" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+    '<path class="rf-a1" d="M10 118C-6 70 40 30 96 34c34 2 50-26 86-14 38 12 56 60 34 98-18 32-66 46-112 42-50-4-84-12-94-42z"/>'
+    '<path class="rf-a2" d="M96 138c-22-34 8-78 50-84 38-5 74 16 78 50 4 30-20 58-56 62-32 3-58-8-72-28z"/>'
+    '<path class="rf-paper" d="M70 24h52l26 26v76a9 9 0 0 1-9 9H70a9 9 0 0 1-9-9V33a9 9 0 0 1 9-9z" stroke-width="3.2" stroke-linejoin="round"/>'
+    '<path class="rf-pen" d="M122 24v18a8 8 0 0 0 8 8h18" stroke-width="3.2" stroke-linejoin="round"/>'
+    '<path class="rf-pen" d="M77 66h48M77 82h48M77 98h48M77 114h30" stroke-width="3.2" stroke-linecap="round"/>'
+    '<circle class="rf-dot" cx="156" cy="124" r="31"/>'
+    '<path class="rf-dot-pen" d="M156 140v-31M143 121.5l13-13 13 13" stroke-width="4" '
+    'stroke-linecap="round" stroke-linejoin="round"/></svg>'
+)
+
+
+def _next_art(icon: str = "") -> str:
+    """The card drawing. With an icon name: the grey shapes with that line icon, large,
+    and a small solid circle holding an arrow (so the drawing matches the next task)."""
+    if not icon or icon not in _ICONS:
+        return _NEXT_ART
+    return (
+        '<svg viewBox="0 0 240 170" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+        '<path class="rf-a1" d="M10 118C-6 70 40 30 96 34c34 2 50-26 86-14 38 12 56 60 34 98-18 32-66 46-112 42-50-4-84-12-94-42z"/>'
+        '<path class="rf-a2" d="M96 138c-22-34 8-78 50-84 38-5 74 16 78 50 4 30-20 58-56 62-32 3-58-8-72-28z"/>'
+        '<g class="rf-pen rf-big-icon" transform="translate(46 18) scale(4.7)" stroke-width="1.15" '
+        f'stroke-linecap="round" stroke-linejoin="round">{_ICONS[icon]}</g>'
+        '<circle class="rf-dot" cx="168" cy="128" r="27"/>'
+        '<path class="rf-dot-pen" d="M156 128h24M170 118l10 10-10 10" stroke-width="4" '
+        'stroke-linecap="round" stroke-linejoin="round"/></svg>')
+
+
+def render_next_step(title: str, text: str, button_label: str, key: str, eyebrow: str = "Next step",
+                     icon: str = "") -> bool:
+    """Light-grey call-to-action card with a "Next step" pill and a solid pill button.
+    Returns True on the run where the button was clicked."""
+    try:
+        box = st.container(key=f"rf_next_{key}")   # keyed container => stylable card (Streamlit >= 1.39)
+    except TypeError:
+        box = st.container()                       # older Streamlit: works, just unstyled
+    with box:
+        st.markdown(
+            f'<div class="rf-next-body"><div class="rf-next-eyebrow">{_esc(eyebrow)}</div>'
+            f'<div class="rf-next-title{_latin(title)}">{_esc(title)}</div>'
+            f'<div class="rf-next-text">{_esc(text)}</div></div>'
+            f'<div class="rf-next-art">{_next_art(icon)}</div>',
+            unsafe_allow_html=True,
+        )
+        return bool(st.button(button_label, key=key, type="primary"))
+
+
+# --------------------------------------------------------------------------- #
+# Stat cards
+# --------------------------------------------------------------------------- #
+def render_stat_cards(items) -> None:
+    """Row of small number cards (wraps to a single column on phones).
+
+    items: list of {"value": 24, "label": "Interviews done", "icon": "people"}
+           or tuples (value, label[, icon]). Icons: people, document, bars, waveform, cube.
+    """
+    cards = []
+    for it in items:
+        if isinstance(it, dict):
+            value, label, icon = it.get("value", ""), it.get("label", ""), it.get("icon", "bars")
+        else:
+            value, label = it[0], it[1]
+            icon = it[2] if len(it) > 2 else "bars"
+        cards.append(
+            f'<div class="rf-stat"><div class="rf-stat-icon">{_svg(icon, 38, "currentColor", 2.2)}</div>'
+            f'<div><div class="rf-stat-value">{_esc(value)}</div>'
+            f'<div class="rf-stat-label">{_esc(label)}</div></div></div>'
+        )
+    st.markdown(f'<div class="rf-stats">{"".join(cards)}</div>', unsafe_allow_html=True)
+
+
+# --------------------------------------------------------------------------- #
+# Usage example
+# --------------------------------------------------------------------------- #
+def _usage_example():
+    """
+    Usage in app.py (logic unchanged; only the presentation calls are new):
+
+        import streamlit as st
+        import rf_design as rf
+
+        st.set_page_config(page_title="ResearchFlow", layout="wide")
+        rf.apply_theme(mode="light")          # or mode="dark"
+
+        STAGES = [
+            {"label": "Brief & Proposal",      "pages": ["Brief", "Proposal"]},
+            {"label": "Research Design",       "pages": ["Design", "Questionnaire"]},
+            {"label": "Fieldwork",             "pages": ["Fieldwork"]},
+            {"label": "Transcripts & Cleansing", "pages": ["Transcripts", "Cleansing"]},
+            {"label": "Analysis & Reports",    "pages": ["Analysis", "Reports"]},
+        ]
+
+        page = rf.render_sidebar(STAGES, st.session_state.get("page", "Brief"))
+        st.session_state["page"] = page
+
+        picked = rf.render_topbar(["CMHL 2027", "YKKO"], current="CMHL 2027", initials="SM")
+        # if picked != current project: the app switches project here (its own logic)
+
+        rf.render_banner("CMHL 2027", "Track your research project at every stage.")   # dashboard
+        # other pages:  rf.page_header("Research Design", "CMHL 2027")
+        rf.render_progress([("Brief & Proposal", "done"), ("Research Design", "done"),
+                            ("Fieldwork", "done"), ("Transcripts & Cleansing", "current"),
+                            ("Analysis & Reports", "todo")])
+
+        if rf.render_next_step("Upload interview transcripts",
+                               "Add files or confirm with your fieldwork team.",
+                               "Go to Transcripts", key="next_transcripts"):
+            st.session_state["page"] = "Transcripts"
+            st.rerun()
+
+        rf.render_stat_cards([
+            {"value": 24, "label": "Interviews done",  "icon": "people"},
+            {"value": 22, "label": "Transcripts ready", "icon": "document"},
+            {"value": 1,  "label": "Reports ready",     "icon": "bars"},
+        ])
+
+    Needed for a fully black & white look: .streamlit/config.toml, so built-in
+    widgets (slider track, focus borders, anything this CSS cannot reach) use
+    black instead of Streamlit's default red accent:
+
+        [theme]
+        primaryColor = "#111111"
+        backgroundColor = "#FFFFFF"
+        secondaryBackgroundColor = "#F0F0F2"
+        textColor = "#111111"
+        font = "sans serif"
+
+    Dark mode is done by this module's CSS on top of that light Streamlit theme
+    (the same way the app does its dark mode today). Things CSS cannot reach keep
+    Streamlit's light look in dark mode: dataframe grids, charts, the audio
+    recorder's waveform.
+
+    Styling hooks for your own code: wrap content in st.container(key="rf_card_xyz")
+    to get a rounded card.
+
+    Not black & white on purpose: st.warning and st.error keep their warning colours.
+    """

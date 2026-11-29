@@ -1,10 +1,10 @@
 [theme]
-base = "light"
-primaryColor = "#1264C5"
-backgroundColor = "#F4F8FF"
-secondaryBackgroundColor = "#F4F8FF"
-textColor = "#10264A"
-font = "sans serif"
+primaryColor = "#111111"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F0F0F2"
+textColor = "#111111"
+# charts with several series: grey steps (same list as rf_design.CHART_GREYS)
+chartCategoricalColors = ["#111111", "#8E8E96", "#55555C", "#BDBDC4"]
 
 [server]
 enableStaticServing = true
