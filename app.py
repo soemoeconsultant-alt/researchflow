@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.73"
+APP_VERSION = "3.74"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -470,24 +470,26 @@ BRIEF_REQUIRED_FIELDS = [
     "scope", "timeline_start", "timeline_end", "deliverables",
 ]
 BRIEF_OPTIONAL_FIELDS = ["project_code", "requirements", "notes", "discussion_guide"]
-# Question to resolve, per required field (English, Myanmar).
+# v3.74: short field names, not question sentences — the questions were
+# removed per Ko Soe ("ဒါတွေရှိသေးတယ်နော် ဖြုတ်လိုက်"). Shown in the Brief
+# summary table and "Questions to resolve" for unfilled fields.
 BRIEF_FIELD_QUESTIONS = {
-    "client_name": ("What is the client's name?", "Client နာမည်က ဘာလဲ။"),
-    "client_contact": ("Who is the contact person?", "ဆက်သွယ်ရမည့်သူက ဘယ်သူလဲ။"),
-    "client_email": ("What is the contact email?", "ဆက်သွယ်ရန် email က ဘာလဲ။"),
-    "industry": ("What industry is the client in?", "Client က ဘယ် industry ကလဲ။"),
-    "background": ("What is the research background and problem?", "သုတေသန နောက်ခံနဲ့ ပြဿနာက ဘာလဲ။"),
-    "objectives": ("What should this research answer?", "ဒီသုတေသနက ဘာကို ဖြေပေးရမလဲ။"),
-    "research_questions": ("What are the research questions?", "Research question တွေက ဘာတွေလဲ။"),
-    "target_audience": ("Who are the respondents?", "ဘယ်သူတွေကို မေးမလဲ။"),
-    "geographic_coverage": ("Which areas does the research cover?", "ဘယ် ဒေသတွေကို လေ့လာမလဲ။"),
-    "methodology": ("What methodology is proposed?", "ဘယ် methodology သုံးမလဲ။"),
-    "sample_size": ("What is the expected sample size?", "Sample size ဘယ်လောက်လဲ။"),
-    "client_need": ("What does the client need, and what outcome is expected?", "Client က ဘာလိုအပ်လဲ၊ ဘာရလဒ် မျှော်လင့်လဲ။"),
-    "scope": ("What is in scope — and out of scope?", "ဘာတွေ ပါမလဲ — ဘာတွေ မပါဘူး။"),
-    "timeline_start": ("When does the project start?", "ဘယ်နေ့ စမလဲ။"),
-    "timeline_end": ("When does the project end?", "ဘယ်နေ့ ပြီးမလဲ။"),
-    "deliverables": ("What deliverables are agreed?", "ဘာတွေ ထုတ်ပေးရမလဲ။"),
+    "client_name": ("Client name", "Client နာမည်"),
+    "client_contact": ("Contact person", "ဆက်သွယ်ရမည့်သူ"),
+    "client_email": ("Contact email", "ဆက်သွယ်ရန် email"),
+    "industry": ("Industry", "Industry"),
+    "background": ("Background", "နောက်ခံ"),
+    "objectives": ("Objectives", "ရည်ရွယ်ချက်"),
+    "research_questions": ("Research questions", "Research question များ"),
+    "target_audience": ("Respondents", "မေးမယ့်သူများ"),
+    "geographic_coverage": ("Geographic coverage", "ဒေသ"),
+    "methodology": ("Methodology", "Methodology"),
+    "sample_size": ("Sample size", "Sample size"),
+    "client_need": ("Need & outcome", "လိုအပ်ချက် & ရလဒ်"),
+    "scope": ("In scope / out of scope", "ပါတာ / မပါဘူး"),
+    "timeline_start": ("Start date", "စမည့်ရက်"),
+    "timeline_end": ("End date", "ပြီးမည့်ရက်"),
+    "deliverables": ("Deliverables", "ထုတ်ပေးမည့်အရာများ"),
 }
 
 
@@ -7991,7 +7993,7 @@ elif page == "Client Brief":
             ("geographic_coverage", "Geographic coverage", "ဒေသ"),
             ("methodology", "Methodology", "Methodology"),
             ("sample_size", "Sample size", "Sample size"),
-            ("client_need", "Client need and expected outcome", "Client လိုအပ်ချက်နဲ့ မျှော်လင့်ရလဒ်"),
+            ("client_need", "Need & outcome", "လိုအပ်ချက် & ရလဒ်"),
             ("scope", "Scope", "Scope"),
             ("timeline_start", "Start date", "စမည့်ရက်"),
             ("timeline_end", "End date", "ပြီးမည့်ရက်"),
@@ -8024,18 +8026,18 @@ elif page == "Client Brief":
         _project_code = _bp1.text_input(T("Project code (optional)", "Project code (မဖြစ်မနေ မဟုတ်)"), value=_brief.get("project_code", ""), key="brief_project_code")
         _background = st.text_area(T("Background*", "နောက်ခံ*"), value=_brief.get("background", ""), height=100, key="brief_background")
         st.subheader(T("Objectives", "ရည်ရွယ်ချက်များ"))
-        _objectives = st.text_area(T("What should this research answer?*", "ဒီသုတေသနက ဘာကို ဖြေပေးရမလဲ။*"), value=_brief.get("objectives", ""), height=100, key="brief_objectives")
+        _objectives = st.text_area(T("Objectives*", "ရည်ရွယ်ချက်*"), value=_brief.get("objectives", ""), height=100, key="brief_objectives")
         _research_questions = st.text_area(T("Research questions*", "Research question များ*"), value=_brief.get("research_questions", ""), height=100, key="brief_research_questions")
         st.subheader(T("Target audience", "ပစ်မှတ်အုပ်စု"))
-        _audience = st.text_area(T("Who are the respondents?*", "ဘယ်သူတွေကို မေးမလဲ။*"), value=_brief.get("target_audience", ""), height=80, key="brief_target_audience")
+        _audience = st.text_area(T("Respondents*", "မေးမယ့်သူများ*"), value=_brief.get("target_audience", ""), height=80, key="brief_target_audience")
         _geo = st.text_input(T("Geographic coverage*", "ဒေသ*"), value=_brief.get("geographic_coverage", ""), key="brief_geographic_coverage")
         st.subheader(T("Scope", "Scope"))
-        _scope = st.text_area(T("What is in scope — and out of scope?*", "ဘာတွေ ပါမလဲ — ဘာတွေ မပါဘူး။*"), value=_brief.get("scope", ""), height=80, key="brief_scope")
+        _scope = st.text_area(T("In scope / out of scope*", "ပါတာ / မပါဘူး*"), value=_brief.get("scope", ""), height=80, key="brief_scope")
         st.subheader(T("Methodology and sample size", "Methodology နဲ့ Sample size"))
         _methodology = st.text_area(T("Proposed methodology*", "အဆိုပြုတဲ့ methodology*"), value=_brief.get("methodology", ""), height=80, key="brief_methodology")
         _sample_size = st.text_input(T("Expected sample size*", "မျှော်လင့်တဲ့ sample size*"), value=_brief.get("sample_size", ""), key="brief_sample_size")
-        st.subheader(T("Client need and expected outcome", "Client လိုအပ်ချက်နဲ့ မျှော်လင့်ရလဒ်"))
-        _client_need = st.text_area(T("Client need and expected outcome*", "Client လိုအပ်ချက်နဲ့ မျှော်လင့်ရလဒ်*"), value=_brief.get("client_need", ""), height=100, key="brief_client_need")
+        st.subheader(T("Need & outcome", "လိုအပ်ချက် & ရလဒ်"))
+        _client_need = st.text_area(T("Need & outcome*", "လိုအပ်ချက် & ရလဒ်*"), value=_brief.get("client_need", ""), height=100, key="brief_client_need")
         st.subheader(T("Timeline", "အချိန်ဇယား"))
         # v3.72: how-to-write caption removed per Ko Soe — no instruction text
         # in the Brief form; the dates are plain text fields (YYYY-MM-DD).
