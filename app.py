@@ -15,7 +15,9 @@ import pandas as pd
 import streamlit as st
 import rf_design as rf  # design copy: look only
 # A running server keeps the rf_design it imported first; after a release only app.py was re-read,
-# so the new look did not arrive (v3.61). Re-read the module whenever its file is not the one in memory.
+# so the new look did not arrive (v3.61 — the 80% shrink never went live). Re-read the module
+# whenever its file is not the one in memory. KEPT in v3.64 (not removed): the v3.61 failure is
+# evidence the server can keep a stale design file, and this block is the only fix for that.
 try:
     import hashlib as _rf_hl, importlib as _rf_il
     with open(rf.__file__, "rb") as _rf_f:
@@ -47,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.63"
+APP_VERSION = "3.64"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -85,7 +87,7 @@ NOTES_DIR.mkdir(exist_ok=True)
 
 # --- v3.24 UI preferences: theme + language remembered between sessions.
 # Stored in .ui_prefs.json next to the app (a runtime file, not in the repo;
-# no secrets, no personal data — just "light"/"dark" and "EN"/"MM").
+# no secrets, no personal data — just theme/lang/font-size/project).
 # On Streamlit Cloud the file lives in the deployed app folder, so it resets
 # on a redeploy/reboot; the in-session choice always works.
 UI_PREFS_PATH = BASE_DIR / ".ui_prefs.json"
@@ -109,7 +111,7 @@ def _save_ui_prefs(prefs):
 def _update_ui_prefs(**kw):
     """v3.29: merge keys into the saved prefs instead of replacing the file,
     so saving theme/lang never wipes the persisted active project (and
-    vice versa). No secrets, no personal data — just theme/lang/project."""
+    vice versa). No secrets, no personal data — theme/lang/font_size/project."""
     _p = _load_ui_prefs()
     _p.update(kw)
     _save_ui_prefs(_p)
@@ -233,12 +235,16 @@ if "_ui_prefs_loaded" not in st.session_state:
         st.session_state["theme"] = _prefs["theme"]
     if _prefs.get("lang") in ("EN", "MM"):
         st.session_state["lang"] = _prefs["lang"]
+    if _prefs.get("font_size") in ("small", "normal", "large"):
+        st.session_state["font_size"] = _prefs["font_size"]
     if isinstance(_prefs.get("active_project"), str) and _prefs["active_project"].strip():
         st.session_state["active_project"] = _prefs["active_project"].strip()
         st.session_state["_active_from_prefs"] = True
     st.session_state["_ui_prefs_loaded"] = True
 if "theme" not in st.session_state:
     st.session_state["theme"] = "light"
+if "font_size" not in st.session_state:
+    st.session_state["font_size"] = "normal"
 
 
 def get_transcript_files():
@@ -7052,9 +7058,16 @@ THEMES = {
 _THEME_NAME = st.session_state.get("theme", "light")
 _THEME = THEMES.get(_THEME_NAME, THEMES["light"])
 
+# v3.64 font-size setting (Ko Soe: adjust big/small). Saved in .ui_prefs.json
+# like theme/lang; multiplies the root size in rf_design (desktop and phone).
+_FONT_SCALES = {"small": 0.9, "normal": 1.0, "large": 1.15}
+_FONT_SIZE_LABELS = {"small": ("Small", "သေး"), "normal": ("Normal", "ပုံမှန်"),
+                    "large": ("Large", "ကြီး")}
+
 # Design copy: one call draws the whole look; the app's own Light/Dark choice
 # (st.session_state["theme"], unchanged) picks the mode.
-rf.apply_theme(mode=_THEME_NAME)
+rf.apply_theme(mode=_THEME_NAME,
+               font_scale=_FONT_SCALES.get(st.session_state.get("font_size", "normal"), 1.0))
 st.markdown(LEGACY_CSS, unsafe_allow_html=True)
 
 # v3.24.5 (#2): Myanmar diacritics — full diagnosis, verified 2026-11-16.
@@ -7404,6 +7417,18 @@ with st.sidebar.expander(T("Settings", "ဆက်တင်"), icon=":material/se
             st.session_state["theme"] = "dark"
             _update_ui_prefs(theme="dark", lang=st.session_state.get("lang", "EN"))
             st.rerun()
+    # v3.64 font size: Small / Normal / Large, saved like theme/lang.
+    st.caption(T("Font size", "စာလုံးအရွယ်"))
+    _fc1, _fc2, _fc3 = st.columns(3)
+    for _col, _fs in zip((_fc1, _fc2, _fc3), ("small", "normal", "large")):
+        _en, _mm = _FONT_SIZE_LABELS[_fs]
+        with _col:
+            if st.button(T(_en, _mm), key=f"font_{_fs}",
+                         type="primary" if st.session_state.get("font_size", "normal") == _fs else "secondary",
+                         use_container_width=True):
+                st.session_state["font_size"] = _fs
+                _update_ui_prefs(font_size=_fs)
+                st.rerun()
     st.markdown('<div class="rf-side-user">Soe Moe · Research Team</div>', unsafe_allow_html=True)
     st.caption(f"{_storage_label} · v{APP_VERSION}")
     if _MY_EMAIL:

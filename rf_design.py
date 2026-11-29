@@ -27,11 +27,12 @@ INK = "#111111"        # black used for active items, buttons, icons (light mode
 INK_DARK = "#000000"
 MUTED = "#3F3F46"      # secondary text (light mode)
 WHITE = "#FFFFFF"
-# Charts: black / white / grey only. One series = CHART_COLOR; several series = CHART_GREYS in
-# order (also set as theme.chartCategoricalColors in .streamlit/config.toml). In dark mode the
-# chart picture is turned over by _DARK_GRID_CSS, so these light-mode values come out as
-# near-white / lighter greys on a near-black chart; do NOT give dark-mode colours here.
-CHART_COLOR = "#111111"
+# Charts: one series = CHART_COLOR (brand blue, as in v3.59); several series =
+# CHART_GREYS in order (also set as theme.chartCategoricalColors in
+# .streamlit/config.toml). In dark mode the chart picture is turned over by
+# _DARK_GRID_CSS, so these light-mode values come out as near-white / lighter
+# greys on a near-black chart; do NOT give dark-mode colours here.
+CHART_COLOR = "#2563EB"
 CHART_GREYS = ["#111111", "#8E8E96", "#55555C", "#BDBDC4"]
 # Desktop size (Ko Soe 2026-11-29 22:25: "bigger than needed; 80% zoom looks right").
 # On screens wider than SCALE_MAX_PHONE the root text size is SCALE x 16px, so everything
@@ -96,8 +97,13 @@ def floor_fonts(css: str) -> str:
     return _FS_RE.sub(one, css)
 
 
-def _scale_css() -> str:
-    if abs(SCALE - 1.0) < 1e-9:
+def _scale_css(font_scale: float = 1.0) -> str:
+    """Root-size rules. Desktop: SCALE shrinks everything rem-based; the user's
+    font-size setting (v3.64: small 0.9 / normal 1.0 / large 1.15) multiplies the
+    root on top, desktop and phone alike. Phones had no rule before — the setting
+    adds one only when it is not Normal, so Normal changes nothing."""
+    fs = max(0.8, min(1.3, float(font_scale or 1.0)))
+    if abs(SCALE - 1.0) < 1e-9 and abs(fs - 1.0) < 1e-9:
         return ""
     # Desktop only (phones are not touched at all):
     # - root text size 16px -> 12.8px, so everything written in rem draws at 80%;
@@ -107,10 +113,14 @@ def _scale_css() -> str:
     #   expander titles, plain tables) gets the reading floor instead of 11.2px.
     floor = (f'  .stApp :is([data-testid="stMarkdownContainer"], [data-testid="stWidgetLabel"], [data-testid="stCaptionContainer"], '
              f'[data-testid="stTable"]) {{ font-size: max(.875rem, {TEXT_MIN_PX:g}px); }}\n') if TEXT_MIN_PX > 0 else ""
-    return (f"@media (min-width: {SCALE_MAX_PHONE + 1}px) {{\n"
-            f"  html {{ font-size: {16 * SCALE:g}px !important; }}\n"
-            f'  section[data-testid="stSidebar"][data-collapsed="false"] {{ width: {_rem(300)} !important; }}\n'
-            + floor + "}")
+    out = (f"@media (min-width: {SCALE_MAX_PHONE + 1}px) {{\n"
+           f"  html {{ font-size: {16 * SCALE * fs:g}px !important; }}\n"
+           f'  section[data-testid="stSidebar"][data-collapsed="false"] {{ width: {_rem(300)} !important; }}\n'
+           + floor + "}")
+    if abs(fs - 1.0) >= 1e-9:
+        out += (f"\n@media (max-width: {SCALE_MAX_PHONE}px) {{\n"
+                f"  html {{ font-size: {16 * fs:g}px !important; }}\n}}")
+    return out
 
 
 # Old names from the teal version, kept so older calling code does not break.
@@ -125,8 +135,8 @@ _PALETTES = {
         "soft": "#F0F0F2",      # banner card, table heads, hover
         "soft2": "#F5F5F7",     # next-step card
         "chip": "#E2E2E6",      # pills, number circles, avatar, icon circles
-        "ink": "#111111",       # solid fills: active pill, primary button, done steps
-        "ink-hover": "#2E2E2E",
+        "ink": "#2563EB",       # solid fills: active pill, primary button, done steps
+        "ink-hover": "#1D4ED8",  # v3.64: blue accent back (v3.59 brand blue) — B&W only was hard to read
         "on-ink": "#FFFFFF",    # text / icons on a solid fill
         "ink-chip": "#3C3C3C",  # number circle on the active pill
         "on-ink-chip": "#FFFFFF",
@@ -260,10 +270,11 @@ def _esc(value) -> str:
 _CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Myanmar:wght@400;500;600;700&display=swap');
 
-/* Black & white design 1. Variable names start with --rfd- so they cannot
-   collide with the app's own older --rf-* variables. Greys only.
-   The colour values are written by apply_theme(mode=...) in a :root block
-   placed after this text, so the same rules serve light and dark. */
+/* Black & white base, one blue accent (v3.64: B&W only was hard to read, so the
+   v3.59 brand blue #2563EB is back for solid fills, links and focus). Variable
+   names start with --rfd- so they cannot collide with the app's own older
+   --rf-* variables. The colour values are written by apply_theme(mode=...) in a
+   :root block placed after this text, so the same rules serve light and dark. */
 :root{
   --rfd-radius:16px;
   --rfd-font:'Inter','Noto Sans Myanmar','Pyidaungsu','Myanmar Text',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
@@ -285,7 +296,7 @@ footer, [data-testid="stDecoration"] { display: none; }
 .stApp :is(h1, h2, h3, h4, h5, h6) { color: var(--rfd-text); font-weight: 700; line-height: 1.45; }
 h2 { font-size: 1.4rem; margin-top: 1.4rem; }
 h3 { font-size: 1.15rem; }
-.stApp a, .stApp a:visited { color: var(--rfd-text); text-decoration: underline; text-underline-offset: 3px; }
+.stApp a, .stApp a:visited { color: var(--rfd-ink); text-decoration: underline; text-underline-offset: 3px; }
 .stApp a:hover { text-decoration-thickness: 2px; }
 .stApp hr { border-color: var(--rfd-line); margin: 1.5rem 0; }
 ::selection { background: var(--rfd-ink); color: var(--rfd-on-ink); }
@@ -649,7 +660,7 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   [class*="st-key-rf_topbar"] { margin-bottom: 1.3rem; gap: 1rem; }
   [class*="st-key-rf_topbar"] [data-testid="stHorizontalBlock"] { gap: .7rem; }
   [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(1) { flex: 1 1 auto !important; width: auto !important; }
-  [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(2) { flex: 0 0 50px !important; width: 50px !important; transition: flex-basis .15s; }
+  [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(2) { flex: 0 0 50px !important; width: 50px !important; }
   /* open while it is being used OR while it still holds a search word (so the word stays readable next to its results) */
   [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(2):is(:focus-within, :has(input:not(:placeholder-shown))) { flex: 1 1 62% !important; }
   [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(3) { display: none !important; }
@@ -671,7 +682,7 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   .rf-banner p { font-size: 1rem; }
   .rf-banner-art { width: 60%; opacity: .8; }
   .rf-steps { margin: .3rem -.35rem 1.5rem; }
-  .rf-step { gap: .5rem; padding: 0 .05rem; }
+  .rf-step { gap: .7rem; padding: 0 .05rem; }
   .rf-step::before { top: 15px; }
   .rf-step.line-on::before { top: 14.5px; }
   .rf-node { width: 32px; height: 32px; font-size: .95rem; }
@@ -684,8 +695,8 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   .rf-next-art { width: 104px; top: .5rem; right: .3rem; transform: none; }
   [class*="st-key-rf_next_"] [data-testid="stElementContainer"]:has(.stButton),
   [class*="st-key-rf_next_"] .stButton, [class*="st-key-rf_next_"] .stButton > button { width: 100% !important; }
-  .rf-stats { grid-template-columns: 1fr; gap: .55rem; }
-  .rf-stat { padding: .85rem 1.1rem; gap: 1.1rem; border-radius: 16px; }
+  .rf-stats { grid-template-columns: 1fr; gap: .8rem; }
+  .rf-stat { padding: 1.1rem 1.2rem; gap: 1.1rem; border-radius: 16px; }
   .rf-stat-icon { flex-basis: 52px; height: 52px; }
   .rf-stat-icon svg { width: 27px !important; height: 27px !important; }
   .rf-stat-value { font-size: 1.5rem; }
@@ -713,18 +724,18 @@ _FIT_CSS = """
   section[data-testid="stSidebar"][data-collapsed="false"] { width: __SBREM__ !important; min-width: __SBREM__ !important; }
   section[data-testid="stSidebar"] [data-testid="stSidebarContent"] { padding-left: 0; padding-right: 0; }
   section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding: .1rem .3rem 1rem !important; }
-  section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .2rem; }
+  section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .45rem; }
   .rfd-logo { gap: .5rem; padding: .1rem .5rem .9rem; height: 2.2rem; }
   .rfd-logo svg { width: 1.7rem !important; height: 1.7rem !important; }
   .rfd-logo span { font-size: 1.3rem; }
-  [class*="st-key-rf_nav"] button { min-height: 2.75rem; padding: .3rem .15rem .3rem .45rem; gap: .4rem; border-radius: .8rem; }
+  [class*="st-key-rf_nav"] button { min-height: 3.1rem; padding: .5rem .15rem .5rem .45rem; gap: .4rem; border-radius: .8rem; }
   [class*="st-key-rf_nav"] button > div { gap: .35rem; }
   .stApp [class*="st-key-rf_nav"] button p, .stApp [class*="st-key-rf_sub"] button p { font-size: max(1rem, 13.5px); line-height: 1.4; }
   [class*="st-key-rf_nav"] button::before { flex: 0 0 1.4rem; height: 1.4rem; }
   [class*="st-key-rf_nav"] button > div::before { flex: 0 0 1.3rem; width: 1.3rem; height: 1.3rem; font-size: max(.75rem, 10.5px); }
   [class*="st-key-rf_navx"] button { min-height: 2.6rem; padding-top: .25rem; padding-bottom: .25rem; }
   [class*="st-key-rf_navx"] button::before { flex-basis: 1.4rem; height: 1.4rem; margin: 0; }
-  [class*="st-key-rf_sub"] button { min-height: 2.1rem; padding: .15rem .4rem .15rem 3.3rem; }
+  [class*="st-key-rf_sub"] button { min-height: 2.5rem; padding: .3rem .4rem .3rem 3.3rem; }
   [class*="st-key-rf_sub"] button::after { left: 1.9rem; width: 1.15rem; height: 1.15rem; margin-top: -.575rem; }
   .rf-nav-gap { height: .3rem; margin: .3rem .5rem 0; }
 
@@ -746,20 +757,20 @@ _FIT_CSS = """
   [data-testid="stMain"] [data-testid="stHeading"] h1 { font-size: 2.1rem; padding-top: .4rem; padding-bottom: .5rem; }
   .rf-page-header h1 { font-size: 1.7rem; }
 
-  /* ---- Dashboard: less air between the blocks ---- */
+  /* ---- Dashboard: more air between the blocks (v3.64: compact was too tight) ---- */
   __D__ { padding-bottom: 1.5rem; }
-  __D__ > div > [data-testid="stVerticalBlock"], __D__ > [data-testid="stVerticalBlock"] { gap: .6rem; }
+  __D__ > div > [data-testid="stVerticalBlock"], __D__ > [data-testid="stVerticalBlock"] { gap: 1rem; }
 
   /* banner: one line - small label, project name, sentence */
   .rf-page-header.rf-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem 1rem;
-    padding: .7rem 1.4rem .8rem; margin: 0 0 1rem; border-radius: 1rem; }
+    padding: .7rem 1.4rem .8rem; margin: 0 0 1.4rem; border-radius: 1rem; }
   .rf-banner .rf-eyebrow { font-size: max(.8rem, 12px); margin: 0; line-height: 1.5; }
   .stApp .rf-banner h1, .stApp .rf-banner h1.rf-latin { font-size: 1.75rem; line-height: 1.4; }
   .rf-banner p { font-size: max(1rem, 13.5px); margin: 0; line-height: 1.5; }
   .rf-banner-art { width: 38%; }
 
   /* tracker: smaller circles, one-line names */
-  .rf-steps { margin: .2rem 0 1rem; }
+  .rf-steps { margin: .4rem 0 1.4rem; }
   .rf-step { gap: .35rem; }
   .rf-step::before { top: 1.05rem; }
   .rf-step.line-on::before { top: 1rem; }
@@ -769,7 +780,7 @@ _FIT_CSS = """
   __D__ [data-testid="stCaptionContainer"] p { line-height: 1.4; }
 
   /* next-step card */
-  [class*="st-key-rf_next_"] { border-radius: 1rem; padding: .6rem 1.4rem .75rem; margin: 0; gap: .3rem; }
+  [class*="st-key-rf_next_"] { border-radius: 1rem; padding: .9rem 1.4rem 1rem; margin: 0; gap: .3rem; }
   .rf-next-body { max-width: calc(100% - 13rem); }
   .rf-next-eyebrow { font-size: max(.85rem, 12px); line-height: 1.4; padding: .15rem .8rem; margin-bottom: .35rem; }
   .rf-next-title, .rf-next-title.rf-latin { font-size: 1.6rem; line-height: 1.35; }
@@ -780,8 +791,8 @@ _FIT_CSS = """
   [class*="st-key-rf_next_"] .stButton > button::after { flex: 0 0 1.25rem; width: 1.25rem; height: 1.25rem; }
 
   /* number cards: one tidy row of four small cards */
-  .rf-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .8rem; margin: 0 0 1rem; }
-  .rf-stat { gap: .8rem; padding: .5rem .9rem; border-radius: .9rem; min-width: 0; }
+  .rf-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; margin: 0 0 1rem; }
+  .rf-stat { gap: .8rem; padding: .8rem 1.1rem; border-radius: .9rem; min-width: 0; }
   .rf-stat-icon { flex: 0 0 2.9rem; height: 2.9rem; }
   .rf-stat-icon svg { width: 1.5rem !important; height: 1.5rem !important; }
   .rf-stat-value { font-size: 1.55rem; line-height: 1.15; }
@@ -869,17 +880,21 @@ _DARK_GRID_CSS = """
 """
 
 
-def apply_theme(mode: str = "light") -> None:
+def apply_theme(mode: str = "light", font_scale: float = 1.0) -> None:
     """Inject the ResearchFlow CSS. Call once, right after st.set_page_config().
 
     mode: "light" (default; old calls apply_theme() are unchanged) or "dark".
-          Both are black / white / grey only. Dark = near-black page, dark-grey
-          cards, white text; the active stage and the main button turn white with
-          black text. Warning and error notes keep their own colours in both.
+          Dark = near-black page, dark-grey cards, white text; the active stage
+          and the main button turn white with black text. Warning and error
+          notes keep their own colours in both. Light mode has one blue accent
+          (#2563EB, v3.64) for solid fills, links and focus — B&W only was hard
+          to read.
+    font_scale: the user's font-size setting (v3.64): 0.9 small, 1.0 normal,
+          1.15 large. Multiplies the root size, desktop and phone alike.
     """
     mode = "dark" if str(mode).lower() == "dark" else "light"
     st.session_state["_rf_mode"] = mode
-    st.markdown(f"<style>{px_to_rem(floor_fonts(_CSS))}\n{_vars_css(mode)}{_DARK_GRID_CSS if mode == 'dark' else ''}\n{_scale_css()}\n{_FIT_CSS}</style>",
+    st.markdown(f"<style>{px_to_rem(floor_fonts(_CSS))}\n{_vars_css(mode)}{_DARK_GRID_CSS if mode == 'dark' else ''}\n{_scale_css(font_scale)}\n{_FIT_CSS}</style>",
                 unsafe_allow_html=True)
 
 
