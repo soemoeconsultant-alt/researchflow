@@ -47,7 +47,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.62"
+APP_VERSION = "3.63"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7114,10 +7114,10 @@ if "_font_link_loaded" not in st.session_state:
 # --- Shell (v3.4): 5-stage nav, one Project = one container. Modern, professional,
 # minimalist: white, one blue accent, generous spacing, no extra decoration.
 STAGES = [
-    ("1 · Client Brief", "Client Brief"),
+    ("1 · Brief & Proposal", "Client Brief"),
     ("2 · Research Design", "Research Design"),
-    ("3 · Fieldworks", "Fieldworks"),
-    ("4 · Data Cleansing", "Data Cleansing"),
+    ("3 · Fieldwork", "Fieldworks"),
+    ("4 · Transcripts & Cleansing", "Data Cleansing"),
     ("5 · Analysis & Reports", "Market Analysis"),
 ]
 PAGE_STAGE = {
@@ -7240,6 +7240,9 @@ _STAGE_MM = {
     "Client Brief": "Client Brief", "Research Design": "သုတေသန ဒီဇိုင်း",
     "Fieldworks": "ကွင်းဆင်းလုပ်ငန်း", "Data Cleansing": "ဒေတာ သန့်စင်ခြင်း",
     "Analysis & Reports": "ခွဲခြမ်းစိတ်ဖြာမှုနဲ့ Report", "Presentation": "တင်ပြမှု",
+    # v3.63 dashboard mockup stage names (display only; page ids unchanged).
+    "Brief & Proposal": "Brief နဲ့ Proposal", "Fieldwork": "ကွင်းဆင်းလုပ်ငန်း",
+    "Transcripts & Cleansing": "Transcript နဲ့ ဒေတာ သန့်စင်ခြင်း",
 }
 
 
@@ -7256,8 +7259,13 @@ def _sl(label):
 # v3.23 nav: the sidebar is Dashboard + 5 stage entries + Prompt Library.
 # The old pages are kept (same internal page ids, same code); each stage groups
 # them into sections / steps shown at the top of the stage page.
-_STAGE_NAME_EN = {1: "Client Brief", 2: "Research Design", 3: "Fieldworks",
-                  4: "Data Cleansing", 5: "Analysis & Reports"}
+_STAGE_NAME_EN = {1: "Brief & Proposal", 2: "Research Design", 3: "Fieldwork",
+                  4: "Transcripts & Cleansing", 5: "Analysis & Reports"}
+# v3.63: short "Go to ..." destination per stage for the Dashboard next-step
+# button (mockup: "Go to Transcripts" at Stage 4). Page ids in _STAGE_HOME
+# below are unchanged — only these display labels changed.
+_NEXT_STEP_GO = {1: "Client Brief", 2: "Research Design", 3: "Fieldwork",
+                4: "Transcripts", 5: "Market Analysis"}
 _STAGE_HOME = {1: "Client Brief", 2: "Research Design", 3: "Fieldworks",
                4: "Upload & Transcribe", 5: "Market Analysis"}
 # stage -> [(section EN, section MM, [(page id, step EN, step MM), ...]), ...]
@@ -7526,7 +7534,7 @@ def stage_status():
     if not _approved:
         _fw_items = [(_e, _m, "todo") for _e, _m, _s in _fw_items]
     return [
-        (_sl("1 · Client Brief"),
+        (_sl("1 · Brief & Proposal"),
          T("Define objectives & scope", "ရည်ရွယ်ချက်နဲ့ scope သတ်မှတ်ခြင်း"),
          brief.get("approval") == "Approved",
          [
@@ -7545,12 +7553,12 @@ def stage_status():
          T("Build and review research instruments", "နည်းလမ်း၊ sampling နဲ့ tool တွေ ဒီဇိုင်းဆွဲခြင်း"),
          all(_s == "done" for _e, _m, _s in _d2_items),
          _d2_items),
-        (_sl("3 · Fieldworks"),
+        (_sl("3 · Fieldwork"),
          T("Collect data in the field", "ကွင်းဆင်းပြီး ဒေတာ ကောက်ယူခြင်း"),
          (_fw_counts["responses"] > 0 or _fw_counts["participants"] > 0 or audio_n > 0) and _approved,
          _fw_items),
-        (_sl("4 · Data Cleansing"),
-         T("Prepare data: upload, transcribe, merge + quality control", "ဒေတာ ပြင်ဆင်ခြင်း: upload, transcribe, merge + အရည်အသွေး စစ်ဆေးခြင်း"),
+        (_sl("4 · Transcripts & Cleansing"),
+         T("Add files or confirm with your fieldwork team.", "ဖိုင်တွေ ထည့်ပါ၊ ဒါမှမဟုတ် ကွင်းဆင်းအဖွဲ့နဲ့ အတည်ပြုပါ။"),
          tr_n > 0,
          [
              _stage_item("Upload", "Upload", "done" if audio_n > 0 else "todo"),
@@ -7736,7 +7744,7 @@ if page == "Dashboard":
         _cur_name = _cur_label.split(" · ", 1)[1]
         if rf.render_next_step(
             T(_cur_name, _STAGE_MM.get(_cur_name)), _cur_desc,
-            T("Continue", "ဆက်လုပ်မယ်"), key="workflow_continue",
+            T(f"Go to {_NEXT_STEP_GO[_cur_step]} →", f"Go to {_NEXT_STEP_GO[_cur_step]} →"), key="workflow_continue",
             eyebrow=T(f"Next step · Stage {_cur_step}", f"နောက်တစ်ဆင့် · အဆင့် {_cur_step}"),
             icon=_RF_STAGE_ICONS[_cur_step],
         ):
@@ -7745,12 +7753,13 @@ if page == "Dashboard":
     else:
         st.success(T("All five stages are complete for this project.", "ဒီ Project ရဲ့ အဆင့်ငါးဆင့်လုံး ပြီးပါပြီ။"))
 
-    # number cards: the same four real counts as before
+    # number cards (v3.63 dashboard mockup): interviews / transcripts / reports,
+    # all real counts from this project's own files — nothing invented.
+    _resp_header, _resp_rows = read_responses()
     rf.render_stat_cards([
-        {"value": len(_projects), "label": T("Workspace projects", "Workspace ထဲက Project များ"), "icon": "folder"},
-        {"value": len(_transcripts), "label": T("Transcripts", "Transcript များ"), "icon": "transcript"},
-        {"value": len(_reports), "label": T("Research Reports", "သုတေသန Report များ"), "icon": "report"},
-        {"value": len(_audio), "label": T("Audio Files", "Audio ဖိုင်များ"), "icon": "waveform"},
+        {"value": len(_resp_rows), "label": T("Interviews done", "အင်တာဗျူး ပြီးစီးမှု"), "icon": "people"},
+        {"value": len(_transcripts), "label": T("Transcripts ready", "Transcript အဆင်သင့်ဖြစ်မှု"), "icon": "document"},
+        {"value": len(_reports), "label": T("Reports ready", "Report အဆင်သင့်ဖြစ်မှု"), "icon": "bars"},
     ])
 
     with st.expander(T("Stages", "အဆင့်များ")):
