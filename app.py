@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.72"
+APP_VERSION = "3.73"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7706,8 +7706,10 @@ if _stage_no:
     # title follows. The section / step radio rows are gone — the sidebar lists the
     # pages of the open stage instead.
     with st.container(key="rf_stagebar"):
+        # v3.73: tracker uses the short stage map (same as the sidebar, v3.66)
+        # — the full names wrapped in the 5-across tracker.
         rf.render_progress([
-            (T(_STAGE_NAME_EN[_i + 1], _STAGE_MM.get(_STAGE_NAME_EN[_i + 1])),
+            (_STAGE_SHORT[_i + 1],
              "current" if _i + 1 == _stage_no else ("done" if _stage_badge(_s)[1] == "done" else "todo"))
             for _i, _s in enumerate(stage_status())
         ])
@@ -7898,11 +7900,11 @@ if page == "Dashboard":
                          else T("Local only", "Local သာ"))
             _gem_st = (T("Ready", "အဆင်သင့်") if get_gemini_client() is not None
                        else T("No API key", "API key မရှိပါ"))
-            st.write(f"**{T('Google Drive', 'Google Drive')}** — {_drive_st}")
-            st.write(f"**{T('Gemini AI', 'Gemini AI')}** — {_gem_st}")
-            st.write(f"**{T('Local storage', 'Local storage')}** — {T('Healthy', 'ပုံမှန်')}")
-            st.write(f"**{T('Backup', 'Backup')}** — {T('On demand', 'လိုအပ်သလို')}")
-            st.caption(T("System check does not use Gemini request quota.", "System check လုပ်ရာမှာ Gemini request quota မသုံးပါ။"))
+            st.caption(f"**{T('Google Drive', 'Google Drive')}** — {_drive_st}")
+            st.caption(f"**{T('Gemini AI', 'Gemini AI')}** — {_gem_st}")
+            st.caption(f"**{T('Local storage', 'Local storage')}** — {T('Healthy', 'ပုံမှန်')}")
+            st.caption(f"**{T('Backup', 'Backup')}** — {T('On demand', 'လိုအပ်သလို')}")
+            st.caption(T("No Gemini quota used.", "Gemini quota မသုံးပါ။"))
             if st.button(T("Run system check", "စနစ်စစ်မယ်"), key="run_system_check"):
                 with st.spinner(T("Checking...", "စစ်ဆေးနေသည်...")):
                     st.session_state["sys_check"] = run_system_check()
@@ -8013,35 +8015,35 @@ elif page == "Client Brief":
     with st.form("brief_form"):
         st.subheader(T("Client info", "Client info"))
         _bc1, _bc2 = st.columns(2)
-        _client_name = _bc1.text_input(T("Client name (required)", "Client နာမည် (မဖြစ်မနေ)"), value=_brief.get("client_name", ""), key="brief_client_name")
-        _client_contact = _bc2.text_input(T("Contact person (required)", "ဆက်သွယ်ရမည့်သူ (မဖြစ်မနေ)"), value=_brief.get("client_contact", ""), key="brief_client_contact")
-        _client_email = st.text_input(T("Contact email (required)", "ဆက်သွယ်ရန် email (မဖြစ်မနေ)"), value=_brief.get("client_email", ""), key="brief_client_email")
-        _industry = st.text_input(T("Industry (required)", "Industry (မဖြစ်မနေ)"), value=_brief.get("industry", ""), key="brief_industry")
+        _client_name = _bc1.text_input(T("Client name*", "Client နာမည်*"), value=_brief.get("client_name", ""), key="brief_client_name")
+        _client_contact = _bc2.text_input(T("Contact person*", "ဆက်သွယ်ရမည့်သူ*"), value=_brief.get("client_contact", ""), key="brief_client_contact")
+        _client_email = st.text_input(T("Contact email*", "ဆက်သွယ်ရန် email*"), value=_brief.get("client_email", ""), key="brief_client_email")
+        _industry = st.text_input(T("Industry*", "Industry*"), value=_brief.get("industry", ""), key="brief_industry")
         st.subheader(T("Project info", "Project info"))
         _bp1, _bp2 = st.columns(2)
         _project_code = _bp1.text_input(T("Project code (optional)", "Project code (မဖြစ်မနေ မဟုတ်)"), value=_brief.get("project_code", ""), key="brief_project_code")
-        _background = st.text_area(T("Background (required)", "နောက်ခံ (မဖြစ်မနေ)"), value=_brief.get("background", ""), height=100, key="brief_background")
+        _background = st.text_area(T("Background*", "နောက်ခံ*"), value=_brief.get("background", ""), height=100, key="brief_background")
         st.subheader(T("Objectives", "ရည်ရွယ်ချက်များ"))
-        _objectives = st.text_area(T("What should this research answer? (required)", "ဒီသုတေသနက ဘာကို ဖြေပေးရမလဲ။ (မဖြစ်မနေ)"), value=_brief.get("objectives", ""), height=100, key="brief_objectives")
-        _research_questions = st.text_area(T("Research questions (required)", "Research question များ (မဖြစ်မနေ)"), value=_brief.get("research_questions", ""), height=100, key="brief_research_questions")
+        _objectives = st.text_area(T("What should this research answer?*", "ဒီသုတေသနက ဘာကို ဖြေပေးရမလဲ။*"), value=_brief.get("objectives", ""), height=100, key="brief_objectives")
+        _research_questions = st.text_area(T("Research questions*", "Research question များ*"), value=_brief.get("research_questions", ""), height=100, key="brief_research_questions")
         st.subheader(T("Target audience", "ပစ်မှတ်အုပ်စု"))
-        _audience = st.text_area(T("Who are the respondents? (required)", "ဘယ်သူတွေကို မေးမလဲ။ (မဖြစ်မနေ)"), value=_brief.get("target_audience", ""), height=80, key="brief_target_audience")
-        _geo = st.text_input(T("Geographic coverage (required)", "ဒေသ (မဖြစ်မနေ)"), value=_brief.get("geographic_coverage", ""), key="brief_geographic_coverage")
+        _audience = st.text_area(T("Who are the respondents?*", "ဘယ်သူတွေကို မေးမလဲ။*"), value=_brief.get("target_audience", ""), height=80, key="brief_target_audience")
+        _geo = st.text_input(T("Geographic coverage*", "ဒေသ*"), value=_brief.get("geographic_coverage", ""), key="brief_geographic_coverage")
         st.subheader(T("Scope", "Scope"))
-        _scope = st.text_area(T("What is in scope — and out of scope? (required)", "ဘာတွေ ပါမလဲ — ဘာတွေ မပါဘူး။ (မဖြစ်မနေ)"), value=_brief.get("scope", ""), height=80, key="brief_scope")
+        _scope = st.text_area(T("What is in scope — and out of scope?*", "ဘာတွေ ပါမလဲ — ဘာတွေ မပါဘူး။*"), value=_brief.get("scope", ""), height=80, key="brief_scope")
         st.subheader(T("Methodology and sample size", "Methodology နဲ့ Sample size"))
-        _methodology = st.text_area(T("Proposed methodology (required)", "အဆိုပြုတဲ့ methodology (မဖြစ်မနေ)"), value=_brief.get("methodology", ""), height=80, key="brief_methodology")
-        _sample_size = st.text_input(T("Expected sample size (required)", "မျှော်လင့်တဲ့ sample size (မဖြစ်မနေ)"), value=_brief.get("sample_size", ""), key="brief_sample_size")
+        _methodology = st.text_area(T("Proposed methodology*", "အဆိုပြုတဲ့ methodology*"), value=_brief.get("methodology", ""), height=80, key="brief_methodology")
+        _sample_size = st.text_input(T("Expected sample size*", "မျှော်လင့်တဲ့ sample size*"), value=_brief.get("sample_size", ""), key="brief_sample_size")
         st.subheader(T("Client need and expected outcome", "Client လိုအပ်ချက်နဲ့ မျှော်လင့်ရလဒ်"))
-        _client_need = st.text_area(T("Client need and expected outcome (required)", "Client လိုအပ်ချက်နဲ့ မျှော်လင့်ရလဒ် (မဖြစ်မနေ)"), value=_brief.get("client_need", ""), height=100, key="brief_client_need")
+        _client_need = st.text_area(T("Client need and expected outcome*", "Client လိုအပ်ချက်နဲ့ မျှော်လင့်ရလဒ်*"), value=_brief.get("client_need", ""), height=100, key="brief_client_need")
         st.subheader(T("Timeline", "အချိန်ဇယား"))
         # v3.72: how-to-write caption removed per Ko Soe — no instruction text
         # in the Brief form; the dates are plain text fields (YYYY-MM-DD).
         _bt1, _bt2 = st.columns(2)
-        _start = _bt1.text_input(T("Start date (required)", "စမည့်ရက် (မဖြစ်မနေ)"), value=_brief.get("timeline_start", ""), key="brief_start")
-        _end = _bt2.text_input(T("End date (required)", "ပြီးမည့်ရက် (မဖြစ်မနေ)"), value=_brief.get("timeline_end", ""), key="brief_end")
+        _start = _bt1.text_input(T("Start date*", "စမည့်ရက်*"), value=_brief.get("timeline_start", ""), key="brief_start")
+        _end = _bt2.text_input(T("End date*", "ပြီးမည့်ရက်*"), value=_brief.get("timeline_end", ""), key="brief_end")
         st.subheader(T("Deliverables", "ထုတ်ပေးမည့်အရာများ"))
-        _delivs = st.multiselect(T("Deliverables (required)", "ထုတ်ပေးမည့်အရာများ (မဖြစ်မနေ)"), BRIEF_DELIVERABLES, default=[d for d in _brief.get("deliverables", []) if d in BRIEF_DELIVERABLES], key="brief_deliverables")
+        _delivs = st.multiselect(T("Deliverables*", "ထုတ်ပေးမည့်အရာများ*"), BRIEF_DELIVERABLES, default=[d for d in _brief.get("deliverables", []) if d in BRIEF_DELIVERABLES], key="brief_deliverables")
         st.subheader(T("Requirements and notes", "လိုအပ်ချက်များနဲ့ မှတ်စု"))
         _requirements = st.text_area(T("Client requirements (optional)", "Client လိုအပ်ချက်များ (မဖြစ်မနေ မဟုတ်)"), value=_brief.get("requirements", ""), height=80, key="brief_requirements")
         _notes = st.text_area(T("Notes (optional)", "မှတ်စု (မဖြစ်မနေ မဟုတ်)"), value=_brief.get("notes", ""), height=80, key="brief_notes")
@@ -8361,7 +8363,7 @@ elif page == "Research Design":
             else:
                 _run_q_draft()
         if st.session_state.get("q_confirm_overwrite"):
-            st.warning(T("A questionnaire is already saved. Drafting again will REPLACE the questions in the editor — the saved questionnaire stays in design.json until you press Save.", "Questionnaire သိမ်းပြီးသား ရှိတယ်။ ထပ်ရေးခိုင်းရင် editor ထဲက မေးခွန်းတွေ အစားထိုးသွားမယ် — Save မနှိပ်မချင်း သိမ်းပြီးသား questionnaire က design.json မှာ ရှိနေသေးတယ်။"))
+            st.warning(T("Saved questionnaire exists — drafting again REPLACES it.", "သိမ်းပြီးသား ရှိတယ် — ထပ်ရေးရင် အစားထိုးမယ်။"))
             _qy, _qn = st.columns(2)
             if _qy.button(T("Yes, draft again", "ဟုတ်ကဲ့၊ ထပ်ရေးခိုင်းမယ်"), key="q_confirm_yes", type="primary"):
                 _run_q_draft()
@@ -8576,7 +8578,7 @@ elif page == "Research Design":
             else:
                 _run_dg_draft()
         if st.session_state.get("dg_confirm_overwrite"):
-            st.warning(T("A Discussion Guide is already saved. Drafting again will REPLACE the text in the editor — the saved guide stays in design.json until you press Save.", "Discussion Guide သိမ်းပြီးသား ရှိတယ်။ ထပ်ရေးခိုင်းရင် editor ထဲက စာသား အစားထိုးသွားမယ် — Save မနှိပ်မချင်း သိမ်းပြီးသား guide က design.json မှာ ရှိနေသေးတယ်။"))
+            st.warning(T("Saved DG exists — drafting again REPLACES it.", "သိမ်းပြီးသား DG ရှိတယ် — ထပ်ရေးရင် အစားထိုးမယ်။"))
             _cy, _cn = st.columns(2)
             if _cy.button(T("Yes, draft again", "ဟုတ်ကဲ့၊ ထပ်ရေးခိုင်းမယ်"), key="dg_confirm_yes", type="primary"):
                 _run_dg_draft()
@@ -9172,8 +9174,8 @@ elif page == "Fieldworks":
     with _fw_session_tab:
         # ---- 9. Record (existing chunk recorder — unchanged) ----
         st.subheader(T("9. Record", "၉။ အသံသွင်းခြင်း"))
-        st.caption(T("Record one chunk at a time with the browser mic → auto-transcribe. 15 minutes per chunk. 1 chunk = 1 request (a 2h FGD ≈ 8 chunks).", "Browser mic နဲ့ chunk တစ်ခုချင်း record လုပ် → auto-transcribe. 15 မိနစ် တစ်ပိုင်း. 1 chunk = 1 request (2h FGD ≈ 8 chunks)."))
-        st.info(T("If the browser asks for the mic, press Allow. If many people talk at once, speaker separation gets less accurate — check anything marked [unclear].", "Browser က mic ခွင့်တောင်းရင် Allow နှိပ်ပါ. လူအများ တစ်ပြိုင်နက် ပြောရင် speaker ခွဲတာ တိကျမှု လျော့နိုင်တယ် — [unclear] လို့ မှတ်ထားတာကို ပြန်စစ်ပါ."))
+        st.caption(T("Record one chunk at a time. 15 min per chunk.", "Chunk တစ်ခုချင်း record လုပ်ပါ။ 15 မိနစ် တစ်ပိုင်း။"))
+        st.info(T("Allow mic when asked. Many voices → separation gets worse.", "Mic ခွင့်ပေးပါ။ လူများရင် speaker ခွဲတာ အားနည်းမယ်။"))
 
         session_name = st.text_input(T("Session name", "Session နာမည်"), value="fgd_01", key="fgd_session")
         session_name = re.sub(r"[^\w\-]+", "_", session_name.strip()) or "fgd_01"
@@ -9337,10 +9339,7 @@ elif page == "Batch Processing":
 elif page == "Upload & Split":
     st.title(T("Upload & Split", "Upload နဲ့ ခွဲခြင်း"))
     st.caption(T("Split a long audio (recorded on a device) into 15-minute chunks → then transcribe with Batch Processing.", "အရှည်ကြီး audio (device နဲ့ record လုပ်ထားတာ) ကို 15 မိနစ် အပိုင်းတွေ ခွဲ → ပြီးမှ Batch Processing နဲ့ transcribe လုပ်."))
-    if DRIVE_MODE:
-        st.info(T("Splitting needs ffmpeg (for mp3/m4a). WAV works without ffmpeg. An uploaded file is saved straight to Google Drive (ResearchFlow / project / audio).", "Split လုပ်ဖို့ ffmpeg လိုတယ် (mp3/m4a အတွက်). WAV ဆိုရင် ffmpeg မရှိလည်း ရတယ်. Upload လုပ်တဲ့ file က Google Drive (ResearchFlow / project / audio) ထဲ တိုက်ရိုက် သိမ်းမယ်."))
-    else:
-        st.info(T("Splitting needs ffmpeg (for mp3/m4a). WAV works without ffmpeg. Upload straight to this website for now.", "Split လုပ်ဖို့ ffmpeg လိုတယ် (mp3/m4a အတွက်). WAV ဆိုရင် ffmpeg မရှိလည်း ရတယ်. အခု website ကို တိုက်ရိုက် တင်ပါ."))
+    st.info(T("Needs ffmpeg for mp3/m4a. WAV works without it.", "mp3/m4a ဆို ffmpeg လိုတယ်။ WAV ဆို မလိုဘူး။"))
 
     src_mode = st.radio(T("Where is the audio from?", "Audio ဘယ်ကယူမလဲ"), ["upload", "existing"], format_func=lambda v: T("Upload", "Upload လုပ်မယ်") if v == "upload" else T("Choose an existing file", "ရှိပြီးသား file ရွေးမယ်"), horizontal=True)
     src_path = None
@@ -10472,7 +10471,7 @@ elif page == "Reports":
         st.divider()
         with st.expander(T(f"Report structure template ({'Quant' if _struct == 'quant' else 'Qual'})", f"Report ပုံစံ ({'Quant' if _struct == 'quant' else 'Qual'})")):
             if _struct == "quant":
-                st.caption(T("Template order: Actionable Insights → Timeline → Overview → Executive Summary → Question Analysis → VOC → Satisfaction → Tier Evaluation → Sentiment → Action Plan.", "ပုံစံ အစီအစဉ်: Actionable Insights → Timeline → Overview → Executive Summary → Question Analysis → VOC → Satisfaction → Tier Evaluation → Sentiment → Action Plan။"))
+                st.caption(T("Template order: Actionable Insights → Timeline → Overview → …", "ပုံစံ အစီအစဉ်: Actionable Insights → Timeline → Overview → …"))
                 _rows = report_template_coverage_quant(_analysis_text, _pbrief, _pdesign, _insights, _stem)
             else:
                 st.caption(T("Template order: Goal → Personas → Deep Dive per segment → Strategy → Action Plan.", "ပုံစံ အစီအစဉ်: Goal → Personas → Deep Dive → Strategy → Action Plan။"))
@@ -10484,8 +10483,8 @@ elif page == "Reports":
                     st.write(("✓ " if _row["present"] else "○ ") + _row["label"]
                              + (f" — {_row['detail']}" if _row.get("detail") else ""))
             if _rep_missing:
-                st.caption(T("Sections with no source data are left out of the export — add them in Google Docs/PowerPoint.", "Source data မရှိတဲ့ အပိုင်းတွေ export မှာ မပါဘူး — Google Docs/PowerPoint မှာ ဖြည့်ပါ။"))
-            st.caption(T("The template covers structure only. Strategic synthesis, archetype framing, images and layout still need your manual refinement.", "ပုံစံက structure ပဲ ပါတယ်။ Strategic synthesis, archetype framing, ပုံ နဲ့ layout က ကိုယ်တိုင် ပြင်ရဦးမယ်။"))
+                st.caption(T("Sections without data are skipped in export.", "Data မရှိတဲ့ အပိုင်း export မှာ မပါဘူး။"))
+            st.caption(T("Template = structure only. Add strategy/images in Docs/PowerPoint.", "ပုံစံက structure ပဲ — strategy / ပုံ ကို Docs/PowerPoint မှာ ထည့်ပါ။"))
 
 
 elif page == "Report Editor":
