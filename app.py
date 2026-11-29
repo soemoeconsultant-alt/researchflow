@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.68"
+APP_VERSION = "3.69"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7404,47 +7404,47 @@ _storage_label = (
     else T("Storage: Local (PC)", "သိမ်းဆည်းမှု: Local (PC)")
 )
 with st.sidebar.expander(T("Settings", "ဆက်တင်"), icon=":material/settings:"):
-    # language + theme: plain session-state keys + rerun; saved to .ui_prefs.json (unchanged)
+    # v3.69: short + icon, better view — Language EN/MM, Theme sun/moon icons,
+    # Font size as a drag slider, Logout with icon, version/about in small text.
     st.caption(T("Language", "ဘာသာစကား"))
     _lc1, _lc2 = st.columns(2)
     with _lc1:
-        if st.button("English", key="lang_en", type="primary" if st.session_state.get("lang", "EN") == "EN" else "secondary", use_container_width=True):
+        if st.button("EN", icon=":material/language:", key="lang_en", type="primary" if st.session_state.get("lang", "EN") == "EN" else "secondary", use_container_width=True):
             st.session_state["lang"] = "EN"
             _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="EN")
             st.rerun()
     with _lc2:
-        if st.button("မြန်မာ", key="lang_mm", type="primary" if st.session_state.get("lang", "EN") == "MM" else "secondary", use_container_width=True):
+        if st.button("MM", icon=":material/translate:", key="lang_mm", type="primary" if st.session_state.get("lang", "EN") == "MM" else "secondary", use_container_width=True):
             st.session_state["lang"] = "MM"
             _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="MM")
             st.rerun()
     st.caption(T("Theme", "အပြင်အဆင်"))
     _tc1, _tc2 = st.columns(2)
     with _tc1:
-        if st.button("Light", key="theme_light", type="primary" if st.session_state.get("theme", "light") == "light" else "secondary", use_container_width=True):
+        if st.button("", icon=":material/light_mode:", help="Light", key="theme_light", type="primary" if st.session_state.get("theme", "light") == "light" else "secondary", use_container_width=True):
             st.session_state["theme"] = "light"
             _update_ui_prefs(theme="light", lang=st.session_state.get("lang", "EN"))
             st.rerun()
     with _tc2:
-        if st.button("Dark", key="theme_dark", type="primary" if st.session_state.get("theme", "light") == "dark" else "secondary", use_container_width=True):
+        if st.button("", icon=":material/dark_mode:", help="Dark", key="theme_dark", type="primary" if st.session_state.get("theme", "light") == "dark" else "secondary", use_container_width=True):
             st.session_state["theme"] = "dark"
             _update_ui_prefs(theme="dark", lang=st.session_state.get("lang", "EN"))
             st.rerun()
-    # v3.64 font size: Small / Normal / Large, saved like theme/lang.
-    st.caption(T("Font size", "စာလုံးအရွယ်"))
-    _fc1, _fc2, _fc3 = st.columns(3)
-    for _col, _fs in zip((_fc1, _fc2, _fc3), ("small", "normal", "large")):
-        _en, _mm = _FONT_SIZE_LABELS[_fs]
-        with _col:
-            if st.button(T(_en, _mm), key=f"font_{_fs}",
-                         type="primary" if st.session_state.get("font_size", "normal") == _fs else "secondary",
-                         use_container_width=True):
-                st.session_state["font_size"] = _fs
-                _update_ui_prefs(font_size=_fs)
-                st.rerun()
+    # v3.69 font size: drag slider instead of three pills.
+    def _font_slider_changed():
+        _v = st.session_state.get("font_slider", "normal")
+        if _v in ("small", "normal", "large"):
+            st.session_state["font_size"] = _v
+            _update_ui_prefs(font_size=_v)
+    st.select_slider(T("Font size", "စာလုံးအရွယ်"), options=("small", "normal", "large"),
+                     format_func=lambda _v: T(*_FONT_SIZE_LABELS[_v]),
+                     value=st.session_state.get("font_size", "normal"),
+                     key="font_slider", on_change=_font_slider_changed)
     st.markdown('<div class="rf-side-user">Soe Moe · Research Team</div>', unsafe_allow_html=True)
-    st.caption(f"{_storage_label} · v{APP_VERSION}")
+    st.caption(f"ResearchFlow · v{APP_VERSION} — market research, end to end.")
+    st.caption(f"{_storage_label}")
     if _MY_EMAIL:
-        if st.button(T("Log out", "Log out ထွက်မယ်"), key="logout_btn"):
+        if st.button(T("Log out", "Log out ထွက်မယ်"), icon=":material/logout:", key="logout_btn"):
             st.logout()
 
 _pending_q = [i for i in _load_sync_queue()
