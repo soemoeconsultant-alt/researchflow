@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.71"
+APP_VERSION = "3.72"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -8035,12 +8035,11 @@ elif page == "Client Brief":
         st.subheader(T("Client need and expected outcome", "Client လိုအပ်ချက်နဲ့ မျှော်လင့်ရလဒ်"))
         _client_need = st.text_area(T("Client need and expected outcome (required)", "Client လိုအပ်ချက်နဲ့ မျှော်လင့်ရလဒ် (မဖြစ်မနေ)"), value=_brief.get("client_need", ""), height=100, key="brief_client_need")
         st.subheader(T("Timeline", "အချိန်ဇယား"))
-        # v3.29: these are TEXT fields, not a calendar picker and not a
-        # dropdown — say so, so nobody waits for a picker that never comes.
-        st.caption(T("Type the date as text (YYYY-MM-DD). No calendar picker — an empty date stays empty, never today's date.", "ရက်စွဲကို စာရိုက်ထည့်ပါ (YYYY-MM-DD)။ Calendar မရှိဘူး — မထည့်ရင် ဗလာအတိုင်း ကျန်မယ်, ဒီနေ့ရက် အလိုအလျောက် မထည့်ဘူး။"))
+        # v3.72: how-to-write caption removed per Ko Soe — no instruction text
+        # in the Brief form; the dates are plain text fields (YYYY-MM-DD).
         _bt1, _bt2 = st.columns(2)
-        _start = _bt1.text_input(T("Start date (YYYY-MM-DD, type as text) (required)", "စမည့်ရက် (YYYY-MM-DD, စာရိုက်ထည့်ပါ) (မဖြစ်မနေ)"), value=_brief.get("timeline_start", ""), key="brief_start")
-        _end = _bt2.text_input(T("End date (YYYY-MM-DD, type as text) (required)", "ပြီးမည့်ရက် (YYYY-MM-DD, စာရိုက်ထည့်ပါ) (မဖြစ်မနေ)"), value=_brief.get("timeline_end", ""), key="brief_end")
+        _start = _bt1.text_input(T("Start date (required)", "စမည့်ရက် (မဖြစ်မနေ)"), value=_brief.get("timeline_start", ""), key="brief_start")
+        _end = _bt2.text_input(T("End date (required)", "ပြီးမည့်ရက် (မဖြစ်မနေ)"), value=_brief.get("timeline_end", ""), key="brief_end")
         st.subheader(T("Deliverables", "ထုတ်ပေးမည့်အရာများ"))
         _delivs = st.multiselect(T("Deliverables (required)", "ထုတ်ပေးမည့်အရာများ (မဖြစ်မနေ)"), BRIEF_DELIVERABLES, default=[d for d in _brief.get("deliverables", []) if d in BRIEF_DELIVERABLES], key="brief_deliverables")
         st.subheader(T("Requirements and notes", "လိုအပ်ချက်များနဲ့ မှတ်စု"))
