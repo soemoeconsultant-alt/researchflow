@@ -427,16 +427,20 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
    instead of truncating. Scoped to the settings button keys only. */
 [data-testid="stSidebar"] [data-testid="stExpanderDetails"] { padding: .6rem .7rem !important; }
 [data-testid="stSidebar"] [data-testid="stHorizontalBlock"] { gap: .4rem !important; }
+/* v3.78: Settings pills smaller (Ko Soe: the blocks were too big) — shorter
+   height, tighter padding; text stays Small (one of the 4 sizes). Was
+   min-height 2.3rem / padding .35rem. Scoped to the settings button keys only
+   (now on the Profile page). */
 [class*="st-key-lang_"] button, [class*="st-key-theme_"] button, [class*="st-key-font_"] button {
-  min-height: 2.3rem !important; padding: .35rem .2rem !important; font-size: var(--rf-small) !important;
+  min-height: 1.9rem !important; padding: .2rem .15rem !important; font-size: var(--rf-small) !important;
 }
 [class*="st-key-lang_"] button p, [class*="st-key-theme_"] button p, [class*="st-key-font_"] button p {
-  font-size: var(--rf-small) !important; line-height: 1.25 !important; white-space: normal !important;
+  font-size: var(--rf-small) !important; line-height: 1.2 !important; white-space: normal !important;
   overflow: visible !important; text-overflow: clip !important;
 }
 /* v3.71: Settings redesign — compact rows, label left / control right.
    Pill pairs join into one segmented control (gap 0, square inner corners). */
-.rf-side-label { font-size: var(--rf-small); color: var(--rfd-text2); line-height: 2.3rem; margin: 0; white-space: nowrap; }
+.rf-side-label { font-size: var(--rf-small); color: var(--rfd-text2); line-height: 1.9rem; margin: 0; white-space: nowrap; }
 [data-testid="stSidebar"] [data-testid="stHorizontalBlock"] [data-testid="stHorizontalBlock"] { gap: 0 !important; }
 [class*="st-key-lang_en"] button, [class*="st-key-theme_light"] button {
   border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important;
