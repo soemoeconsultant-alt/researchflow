@@ -407,6 +407,12 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
 [data-testid="stSlider"] div:has(> div > input[type="range"]) { background-color: var(--rfd-ink) !important; box-shadow: none !important; }
 [data-testid="stSlider"] [data-testid="stSliderThumbValue"], [data-testid="stSlider"] [data-testid="stSliderThumbValue"] p,
 [data-testid="stSlider"] [data-testid="stSliderTickBar"] * { color: var(--rfd-text) !important; }
+/* v3.79: the font-size slider's own labels were body size and its Small/Large
+   end labels were invisible in dark — all Small, all readable. */
+[class*="st-key-font_slider"] [data-testid="stWidgetLabel"] p,
+[class*="st-key-font_slider"] [data-testid="stSliderThumbValue"],
+[class*="st-key-font_slider"] [data-testid="stSliderThumbValue"] p,
+[class*="st-key-font_slider"] [data-testid="stSliderTickBar"] * { font-size: var(--rf-small) !important; color: var(--rfd-text) !important; }
 [data-testid="stMultiSelectTagsContainer"] [role="group"] > span { background-color: var(--rfd-ink) !important; color: var(--rfd-on-ink) !important; }
 [data-testid="stMultiSelectTagsContainer"] [role="group"] > span :is(span, button, svg) { color: var(--rfd-on-ink) !important; }
 [data-testid="stProgress"] [role="progressbar"] > div, [data-testid="stProgressBarTrack"] { background-color: var(--rfd-chip) !important; }
@@ -438,6 +444,12 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
   font-size: var(--rf-small) !important; line-height: 1.2 !important; white-space: normal !important;
   overflow: visible !important; text-overflow: clip !important;
 }
+/* v3.79: pills were ~230px wide each (they fill their columns) — cap them so
+   two-letter labels stay compact. And keep the pair joined in the main area
+   too: the gap-0 rule used to be sidebar-only, so on the Profile page the
+   two pills drifted apart. */
+[class*="st-key-lang_"] button, [class*="st-key-theme_"] button { max-width: 6rem !important; }
+[data-testid="stHorizontalBlock"]:has([class*="st-key-lang_"], [class*="st-key-theme_"]) { gap: 0 !important; }
 /* v3.71: Settings redesign — compact rows, label left / control right.
    Pill pairs join into one segmented control (gap 0, square inner corners). */
 .rf-side-label { font-size: var(--rf-small); color: var(--rfd-text2); line-height: 1.9rem; margin: 0; white-space: nowrap; }
@@ -609,6 +621,9 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 .rf-page-header h1 { font-size: var(--rf-h1); line-height: 1.45; margin: 0; padding: 0; color: var(--rfd-text); }
 .rf-page-header p { margin: .35rem 0 0; color: var(--rfd-text2); font-size: var(--rf-body); line-height: 1.6; }
 .rf-eyebrow { font-size: var(--rf-body); font-weight: 500; color: var(--rfd-text2); line-height: 1.6; margin: 0 0 .1rem; }
+/* v3.79: small section heading (Profile page) — body size, bold. A subheader
+   (H2) was nearly as big as the page title; sections must read subordinate. */
+.rf-sec { font-size: var(--rf-body); font-weight: 700; color: var(--rfd-text); line-height: 1.5; margin: 1.3rem 0 .5rem; }
 .rf-eyebrow.rf-latin { text-transform: uppercase; letter-spacing: .07em; }
 .rf-page-header.rf-banner {
   position: relative; overflow: hidden; background: var(--rfd-soft); border: 1px solid var(--rfd-line);

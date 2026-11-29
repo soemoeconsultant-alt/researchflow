@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.78"
+APP_VERSION = "3.79"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -10530,11 +10530,12 @@ elif page == "Profile":
         with _nm:
             st.markdown("**Soe Moe**")
             st.caption("Research Team")
-        st.markdown(f"**{T('Email', 'Email')}** · {_MY_EMAIL}")
-        st.markdown(f"**{T('Account', 'အကောင့်')}** · {T('Owner', 'Owner') if current_user_is_owner() else T('Member', 'အဖွဲ့ဝင်')}")
-        st.markdown(f"**{T('Signed in with', 'ဝင်ထားတာ')}** · Google")
-    st.subheader(T("Settings", "Setting များ"))
-    _pll, _plr = st.columns([2, 1])
+        # v3.79: account details are secondary info — caption size, not body.
+        st.caption(f"**{T('Email', 'Email')}** · {_MY_EMAIL}")
+        st.caption(f"**{T('Account', 'အကောင့်')}** · {T('Owner', 'Owner') if current_user_is_owner() else T('Member', 'အဖွဲ့ဝင်')}")
+        st.caption(f"**{T('Signed in with', 'ဝင်ထားတာ')}** · Google")
+    st.markdown(f'<div class="rf-sec">{T("Settings", "Setting များ")}</div>', unsafe_allow_html=True)
+    _pll, _plr = st.columns([3, 1])
     with _pll:
         st.markdown(f'<div class="rf-side-label">{T("Language", "ဘာသာစကား")}</div>', unsafe_allow_html=True)
     with _plr:
@@ -10549,7 +10550,7 @@ elif page == "Profile":
                 st.session_state["lang"] = "MM"
                 _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="MM")
                 st.rerun()
-    _ptl, _ptr = st.columns([2, 1])
+    _ptl, _ptr = st.columns([3, 1])
     with _ptl:
         st.markdown(f'<div class="rf-side-label">{T("Theme", "အပြင်အဆင်")}</div>', unsafe_allow_html=True)
     with _ptr:
@@ -10568,9 +10569,9 @@ elif page == "Profile":
                      format_func=lambda _v: T(*_FONT_SIZE_LABELS[_v]),
                      value=st.session_state.get("font_size", "normal"),
                      key="font_slider", on_change=_font_slider_changed)
-    st.subheader(T("Storage", "သိမ်းဆည်းမှု"))
+    st.markdown(f'<div class="rf-sec">{T("Storage", "သိမ်းဆည်းမှု")}</div>', unsafe_allow_html=True)
     st.caption(_storage_label)
-    st.subheader(T("About", "About"))
+    st.markdown(f'<div class="rf-sec">{T("About", "About")}</div>', unsafe_allow_html=True)
     st.caption(f"ResearchFlow · v{APP_VERSION}")
     if _MY_EMAIL:
         if st.button(T("Log out", "Log out ထွက်မယ်"), icon=":material/logout:", key="logout_btn"):
