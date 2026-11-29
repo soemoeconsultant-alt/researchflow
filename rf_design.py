@@ -27,12 +27,12 @@ INK = "#111111"        # black used for active items, buttons, icons (light mode
 INK_DARK = "#000000"
 MUTED = "#3F3F46"      # secondary text (light mode)
 WHITE = "#FFFFFF"
-# Charts: one series = CHART_COLOR (brand blue, as in v3.59); several series =
+# Charts: one series = CHART_COLOR (cyan, Ko Soe's pick v3.65); several series =
 # CHART_GREYS in order (also set as theme.chartCategoricalColors in
 # .streamlit/config.toml). In dark mode the chart picture is turned over by
 # _DARK_GRID_CSS, so these light-mode values come out as near-white / lighter
 # greys on a near-black chart; do NOT give dark-mode colours here.
-CHART_COLOR = "#2563EB"
+CHART_COLOR = "#0891B2"
 CHART_GREYS = ["#111111", "#8E8E96", "#55555C", "#BDBDC4"]
 # Desktop size (Ko Soe 2026-11-29 22:25: "bigger than needed; 80% zoom looks right").
 # On screens wider than SCALE_MAX_PHONE the root text size is SCALE x 16px, so everything
@@ -135,8 +135,8 @@ _PALETTES = {
         "soft": "#F0F0F2",      # banner card, table heads, hover
         "soft2": "#F5F5F7",     # next-step card
         "chip": "#E2E2E6",      # pills, number circles, avatar, icon circles
-        "ink": "#2563EB",       # solid fills: active pill, primary button, done steps
-        "ink-hover": "#1D4ED8",  # v3.64: blue accent back (v3.59 brand blue) — B&W only was hard to read
+        "ink": "#0891B2",       # solid fills: active pill, primary button, done steps
+        "ink-hover": "#0E7490",  # v3.65: Cyan (Ko Soe's pick) — modern colour with black
         "on-ink": "#FFFFFF",    # text / icons on a solid fill
         "ink-chip": "#3C3C3C",  # number circle on the active pill
         "on-ink-chip": "#FFFFFF",
@@ -156,8 +156,8 @@ _PALETTES = {
         "soft": "#1D1D20",
         "soft2": "#19191B",
         "chip": "#303034",
-        "ink": "#FFFFFF",
-        "ink-hover": "#DCDCDC",
+        "ink": "#22D3EE",  # v3.65: Cyan, lightened for dark backgrounds (was white)
+        "ink-hover": "#67E8F9",
         "on-ink": "#0B0B0C",
         "ink-chip": "#D2D2D6",
         "on-ink-chip": "#0B0B0C",
@@ -270,11 +270,11 @@ def _esc(value) -> str:
 _CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Myanmar:wght@400;500;600;700&display=swap');
 
-/* Black & white base, one blue accent (v3.64: B&W only was hard to read, so the
-   v3.59 brand blue #2563EB is back for solid fills, links and focus). Variable
-   names start with --rfd- so they cannot collide with the app's own older
-   --rf-* variables. The colour values are written by apply_theme(mode=...) in a
-   :root block placed after this text, so the same rules serve light and dark. */
+/* Black & white base, one cyan accent (v3.65, Ko Soe's pick: modern colour with
+   black — replaces the v3.64 blue). Variable names start with --rfd- so they
+   cannot collide with the app's own older --rf-* variables. The colour values
+   are written by apply_theme(mode=...) in a :root block placed after this text,
+   so the same rules serve light and dark. */
 :root{
   --rfd-radius:16px;
   --rfd-font:'Inter','Noto Sans Myanmar','Pyidaungsu','Myanmar Text',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
@@ -886,9 +886,9 @@ def apply_theme(mode: str = "light", font_scale: float = 1.0) -> None:
     mode: "light" (default; old calls apply_theme() are unchanged) or "dark".
           Dark = near-black page, dark-grey cards, white text; the active stage
           and the main button turn white with black text. Warning and error
-          notes keep their own colours in both. Light mode has one blue accent
-          (#2563EB, v3.64) for solid fills, links and focus — B&W only was hard
-          to read.
+          notes keep their own colours in both. Light mode has one cyan accent
+          (#0891B2, v3.65 — Ko Soe's pick) for solid fills, links and focus;
+          dark mode uses a lighter cyan (#22D3EE) for the same elements.
     font_scale: the user's font-size setting (v3.64): 0.9 small, 1.0 normal,
           1.15 large. Multiplies the root size, desktop and phone alike.
     """
