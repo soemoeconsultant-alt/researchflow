@@ -137,6 +137,7 @@ _PALETTES = {
         "chip": "#E2E2E6",      # pills, number circles, avatar, icon circles
         "ink": "#0891B2",       # solid fills: active pill, primary button, done steps
         "ink-hover": "#0E7490",  # v3.65: Cyan (Ko Soe's pick) — modern colour with black
+        "warn": "#A16207",       # v3.67: warning text (no background) — dark amber, reads on white
         "on-ink": "#FFFFFF",    # text / icons on a solid fill
         "ink-chip": "#3C3C3C",  # number circle on the active pill
         "on-ink-chip": "#FFFFFF",
@@ -158,6 +159,7 @@ _PALETTES = {
         "chip": "#303034",
         "ink": "#22D3EE",  # v3.65: Cyan, lightened for dark backgrounds (was white)
         "ink-hover": "#67E8F9",
+        "warn": "#FDE047",       # v3.67: warning text (no background) — bright yellow on black
         "on-ink": "#0B0B0C",
         "ink-chip": "#D2D2D6",
         "on-ink-chip": "#0B0B0C",
@@ -427,8 +429,9 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
 [data-testid="stTable"] td { background: var(--rfd-card) !important; color: var(--rfd-text) !important; }
 [data-testid="stTable"] th, [data-testid="stTable"] td { padding: .6rem .8rem; border: none !important; border-bottom: 1px solid var(--rfd-line) !important; }
 [data-testid="stAlert"] { border-radius: 14px; }
-/* Information and success notes are grey. Warning and error notes keep their
-   own warning colours on purpose (both modes), so a problem is never missed. */
+/* Information and success notes are grey. Error notes keep their own colours
+   on purpose (both modes), so a problem is never missed. Warning notes (v3.67,
+   Ko Soe's pick): NO background — yellow text + a ⚠️ sign only. */
 [data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"]),
 [data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) {
   background: var(--rfd-soft) !important; color: var(--rfd-text) !important;
@@ -438,7 +441,14 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
 [data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) :is(p, li, span, svg, div) {
   color: var(--rfd-text) !important; fill: var(--rfd-text) !important;
 }
-[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) :is(p, li, span, div),
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) {
+  background: transparent !important; border: none !important; box-shadow: none !important;
+}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) :is(p, li, span, div) {
+  color: var(--rfd-warn) !important;
+}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) svg { display: none !important; }
+[data-testid="stAlertContentWarning"] p:first-of-type::before { content: "⚠️ "; }
 [data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) :is(p, li, span, div) { color: #1B1B1B !important; }
 [data-testid="stMetric"] {
   background: var(--rfd-card); border: 1px solid var(--rfd-line); border-radius: var(--rfd-radius); padding: .9rem 1.1rem;
@@ -1306,5 +1316,6 @@ def _usage_example():
     Styling hooks for your own code: wrap content in st.container(key="rf_card_xyz")
     to get a rounded card.
 
-    Not black & white on purpose: st.warning and st.error keep their warning colours.
+    Not black & white on purpose: st.error keeps its colours; st.warning is
+    yellow text with a ⚠️ sign and no background (v3.67, Ko Soe's pick).
     """
