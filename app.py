@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.65"
+APP_VERSION = "3.66"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7274,6 +7274,18 @@ def _sl(label):
 # them into sections / steps shown at the top of the stage page.
 _STAGE_NAME_EN = {1: "Brief & Proposal", 2: "Research Design", 3: "Fieldwork",
                   4: "Transcripts & Cleansing", 5: "Analysis & Reports"}
+# v3.66: sidebar-only short labels — the icon + number already say which stage
+# it is, so one short word is enough (same word in EN and MM; the app already
+# shows English words in MM mode). Full names stay on page headers, the
+# tracker and the Dashboard. Long stage/page names wrapped and got cut in the
+# 224px sidebar, e.g. "Transcripts & Cleansing" and "Transcript နဲ့ ဒေတာ သန့်စင်ခြင်း".
+_STAGE_SHORT = {1: "Brief", 2: "Design", 3: "Fieldwork", 4: "Transcripts", 5: "Reports"}
+_PAGE_SHORT = {
+    "Proposal & Quotation": "Proposal", "Upload & Transcribe": "Upload",
+    "Batch Processing": "Batch", "Upload & Split": "Split",
+    "Data Cleansing": "Cleansing", "Quantitative Analysis": "Quantitative",
+    "Market Analysis": "Qualitative", "Report Editor": "Editor",
+}
 # v3.63: short "Go to ..." destination per stage for the Dashboard next-step
 # button (mockup: "Go to Transcripts" at Stage 4). Page ids in _STAGE_HOME
 # below are unchanged — only these display labels changed.
@@ -7374,10 +7386,10 @@ def _rf_stage_pages(stage_no):
 
 _cur_stage = PAGE_STAGE.get(st.session_state["page"])
 st.session_state["page"] = rf.render_sidebar(
-    [{"label": T(_STAGE_NAME_EN[_n], _STAGE_MM.get(_STAGE_NAME_EN[_n])),
+    [{"label": _STAGE_SHORT[_n],
       "pages": _rf_stage_pages(_n), "icon": _RF_STAGE_ICONS[_n]} for _n in range(1, 6)],
     st.session_state["page"],
-    page_labels={_p: page_label(_p) for _p in PAGE_STAGE},
+    page_labels={_p: _PAGE_SHORT.get(_p, page_label(_p)) for _p in PAGE_STAGE},
     page_icons=_RF_ICONS,
     top_items=[("Dashboard", page_label("Dashboard"), "home")],
     bottom_items=[("New Project", T("New project", "Project အသစ်"), "plus"),

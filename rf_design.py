@@ -504,7 +504,7 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 [class*="st-key-rf_navon_"] button > div::before { background: var(--rfd-ink-chip); color: var(--rfd-on-ink-chip); }
 /* pages under the active stage: reachable, but quiet */
 [class*="st-key-rf_sub"] button { min-height: 2.05rem; padding: .2rem .8rem .2rem 4.35rem; position: relative; color: var(--rfd-text2); border-radius: 10px; }
-.stApp [class*="st-key-rf_sub"] button p { font-size: .93rem; }
+.stApp [class*="st-key-rf_sub"] button p { font-size: .85rem; }  /* v3.66: sub-pages are secondary — smaller */
 [class*="st-key-rf_sub"] button { padding-left: 4.9rem; }
 [class*="st-key-rf_sub"] button::after {       /* small line icon per page (mask; falls back to nothing) */
   content: ""; position: absolute; left: 3.25rem; top: 50%; width: 19px; height: 19px; margin-top: -9.5px;
