@@ -411,6 +411,19 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
 [data-testid="stExpander"] summary :is(p, span, div) { color: var(--rfd-text) !important; }
 [data-testid="stExpander"] summary:hover svg { fill: var(--rfd-text); }
 [data-testid="stExpanderDetails"] { border-color: var(--rfd-line) !important; }
+/* v3.68: Settings pills live in the 224px sidebar — the labels were cut to
+   "E...", "Li...", "D..." because the buttons were too wide for their columns.
+   Smaller font, tight padding, narrower column gaps, and text that wraps
+   instead of truncating. Scoped to the settings button keys only. */
+[data-testid="stSidebar"] [data-testid="stExpanderDetails"] { padding: .6rem .7rem !important; }
+[data-testid="stSidebar"] [data-testid="stHorizontalBlock"] { gap: .4rem !important; }
+[class*="st-key-lang_"] button, [class*="st-key-theme_"] button, [class*="st-key-font_"] button {
+  min-height: 2.3rem !important; padding: .35rem .2rem !important; font-size: .85rem !important;
+}
+[class*="st-key-lang_"] button p, [class*="st-key-theme_"] button p, [class*="st-key-font_"] button p {
+  font-size: .85rem !important; line-height: 1.25 !important; white-space: normal !important;
+  overflow: visible !important; text-overflow: clip !important;
+}
 [data-testid="stTabs"] [role="tablist"] { border-bottom-color: var(--rfd-line) !important; box-shadow: inset 0 -1px 0 var(--rfd-line); }
 [data-testid="stTabs"] [role="tab"] { color: var(--rfd-text2) !important; font-weight: 500; }
 [data-testid="stTabs"] [role="tab"]:hover { color: var(--rfd-text) !important; }
