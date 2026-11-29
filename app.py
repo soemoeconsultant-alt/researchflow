@@ -14,6 +14,17 @@ from html.parser import HTMLParser
 import pandas as pd
 import streamlit as st
 import rf_design as rf  # design copy: look only
+# A running server keeps the rf_design it imported first; after a release only app.py was re-read,
+# so the new look did not arrive (v3.61). Re-read the module whenever its file is not the one in memory.
+try:
+    import hashlib as _rf_hl, importlib as _rf_il
+    with open(rf.__file__, "rb") as _rf_f:
+        _rf_h = _rf_hl.md5(_rf_f.read()).hexdigest()
+    if getattr(rf, "_rf_src_hash", None) != _rf_h:
+        rf = _rf_il.reload(rf)
+        rf._rf_src_hash = _rf_h
+except Exception:
+    pass
 from pathlib import Path
 from google import genai
 from pptx import Presentation
@@ -36,7 +47,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.61"
+APP_VERSION = "3.62"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -1723,16 +1734,17 @@ def _is_local_request():
 # from CUSTOM_CSS because login_gate() runs before CUSTOM_CSS is injected.
 LOGIN_CSS = """<style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Myanmar:wght@400;500;600;700;800&display=swap');
-.rf-land { font-family: 'Inter', 'Noto Sans Myanmar', 'Myanmar Text', -apple-system, 'Segoe UI', sans-serif; background: #F0F0F2; border: 1px solid #D6D6DB; border-radius: 18px; padding: 34px 30px 26px; text-align: center; box-shadow: 0 10px 28px rgba(16,38,74,.08); }
-.rf-land h1 { color: #111111; font-size: 34px; font-weight: 800; margin: 0 0 2px; line-height: 1.6; }
+.rf-land { font-family: 'Inter', 'Noto Sans Myanmar', 'Myanmar Text', -apple-system, 'Segoe UI', sans-serif; background: #F0F0F2; border: 1px solid #D6D6DB; border-radius: 1.125rem; padding: 2.125rem 1.875rem 1.625rem; text-align: center; box-shadow: 0 0.625rem 1.75rem rgba(16,38,74,.08); }
+.rf-land h1 { color: #111111; font-size: 2.125rem; font-weight: 800; margin: 0 0 2px; line-height: 1.6; }
 .rf-land h1 span.b { color: #111111; }
 .rf-land h1 span.t { color: #111111; }
-.rf-land .sub { color: #3F3F46; font-size: 14px; font-weight: 600; margin-bottom: 12px; line-height: 1.6; }
-.rf-land p { color: #3F3F46; font-size: 15px; line-height: 1.7; margin: 0 auto 14px; max-width: 560px; }
-.rf-land .stages { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 0 auto 6px; max-width: 560px; }
-.rf-land .stg { background: #FFFFFF; border: 1px solid #D6D6DB; border-radius: 999px; padding: 5px 12px; font-size: 12.5px; font-weight: 600; color: #111111; line-height: 1.6; }
+.rf-land .sub { color: #3F3F46; font-size: max(0.875rem, 12.5PX); font-weight: 600; margin-bottom: 0.75rem; line-height: 1.6; }
+.rf-land p { color: #3F3F46; font-size: max(0.9375rem, 12.5PX); line-height: 1.7; margin: 0 auto 0.875rem; max-width: 35rem; }
+.rf-land .stages { display: flex; flex-wrap: wrap; gap: 0.375rem; justify-content: center; margin: 0 auto 0.375rem; max-width: 35rem; }
+.rf-land .stg { background: #FFFFFF; border: 1px solid #D6D6DB; border-radius: 999px; padding: 0.3125rem 0.75rem; font-size: max(0.7812rem, 11PX); font-weight: 600; color: #111111; line-height: 1.6; }
 .rf-land .stg b { color: #111111; }
-.rf-land-note { text-align: center; color: #3F3F46; font-size: 13px; margin-top: 12px; line-height: 1.6; }
+.rf-land-note { text-align: center; color: #3F3F46; font-size: max(0.8125rem, 11PX); margin-top: 0.75rem; line-height: 1.6; }
+@media (min-width: 769px) { html { font-size: 14px !important; } }
 </style>
 """
 

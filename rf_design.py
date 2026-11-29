@@ -38,15 +38,15 @@ CHART_GREYS = ["#111111", "#8E8E96", "#55555C", "#BDBDC4"]
 # measured in rem (Streamlit's own widgets and this module) is drawn at 80% - the same
 # picture as browser zoom 80%. Phones and narrow windows (<= SCALE_MAX_PHONE) keep 16px
 # and look exactly as before. Set SCALE = 1.0 to switch the whole thing off.
-SCALE = 0.8
+SCALE = 0.875   # 14px root. Was 0.8 in v3.61; 2026-11-30 he showed an ordinary web page as "normal": body 14-16px, menu 14px
 SCALE_MAX_PHONE = 768   # px; at or below this width nothing is scaled
 # Reading floor: a plain 80% would draw Streamlit's normal text at 11.2px. Text is therefore
 # never drawn smaller than these sizes (boxes, gaps, icons and headings still shrink to 80%).
 # Normal text (14px or more before) stops at TEXT_MIN_PX, small labels (under 14px before) at
 # SMALL_MIN_PX. A floor is never larger than the old size, so phones are not touched by it.
 # Set both to 0 for an exact 80% picture.
-TEXT_MIN_PX = 12.5
-SMALL_MIN_PX = 11
+TEXT_MIN_PX = 14
+SMALL_MIN_PX = 12
 
 
 def _rem(px: float) -> str:
@@ -694,6 +694,155 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 """.replace("__ARROW__", _icon_uri("arrow", "#000000", 2.2)).replace("__SEARCH__", _icon_uri("search", "#000000", 2))
 
 
+# --------------------------------------------------------------------------- #
+# Compact pass (Ko Soe 2026-11-30 00:13, after seeing live v3.61 on his computer):
+# his window is short (about 1130-1410 x 435-545), so the first view must show the top bar,
+# a one-line banner, the whole 5-step tracker and the Next-step card with its button.
+# Written in rem directly (desktop root = 16px x SCALE = 14px, phone root = 16px); text floors are
+# written as max(<rem>, Npx). Comes after _CSS, so it wins at equal weight.
+# Delete this block (and its use in apply_theme) to get the v3.61 look back.
+# --------------------------------------------------------------------------- #
+SIDEBAR_PX = 224          # desktop menu column width on screen
+_D = '[data-testid="stMainBlockContainer"]:has(.rf-banner)'    # the Dashboard only
+_FIT_CSS = """
+/* style-only blocks take no row of their own (each one cost a gap) */
+[data-testid="stMain"] [data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"] > style:only-child) { display: none; }
+
+@media (min-width: 769px) {
+  /* ---- menu column: about __SBW__ wide, one line per item where the words allow ---- */
+  section[data-testid="stSidebar"][data-collapsed="false"] { width: __SBREM__ !important; min-width: __SBREM__ !important; }
+  section[data-testid="stSidebar"] [data-testid="stSidebarContent"] { padding-left: 0; padding-right: 0; }
+  section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding: .1rem .3rem 1rem !important; }
+  section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .2rem; }
+  .rfd-logo { gap: .5rem; padding: .1rem .5rem .9rem; height: 2.2rem; }
+  .rfd-logo svg { width: 1.7rem !important; height: 1.7rem !important; }
+  .rfd-logo span { font-size: 1.3rem; }
+  [class*="st-key-rf_nav"] button { min-height: 2.75rem; padding: .3rem .15rem .3rem .45rem; gap: .4rem; border-radius: .8rem; }
+  [class*="st-key-rf_nav"] button > div { gap: .35rem; }
+  .stApp [class*="st-key-rf_nav"] button p, .stApp [class*="st-key-rf_sub"] button p { font-size: max(1rem, 13.5px); line-height: 1.4; }
+  [class*="st-key-rf_nav"] button::before { flex: 0 0 1.4rem; height: 1.4rem; }
+  [class*="st-key-rf_nav"] button > div::before { flex: 0 0 1.3rem; width: 1.3rem; height: 1.3rem; font-size: max(.75rem, 10.5px); }
+  [class*="st-key-rf_navx"] button { min-height: 2.6rem; padding-top: .25rem; padding-bottom: .25rem; }
+  [class*="st-key-rf_navx"] button::before { flex-basis: 1.4rem; height: 1.4rem; margin: 0; }
+  [class*="st-key-rf_sub"] button { min-height: 2.1rem; padding: .15rem .4rem .15rem 3.3rem; }
+  [class*="st-key-rf_sub"] button::after { left: 1.9rem; width: 1.15rem; height: 1.15rem; margin-top: -.575rem; }
+  .rf-nav-gap { height: .3rem; margin: .3rem .5rem 0; }
+
+  /* ---- top bar: lower ---- */
+  .block-container { padding-top: 3.95rem; }   /* clears the 3.75rem top strip */
+  [class*="st-key-rf_topbar"] { margin: 0 0 .1rem; gap: 0; }
+  [class*="st-key-rf_topbar"] [data-testid="stElementContainer"]:has(.rf-tb-brand) { display: none; }
+  [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(1) { flex: 0 1 15rem !important; width: 15rem !important; }
+  [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(3) { flex: 0 0 2.75rem !important; width: 2.75rem !important; }
+  [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] [role="group"],
+  [class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"] { height: 2.75rem; min-height: 2.75rem; }
+  [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] input { font-size: max(1rem, 13.5px); padding-left: 1rem; height: 2.5rem; }
+  [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] button svg { width: 1.25rem; height: 1.25rem; }
+  [class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"]::before { left: .95rem; width: 1.2rem; height: 1.2rem; margin-top: -.6rem; }
+  [class*="st-key-rf_topbar"] [data-testid="stTextInputField"] { padding-left: 2.7rem; font-size: max(1rem, 13.5px); height: 2.5rem; }
+  .rf-avatar { width: 2.75rem; height: 2.75rem; font-size: max(.95rem, 12px); }
+
+  /* ---- page titles a little smaller everywhere ---- */
+  [data-testid="stMain"] [data-testid="stHeading"] h1 { font-size: 2.1rem; padding-top: .4rem; padding-bottom: .5rem; }
+  .rf-page-header h1 { font-size: 1.7rem; }
+
+  /* ---- Dashboard: less air between the blocks ---- */
+  __D__ { padding-bottom: 1.5rem; }
+  __D__ > div > [data-testid="stVerticalBlock"], __D__ > [data-testid="stVerticalBlock"] { gap: .6rem; }
+
+  /* banner: one line - small label, project name, sentence */
+  .rf-page-header.rf-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem 1rem;
+    padding: .7rem 1.4rem .8rem; margin: 0 0 1rem; border-radius: 1rem; }
+  .rf-banner .rf-eyebrow { font-size: max(.8rem, 12px); margin: 0; line-height: 1.5; }
+  .stApp .rf-banner h1, .stApp .rf-banner h1.rf-latin { font-size: 1.75rem; line-height: 1.4; }
+  .rf-banner p { font-size: max(1rem, 13.5px); margin: 0; line-height: 1.5; }
+  .rf-banner-art { width: 38%; }
+
+  /* tracker: smaller circles, one-line names */
+  .rf-steps { margin: .2rem 0 1rem; }
+  .rf-step { gap: .35rem; }
+  .rf-step::before { top: 1.05rem; }
+  .rf-step.line-on::before { top: 1rem; }
+  .rf-node { width: 2.2rem; height: 2.2rem; font-size: 1rem; }
+  .rf-step-label { font-size: max(1rem, 13.5px); line-height: 1.4; max-width: 13rem; }
+  __D__ [data-testid="stCaptionContainer"] { margin: -.5rem 0 0; }
+  __D__ [data-testid="stCaptionContainer"] p { line-height: 1.4; }
+
+  /* next-step card */
+  [class*="st-key-rf_next_"] { border-radius: 1rem; padding: .6rem 1.4rem .75rem; margin: 0; gap: .3rem; }
+  .rf-next-body { max-width: calc(100% - 13rem); }
+  .rf-next-eyebrow { font-size: max(.85rem, 12px); line-height: 1.4; padding: .15rem .8rem; margin-bottom: .35rem; }
+  .rf-next-title, .rf-next-title.rf-latin { font-size: 1.6rem; line-height: 1.35; }
+  .rf-next-text { font-size: max(1rem, 13.5px); line-height: 1.5; margin: .1rem 0 1rem; }
+  .rf-next-art { width: 10.5rem; right: 1.6rem; }
+  [class*="st-key-rf_next_"] .stButton > button { min-height: 2.9rem; padding: .2rem 1.8rem; gap: .6rem; }
+  [class*="st-key-rf_next_"] .stButton > button p { font-size: max(1.05rem, 13px); }
+  [class*="st-key-rf_next_"] .stButton > button::after { flex: 0 0 1.25rem; width: 1.25rem; height: 1.25rem; }
+
+  /* number cards: one tidy row of four small cards */
+  .rf-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .8rem; margin: 0 0 1rem; }
+  .rf-stat { gap: .8rem; padding: .5rem .9rem; border-radius: .9rem; min-width: 0; }
+  .rf-stat-icon { flex: 0 0 2.9rem; height: 2.9rem; }
+  .rf-stat-icon svg { width: 1.5rem !important; height: 1.5rem !important; }
+  .rf-stat-value { font-size: 1.55rem; line-height: 1.15; }
+  .rf-stat-label { font-size: max(.95rem, 13.5px); line-height: 1.35; margin: 0; }
+
+  /* the three boxes under the cards */
+  __D__ [data-testid="stExpander"] summary { padding: .45rem .9rem; }
+
+  /* ---- reading floor for typed / chosen values and drop-down lines (were 11.2px) ---- */
+  [data-testid="stSelectbox"] input, [data-testid="stMultiSelect"] input,
+  [data-testid="stMain"] :is([data-testid="stTextInputField"], textarea, [data-testid="stNumberInput"] input, [data-testid="stDateInput"] input) { font-size: max(1rem, 14px); }
+  :is([data-testid="stSelectboxVirtualDropdown"], [data-testid="stMultiSelectDropdown"]) :is(li, [role="option"], [role="option"] *, li *) { font-size: max(1rem, 14px) !important; }
+}
+
+/* narrow desktop windows: cards two by two rather than squeezed */
+@media (min-width: 769px) and (max-width: 1000px) {
+  .rf-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---- phones: smaller headings, less padding; number cards two by two ---- */
+@media (max-width: 640px) {
+  .block-container { padding: 2.9rem .85rem 2rem; }
+  __D__ > div > [data-testid="stVerticalBlock"], __D__ > [data-testid="stVerticalBlock"] { gap: .7rem; }
+  [class*="st-key-rf_topbar"] { margin-bottom: .2rem; gap: .6rem; }
+  .rf-tb-brand .rfd-logo span { font-size: 1.25rem; }
+  .rf-tb-brand .rfd-logo svg { width: 1.7rem !important; height: 1.7rem !important; }
+  .rf-tb-brand .rf-avatar { width: 2.4rem; height: 2.4rem; font-size: .85rem; }
+  [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] [role="group"], [class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"] { height: 2.75rem; min-height: 2.75rem; }
+  [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] input, [class*="st-key-rf_topbar"] [data-testid="stTextInputField"] { height: 2.5rem; font-size: 1rem; }
+  [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(2) { flex: 0 0 2.75rem !important; width: 2.75rem !important; }
+  [data-testid="stMain"] [data-testid="stHeading"] h1 { font-size: 1.5rem; }
+  .rf-page-header h1 { font-size: 1.35rem; }
+  .rf-page-header.rf-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .7rem; padding: .6rem .9rem .7rem; margin: 0 0 1rem; border-radius: .9rem; }
+  .rf-banner .rf-eyebrow { font-size: .72rem; margin: 0; flex: 1 0 100%; }
+  .stApp .rf-banner h1, .stApp .rf-banner h1.rf-latin { font-size: 1.35rem; line-height: 1.4; }
+  .rf-banner p { font-size: .85rem; margin: 0; line-height: 1.5; }
+  .rf-steps { margin: .3rem -.3rem 1rem; }
+  .rf-step { gap: .3rem; }
+  .rf-step::before { top: 13px; }
+  .rf-step.line-on::before { top: 12.5px; }
+  .rf-node { width: 28px; height: 28px; font-size: .85rem; }
+  .rf-step-label { font-size: .72rem; line-height: 1.35; }
+  [class*="st-key-rf_next_"] { padding: .85rem .95rem 1rem; border-radius: .9rem; gap: .5rem; margin: 0; }
+  .rf-next-body { max-width: calc(100% - 84px); }
+  .rf-next-eyebrow { font-size: .8rem; padding: .15rem .7rem; margin-bottom: .4rem; }
+  .rf-next-title, .rf-next-title.rf-latin { font-size: 1.25rem; line-height: 1.35; }
+  .rf-next-text { font-size: .9rem; margin: .1rem 0 1rem; line-height: 1.5; }
+  .rf-next-art { width: 80px; top: .5rem; right: .4rem; }
+  [class*="st-key-rf_next_"] .stButton > button { min-height: 2.8rem; }
+  [class*="st-key-rf_next_"] .stButton > button p { font-size: 1rem; }
+  .rf-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin: 0 0 1rem; }
+  .rf-stat { padding: .6rem .7rem; gap: .6rem; border-radius: .8rem; min-width: 0; }
+  .rf-stat-icon { flex: 0 0 2.4rem; height: 2.4rem; }
+  .rf-stat-icon svg { width: 1.25rem !important; height: 1.25rem !important; }
+  .rf-stat-value { font-size: 1.25rem; line-height: 1.2; }
+  .rf-stat-label { font-size: .8rem; line-height: 1.35; margin: 0; overflow-wrap: anywhere; }
+  __D__ [data-testid="stExpander"] summary { padding: .55rem .9rem; }
+}
+""".replace("__D__", _D).replace("__SBREM__", _rem(SIDEBAR_PX / SCALE if SCALE else SIDEBAR_PX)).replace("__SBW__", f"{SIDEBAR_PX}px")
+
+
 def _vars_css(mode: str) -> str:
     pal = _PALETTES[mode]
     return ":root{" + "".join(f"--rfd-{k}:{v};" for k, v in pal.items()) + f"color-scheme:{mode};" + "}"
@@ -730,7 +879,7 @@ def apply_theme(mode: str = "light") -> None:
     """
     mode = "dark" if str(mode).lower() == "dark" else "light"
     st.session_state["_rf_mode"] = mode
-    st.markdown(f"<style>{px_to_rem(floor_fonts(_CSS))}\n{_vars_css(mode)}{_DARK_GRID_CSS if mode == 'dark' else ''}\n{_scale_css()}</style>",
+    st.markdown(f"<style>{px_to_rem(floor_fonts(_CSS))}\n{_vars_css(mode)}{_DARK_GRID_CSS if mode == 'dark' else ''}\n{_scale_css()}\n{_FIT_CSS}</style>",
                 unsafe_allow_html=True)
 
 
