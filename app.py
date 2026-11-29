@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.76"
+APP_VERSION = "3.77"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7192,8 +7192,8 @@ if selected != current:
     st.rerun()
 refresh_project_dirs(selected)
 
-# Design copy: "New project" is a sidebar menu item; language and theme sit in
-# the "Settings" box under the menu (same keys, same code — see below).
+# Design copy: "New project" is a sidebar menu item; language, theme and
+# font size live on the Profile page (v3.77 — moved out of the sidebar).
 _PAGE_ICONS = {
     "Dashboard": ":material/home:", "Client Brief": ":material/description:",
     "Proposal & Quotation": ":material/request_quote:",
@@ -7207,6 +7207,7 @@ _PAGE_ICONS = {
     "Report Editor": ":material/edit:", "Presentation": ":material/slideshow:",
     "Insights": ":material/lightbulb:",
     "Prompt Library": ":material/library_books:",
+    "Profile": ":material/person:",
 }
 _PAGE_ORDER = [
     "Dashboard", "Client Brief", "Proposal & Quotation", "Research Design",
@@ -7228,7 +7229,7 @@ _PAGE_MM = {
     "Quantitative Analysis": "ပမာဏ ခွဲခြမ်းစိတ်ဖြာမှု",
     "Reports": "Report များ", "Report Editor": "Report ပြင်ဆင်ရန်",
     "Presentation": "တင်ပြမှု", "Prompt Library": "Prompt Library",
-    "Insights": "Insights",
+    "Insights": "Insights", "Profile": "Profile",
 }
 _STAGE_MM = {
     "Client Brief": "Client Brief", "Research Design": "သုတေသန ဒီဇိုင်း",
@@ -7353,6 +7354,7 @@ _RF_ICONS = {
     "Transcripts": "transcript", "Data Cleansing": "shield-check",
     "Market Analysis": "magnifier-chart", "Quantitative Analysis": "pie", "Insights": "bulb",
     "Reports": "report", "Report Editor": "edit", "Presentation": "slides",
+    "Profile": "people",
 }
 _RF_STAGE_ICONS = {1: "brief", 2: "checklist", 3: "mic", 4: "folder", 5: "magnifier-chart"}
 
@@ -7374,7 +7376,8 @@ st.session_state["page"] = rf.render_sidebar(
     page_icons=_RF_ICONS,
     top_items=[("Dashboard", page_label("Dashboard"), "home")],
     bottom_items=[("New Project", T("New project", "Project အသစ်"), "plus"),
-                  ("Prompt Library", page_label("Prompt Library"), "book")],
+                  ("Prompt Library", page_label("Prompt Library"), "book"),
+                  ("Profile", page_label("Profile"), "people")],
     # a stage button reopens the last page used in that stage (as before)
     stage_targets=[st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n]) for _n in range(1, 6)],
 )
@@ -7384,55 +7387,18 @@ _storage_label = (
     else T("Storage: Google Drive", "သိမ်းဆည်းမှု: Google Drive") if DRIVE_AUTH == "service"
     else T("Storage: Local (PC)", "သိမ်းဆည်းမှု: Local (PC)")
 )
-# v3.71: Settings redesign — compact rows: label left, control right, pill
-# pairs joined into one segmented control; short footer, nothing wraps.
+# v3.77: Settings moved to the Profile page — the sidebar keeps only the
+# user line and the short footer.
 st.sidebar.divider()
-_ll, _lr = st.sidebar.columns([0.85, 1.5])
-with _ll:
-    st.markdown(f'<div class="rf-side-label">{T("Language", "ဘာသာစကား")}</div>', unsafe_allow_html=True)
-with _lr:
-    _a, _b = st.columns(2)
-    with _a:
-        if st.button("EN", icon=":material/language:", key="lang_en", type="primary" if st.session_state.get("lang", "EN") == "EN" else "secondary", use_container_width=True):
-            st.session_state["lang"] = "EN"
-            _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="EN")
-            st.rerun()
-    with _b:
-        if st.button("MM", icon=":material/translate:", key="lang_mm", type="primary" if st.session_state.get("lang", "EN") == "MM" else "secondary", use_container_width=True):
-            st.session_state["lang"] = "MM"
-            _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="MM")
-            st.rerun()
-_tl, _tr = st.sidebar.columns([0.85, 1.5])
-with _tl:
-    st.markdown(f'<div class="rf-side-label">{T("Theme", "အပြင်အဆင်")}</div>', unsafe_allow_html=True)
-with _tr:
-    _a, _b = st.columns(2)
-    with _a:
-        if st.button("", icon=":material/light_mode:", help="Light", key="theme_light", type="primary" if st.session_state.get("theme", "light") == "light" else "secondary", use_container_width=True):
-            st.session_state["theme"] = "light"
-            _update_ui_prefs(theme="light", lang=st.session_state.get("lang", "EN"))
-            st.rerun()
-    with _b:
-        if st.button("", icon=":material/dark_mode:", help="Dark", key="theme_dark", type="primary" if st.session_state.get("theme", "light") == "dark" else "secondary", use_container_width=True):
-            st.session_state["theme"] = "dark"
-            _update_ui_prefs(theme="dark", lang=st.session_state.get("lang", "EN"))
-            st.rerun()
 # v3.71 font size: drag slider, full width, same as v3.69/v3.70.
 def _font_slider_changed():
     _v = st.session_state.get("font_slider", "normal")
     if _v in ("small", "normal", "large"):
         st.session_state["font_size"] = _v
         _update_ui_prefs(font_size=_v)
-st.sidebar.select_slider(T("Font size", "စာလုံးအရွယ်"), options=("small", "normal", "large"),
-                 format_func=lambda _v: T(*_FONT_SIZE_LABELS[_v]),
-                 value=st.session_state.get("font_size", "normal"),
-                 key="font_slider", on_change=_font_slider_changed)
 st.sidebar.markdown('<div class="rf-side-user">Soe Moe · Research Team</div>', unsafe_allow_html=True)
 st.sidebar.caption(f"ResearchFlow · v{APP_VERSION}")
 st.sidebar.caption("Storage: Google Drive")
-if _MY_EMAIL:
-    if st.sidebar.button(T("Log out", "Log out ထွက်မယ်"), icon=":material/logout:", key="logout_btn"):
-        st.logout()
 
 _pending_q = [i for i in _load_sync_queue()
               if i.get("project", "Default") == st.session_state.get("active_project", "Default")]
@@ -10550,6 +10516,65 @@ elif page == "Report Editor":
                         st.rerun()
         else:
             st.caption(T("No new version yet.", "Version အသစ် မရှိသေးဘူး။"))
+
+elif page == "Profile":
+    st.title(T("Profile", "Profile"))
+    st.caption(T("Your account and app settings.", "အကောင့်နဲ့ app setting များ။"))
+    # v3.77: Profile page (Ko Soe's mockup) — account card, Settings (moved
+    # from the sidebar, same keys), Storage, About, Log out. Account details
+    # are display only: sign-in is Google OAuth, so nothing is edited here.
+    with st.container(key="rf_card_profile"):
+        _av, _nm = st.columns([0.6, 5])
+        with _av:
+            st.markdown('<div class="rf-avatar">SM</div>', unsafe_allow_html=True)
+        with _nm:
+            st.markdown("**Soe Moe**")
+            st.caption("Research Team")
+        st.markdown(f"**{T('Email', 'Email')}** · {_MY_EMAIL}")
+        st.markdown(f"**{T('Account', 'အကောင့်')}** · {T('Owner', 'Owner') if current_user_is_owner() else T('Member', 'အဖွဲ့ဝင်')}")
+        st.markdown(f"**{T('Signed in with', 'ဝင်ထားတာ')}** · Google")
+    st.subheader(T("Settings", "Setting များ"))
+    _pll, _plr = st.columns([2, 1])
+    with _pll:
+        st.markdown(f'<div class="rf-side-label">{T("Language", "ဘာသာစကား")}</div>', unsafe_allow_html=True)
+    with _plr:
+        _a, _b = st.columns(2)
+        with _a:
+            if st.button("EN", icon=":material/language:", key="lang_en", type="primary" if st.session_state.get("lang", "EN") == "EN" else "secondary", use_container_width=True):
+                st.session_state["lang"] = "EN"
+                _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="EN")
+                st.rerun()
+        with _b:
+            if st.button("MM", icon=":material/translate:", key="lang_mm", type="primary" if st.session_state.get("lang", "EN") == "MM" else "secondary", use_container_width=True):
+                st.session_state["lang"] = "MM"
+                _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="MM")
+                st.rerun()
+    _ptl, _ptr = st.columns([2, 1])
+    with _ptl:
+        st.markdown(f'<div class="rf-side-label">{T("Theme", "အပြင်အဆင်")}</div>', unsafe_allow_html=True)
+    with _ptr:
+        _a, _b = st.columns(2)
+        with _a:
+            if st.button("", icon=":material/light_mode:", help="Light", key="theme_light", type="primary" if st.session_state.get("theme", "light") == "light" else "secondary", use_container_width=True):
+                st.session_state["theme"] = "light"
+                _update_ui_prefs(theme="light", lang=st.session_state.get("lang", "EN"))
+                st.rerun()
+        with _b:
+            if st.button("", icon=":material/dark_mode:", help="Dark", key="theme_dark", type="primary" if st.session_state.get("theme", "light") == "dark" else "secondary", use_container_width=True):
+                st.session_state["theme"] = "dark"
+                _update_ui_prefs(theme="dark", lang=st.session_state.get("lang", "EN"))
+                st.rerun()
+    st.select_slider(T("Font size", "စာလုံးအရွယ်"), options=("small", "normal", "large"),
+                     format_func=lambda _v: T(*_FONT_SIZE_LABELS[_v]),
+                     value=st.session_state.get("font_size", "normal"),
+                     key="font_slider", on_change=_font_slider_changed)
+    st.subheader(T("Storage", "သိမ်းဆည်းမှု"))
+    st.caption(_storage_label)
+    st.subheader(T("About", "About"))
+    st.caption(f"ResearchFlow · v{APP_VERSION}")
+    if _MY_EMAIL:
+        if st.button(T("Log out", "Log out ထွက်မယ်"), icon=":material/logout:", key="logout_btn"):
+            st.logout()
 
 elif page == "Prompt Library":
     st.title("Prompt Library")
