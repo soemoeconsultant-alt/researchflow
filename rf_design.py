@@ -111,8 +111,10 @@ def _scale_css(font_scale: float = 1.0) -> str:
     #   restated in rem to shrink with the rest (300px -> 240px);
     # - Streamlit's own normal text (paragraphs, widget labels, captions, button text, tab and
     #   expander titles, plain tables) gets the reading floor instead of 11.2px.
-    floor = (f'  .stApp :is([data-testid="stMarkdownContainer"], [data-testid="stWidgetLabel"], [data-testid="stCaptionContainer"], '
-             f'[data-testid="stTable"]) {{ font-size: max(.875rem, {TEXT_MIN_PX:g}px); }}\n') if TEXT_MIN_PX > 0 else ""
+    #   v3.75: the floor is now the 4 size tokens — body text Body, captions Small.
+    floor = (f'  .stApp :is([data-testid="stMarkdownContainer"], [data-testid="stWidgetLabel"], '
+             f'[data-testid="stTable"]) {{ font-size: var(--rf-body); }}\n'
+             f'  .stApp [data-testid="stCaptionContainer"] {{ font-size: var(--rf-small); }}\n') if TEXT_MIN_PX > 0 else ""
     out = (f"@media (min-width: {SCALE_MAX_PHONE + 1}px) {{\n"
            f"  html {{ font-size: {16 * SCALE * fs:g}px !important; }}\n"
            f'  section[data-testid="stSidebar"][data-collapsed="false"] {{ width: {_rem(300)} !important; }}\n'
@@ -280,6 +282,14 @@ _CSS = """
 :root{
   --rfd-radius:16px;
   --rfd-font:'Inter','Noto Sans Myanmar','Pyidaungsu','Myanmar Text',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  /* v3.75: 4 font sizes only (Ko Soe: heading 2 + body 2). Every font-size in
+     this file and in app.py uses one of these — no other sizes exist.
+     Phones get smaller values below; the values respect the reading floors
+     (body 14px, small 12px) at both root sizes. */
+  --rf-h1:1.75rem; --rf-h2:1.25rem; --rf-body:1rem; --rf-small:.85rem;
+}
+@media (max-width: 640px) {
+  :root{ --rf-h1:1.35rem; --rf-h2:1rem; --rf-body:.9rem; --rf-small:.75rem; }
 }
 
 /* ---- base: font, background, text colour ------------------------------ */
@@ -296,8 +306,8 @@ html, body, .stApp,
 footer, [data-testid="stDecoration"] { display: none; }
 .block-container { max-width: 1180px; padding: 2.9rem 2.4rem 4rem; }
 .stApp :is(h1, h2, h3, h4, h5, h6) { color: var(--rfd-text); font-weight: 700; line-height: 1.45; }
-h2 { font-size: 1.4rem; margin-top: 1.4rem; }
-h3 { font-size: 1.15rem; }
+h2 { font-size: var(--rf-h2); margin-top: 1.4rem; }
+h3 { font-size: var(--rf-h2); }
 .stApp a, .stApp a:visited { color: var(--rfd-ink); text-decoration: underline; text-underline-offset: 3px; }
 .stApp a:hover { text-decoration-thickness: 2px; }
 .stApp hr { border-color: var(--rfd-line); margin: 1.5rem 0; }
@@ -418,15 +428,15 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
 [data-testid="stSidebar"] [data-testid="stExpanderDetails"] { padding: .6rem .7rem !important; }
 [data-testid="stSidebar"] [data-testid="stHorizontalBlock"] { gap: .4rem !important; }
 [class*="st-key-lang_"] button, [class*="st-key-theme_"] button, [class*="st-key-font_"] button {
-  min-height: 2.3rem !important; padding: .35rem .2rem !important; font-size: .85rem !important;
+  min-height: 2.3rem !important; padding: .35rem .2rem !important; font-size: var(--rf-small) !important;
 }
 [class*="st-key-lang_"] button p, [class*="st-key-theme_"] button p, [class*="st-key-font_"] button p {
-  font-size: .85rem !important; line-height: 1.25 !important; white-space: normal !important;
+  font-size: var(--rf-small) !important; line-height: 1.25 !important; white-space: normal !important;
   overflow: visible !important; text-overflow: clip !important;
 }
 /* v3.71: Settings redesign — compact rows, label left / control right.
    Pill pairs join into one segmented control (gap 0, square inner corners). */
-.rf-side-label { font-size: .85rem; color: var(--rfd-text2); line-height: 2.3rem; margin: 0; white-space: nowrap; }
+.rf-side-label { font-size: var(--rf-small); color: var(--rfd-text2); line-height: 2.3rem; margin: 0; white-space: nowrap; }
 [data-testid="stSidebar"] [data-testid="stHorizontalBlock"] [data-testid="stHorizontalBlock"] { gap: 0 !important; }
 [class*="st-key-lang_en"] button, [class*="st-key-theme_light"] button {
   border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important;
@@ -495,7 +505,7 @@ section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding:
 section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 .rfd-logo { display: flex; align-items: center; gap: .7rem; padding: .2rem .7rem 1.9rem; height: 46px; box-sizing: content-box; color: var(--rfd-text); }
 .rfd-logo svg { flex: 0 0 auto; }
-.rfd-logo span { font-size: 1.62rem; font-weight: 700; color: var(--rfd-text); }
+.rfd-logo span { font-size: var(--rf-h2); font-weight: 700; color: var(--rfd-text); }
 .rfd-logo span.rf-latin { letter-spacing: -0.02em; }
 
 /* nav buttons (keys: rf_nav_*, rf_navon_*, rf_sub_*, rf_subon_*) */
@@ -506,7 +516,7 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   padding: .8rem .35rem .8rem .95rem; min-height: 4.1rem; color: var(--rfd-text); font-weight: 500; text-align: left;
 }
 .stApp [class*="st-key-rf_nav"] button p, .stApp [class*="st-key-rf_sub"] button p {
-  text-align: left; color: inherit; line-height: 1.45; font-size: 1.05rem; font-weight: inherit;
+  text-align: left; color: inherit; line-height: 1.45; font-size: var(--rf-body); font-weight: inherit;
 }
 [class*="st-key-rf_nav"] [data-testid="stElementContainer"], [class*="st-key-rf_sub"] [data-testid="stElementContainer"],
 [class*="st-key-rf_nav"][data-testid="stElementContainer"], [class*="st-key-rf_sub"][data-testid="stElementContainer"],
@@ -522,7 +532,7 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 [class*="st-key-rf_nav"] button > div::before { /* small numbered circle; the number comes from per-button CSS */
   flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  background: var(--rfd-chip); color: var(--rfd-text); font-size: .8rem; font-weight: 600; line-height: 1;
+  background: var(--rfd-chip); color: var(--rfd-text); font-size: var(--rf-small); font-weight: 600; line-height: 1;
 }
 [class*="st-key-rf_nav"] button:hover, [class*="st-key-rf_sub"] button:hover,
 [class*="st-key-rf_nav"] button:focus:not(:active), [class*="st-key-rf_sub"] button:focus:not(:active) {
@@ -537,7 +547,7 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 [class*="st-key-rf_navon_"] button > div::before { background: var(--rfd-ink-chip); color: var(--rfd-on-ink-chip); }
 /* pages under the active stage: reachable, but quiet */
 [class*="st-key-rf_sub"] button { min-height: 2.05rem; padding: .2rem .8rem .2rem 4.35rem; position: relative; color: var(--rfd-text2); border-radius: 10px; }
-.stApp [class*="st-key-rf_sub"] button p { font-size: .85rem; }  /* v3.66: sub-pages are secondary — smaller */
+.stApp [class*="st-key-rf_sub"] button p { font-size: var(--rf-small); }  /* v3.66: sub-pages are secondary — smaller */
 [class*="st-key-rf_sub"] button { padding-left: 4.9rem; }
 [class*="st-key-rf_sub"] button::after {       /* small line icon per page (mask; falls back to nothing) */
   content: ""; position: absolute; left: 3.25rem; top: 50%; width: 19px; height: 19px; margin-top: -9.5px;
@@ -572,7 +582,7 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   border-radius: 999px !important; height: 54px; min-height: 54px; border: 1.5px solid var(--rfd-line2) !important;
   background-color: var(--rfd-card) !important; align-items: center;
 }
-[class*="st-key-rf_topbar"] [data-testid="stSelectbox"] input { font-weight: 700; font-size: 1.12rem; padding-left: 1.35rem; height: 50px; }
+[class*="st-key-rf_topbar"] [data-testid="stSelectbox"] input { font-weight: 700; font-size: var(--rf-body); padding-left: 1.35rem; height: 50px; }
 [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] button { padding-right: .7rem; }
 [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] button svg { width: 1.5rem; height: 1.5rem; }
 [class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"] { position: relative; }
@@ -581,29 +591,29 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   background-color: var(--rfd-text); pointer-events: none;
   -webkit-mask: url("__SEARCH__") center / contain no-repeat; mask: url("__SEARCH__") center / contain no-repeat;
 }
-[class*="st-key-rf_topbar"] [data-testid="stTextInputField"] { padding-left: 3.4rem; font-size: 1.1rem; height: 50px; }
+[class*="st-key-rf_topbar"] [data-testid="stTextInputField"] { padding-left: 3.4rem; font-size: var(--rf-body); height: 50px; }
 [class*="st-key-rf_topbar"] [data-testid="InputInstructions"] { display: none; }
 .rf-avatar {
   width: 54px; height: 54px; border-radius: 50%; background: var(--rfd-chip); color: var(--rfd-text);
-  display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.1rem; line-height: 1;
+  display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: var(--rf-body); line-height: 1;
 }
 .rf-tb-brand { display: none; align-items: center; justify-content: space-between; }
 .rf-tb-brand .rfd-logo { padding: 0; height: auto; }
 
 /* ---- page header (plain) and header banner card ------------------------ */
 .rf-page-header { margin: 0 0 1.3rem; }
-.rf-page-header h1 { font-size: 2rem; line-height: 1.45; margin: 0; padding: 0; color: var(--rfd-text); }
-.rf-page-header p { margin: .35rem 0 0; color: var(--rfd-text2); font-size: 1.05rem; line-height: 1.6; }
-.rf-eyebrow { font-size: 1rem; font-weight: 500; color: var(--rfd-text2); line-height: 1.6; margin: 0 0 .1rem; }
+.rf-page-header h1 { font-size: var(--rf-h1); line-height: 1.45; margin: 0; padding: 0; color: var(--rfd-text); }
+.rf-page-header p { margin: .35rem 0 0; color: var(--rfd-text2); font-size: var(--rf-body); line-height: 1.6; }
+.rf-eyebrow { font-size: var(--rf-body); font-weight: 500; color: var(--rfd-text2); line-height: 1.6; margin: 0 0 .1rem; }
 .rf-eyebrow.rf-latin { text-transform: uppercase; letter-spacing: .07em; }
 .rf-page-header.rf-banner {
   position: relative; overflow: hidden; background: var(--rfd-soft); border: 1px solid var(--rfd-line);
   border-radius: 22px; padding: 1.9rem 2.4rem 2.1rem; margin: 0 0 2rem;
 }
-.rf-banner h1 { font-size: 3.1rem; font-weight: 700; line-height: 1.35; position: relative; z-index: 1; }
+.rf-banner h1 { font-size: var(--rf-h1); font-weight: 700; line-height: 1.35; position: relative; z-index: 1; }
 .rf-banner h1.rf-latin { letter-spacing: -0.02em; line-height: 1.25; }
 .rf-banner p, .rf-banner .rf-eyebrow { position: relative; z-index: 1; }
-.rf-banner p { color: var(--rfd-text); font-size: 1.25rem; margin-top: .4rem; }
+.rf-banner p { color: var(--rfd-text); font-size: var(--rf-body); margin-top: .4rem; }
 .rf-banner-art { position: absolute; right: 0; top: 0; height: 100%; width: 50%; pointer-events: none; }
 .rf-banner-art svg { width: 100%; height: 100%; display: block; }
 .rf-a1 { fill: var(--rfd-art1); } .rf-a2 { fill: var(--rfd-art2); } .rf-a3 { fill: var(--rfd-art3); }
@@ -627,11 +637,11 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   position: relative; z-index: 1; width: 40px; height: 40px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   background: var(--rfd-card); border: 2px solid var(--rfd-line2);
-  color: var(--rfd-text2); font-size: 1.15rem; font-weight: 600; line-height: 1;
+  color: var(--rfd-text2); font-size: var(--rf-body); font-weight: 600; line-height: 1;
 }
 .rf-step.done .rf-node { background: var(--rfd-ink); border-color: var(--rfd-ink); color: var(--rfd-on-ink); }
 .rf-step.current .rf-node { border: 3px solid var(--rfd-ink); color: var(--rfd-text); font-weight: 700; }
-.rf-step-label { font-size: 1.15rem; line-height: 1.4; color: var(--rfd-text2); font-weight: 500; max-width: 9.5rem; }
+.rf-step-label { font-size: var(--rf-body); line-height: 1.4; color: var(--rfd-text2); font-weight: 500; max-width: 9.5rem; }
 .rf-step.done .rf-step-label, .rf-step.current .rf-step-label { color: var(--rfd-text); }
 .rf-step.current .rf-step-label { font-weight: 700; }
 
@@ -643,18 +653,18 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 .rf-next-body { max-width: calc(100% - 300px); position: relative; z-index: 1; }
 .rf-next-eyebrow {
   display: inline-block; background: var(--rfd-chip); color: var(--rfd-text); font-weight: 600;
-  font-size: 1.1rem; line-height: 1.5; padding: .3rem 1.1rem; border-radius: 999px; margin-bottom: .9rem;
+  font-size: var(--rf-small); line-height: 1.5; padding: .3rem 1.1rem; border-radius: 999px; margin-bottom: .9rem;
 }
-.rf-next-title { font-size: 2.2rem; font-weight: 700; line-height: 1.4; color: var(--rfd-text); }
+.rf-next-title { font-size: var(--rf-h1); font-weight: 700; line-height: 1.4; color: var(--rfd-text); }
 .rf-next-title.rf-latin { letter-spacing: -0.015em; line-height: 1.3; }
-.rf-next-text { margin-top: .45rem; margin-bottom: .35rem; color: var(--rfd-text); font-size: 1.25rem; line-height: 1.6; }
+.rf-next-text { margin-top: .45rem; margin-bottom: .35rem; color: var(--rfd-text); font-size: var(--rf-body); line-height: 1.6; }
 .rf-next-art { position: absolute; top: 50%; right: 2.2rem; width: 290px; transform: translateY(-50%); pointer-events: none; }
 .rf-next-art svg { width: 100%; height: auto; display: block; }
 [class*="st-key-rf_next_"] .stButton { position: relative; z-index: 1; }
 [class*="st-key-rf_next_"] .stButton > button {
   min-height: 3.6rem; padding: .4rem 2.5rem; gap: .9rem; display: flex; align-items: center; justify-content: center;
 }
-[class*="st-key-rf_next_"] .stButton > button p { font-size: 1.14rem; font-weight: 600; }
+[class*="st-key-rf_next_"] .stButton > button p { font-size: var(--rf-body); font-weight: 600; }
 [class*="st-key-rf_next_"] .stButton > button > div { flex: 0 1 auto; width: auto; }
 [class*="st-key-rf_next_"] .stButton > button::after {   /* arrow, painted in the button's text colour */
   content: ""; flex: 0 0 22px; width: 22px; height: 22px; background-color: currentColor;
@@ -671,13 +681,13 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   flex: 0 0 76px; height: 76px; border-radius: 50%; background: var(--rfd-chip); color: var(--rfd-text);
   display: flex; align-items: center; justify-content: center;
 }
-.rf-stat-value { font-size: 2.25rem; font-weight: 700; line-height: 1.2; color: var(--rfd-text); }
-.rf-stat-label { color: var(--rfd-text2); font-size: 1.15rem; line-height: 1.5; margin-top: .1rem; }
+.rf-stat-value { font-size: var(--rf-h1); font-weight: 700; line-height: 1.2; color: var(--rfd-text); }
+.rf-stat-label { color: var(--rfd-text2); font-size: var(--rf-body); line-height: 1.5; margin-top: .1rem; }
 
 /* ---- narrower windows: keep things from crowding ---------------------- */
 @media (max-width: 1100px) {
-  .rf-banner h1 { font-size: 2.3rem; }
-  .rf-next-title { font-size: 1.7rem; }
+
+
   .rf-stat { padding: 1.1rem 1.2rem; gap: 1rem; }
   .rf-stat-icon { flex-basis: 60px; height: 60px; }
 }
@@ -686,8 +696,8 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 @media (max-width: 640px) {
   .block-container { padding: 3.1rem 1rem 3rem; }
   .rf-tb-brand { display: flex; }
-  .rf-tb-brand .rfd-logo span { font-size: 1.45rem; }
-  .rf-tb-brand .rf-avatar { width: 44px; height: 44px; font-size: .95rem; }
+  .rf-tb-brand .rfd-logo span { font-size: var(--rf-h2); }
+  .rf-tb-brand .rf-avatar { width: 44px; height: 44px; font-size: var(--rf-body); }
   [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] [role="group"], [class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"] { height: 50px; min-height: 50px; }
   [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] input, [class*="st-key-rf_topbar"] [data-testid="stTextInputField"] { height: 46px; }
   [class*="st-key-rf_topbar"] { margin-bottom: 1.3rem; gap: 1rem; }
@@ -704,27 +714,27 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   [data-testid="stMain"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [data-testid="stMetric"]) { flex-wrap: wrap !important; }
   [data-testid="stMain"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [data-testid="stMetric"]) > [data-testid="stColumn"] { flex: 1 1 calc(50% - .5rem) !important; min-width: calc(50% - .5rem) !important; }
   [data-testid="stMetric"] { padding: .7rem .85rem; }
-  [data-testid="stMetricValue"] { font-size: 1.3rem !important; }
+  [data-testid="stMetricValue"] { font-size: var(--rf-h1) !important; }
   [data-testid="stMetricValue"], [data-testid="stMetricValue"] *, [data-testid="stMetricLabel"], [data-testid="stMetricLabel"] * { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere; }
   [data-testid="stMain"] [data-testid="stHorizontalBlock"]:not(:has(.rf-home-stage)):has(> [data-testid="stColumn"] .stButton):not(:has([data-testid="stMetric"])) { flex-wrap: wrap !important; }
   [data-testid="stMain"] [data-testid="stHorizontalBlock"]:not(:has(.rf-home-stage)):has(> [data-testid="stColumn"] .stButton):not(:has([data-testid="stMetric"])) > [data-testid="stColumn"] { flex: 1 1 100% !important; min-width: 100% !important; }
-  .rf-page-header h1 { font-size: 1.55rem; }
+  .rf-page-header h1 { font-size: var(--rf-h1); }
   .rf-page-header.rf-banner { padding: 1.1rem 1.2rem 1.25rem; border-radius: 18px; margin-bottom: 1.4rem; }
   .rf-page-header.rf-banner.rf-phone-hide { display: none; }
-  .rf-banner h1 { font-size: 1.8rem; }
-  .rf-banner p { font-size: 1rem; }
+  .rf-banner h1 { font-size: var(--rf-h1); }
+  .rf-banner p { font-size: var(--rf-body); }
   .rf-banner-art { width: 60%; opacity: .8; }
   .rf-steps { margin: .3rem -.35rem 1.5rem; }
   .rf-step { gap: .7rem; padding: 0 .05rem; }
   .rf-step::before { top: 15px; }
   .rf-step.line-on::before { top: 14.5px; }
-  .rf-node { width: 32px; height: 32px; font-size: .95rem; }
-  .rf-step-label { font-size: .78rem; line-height: 1.4; }
+  .rf-node { width: 32px; height: 32px; font-size: var(--rf-body); }
+  .rf-step-label { font-size: var(--rf-small); line-height: 1.4; }
   [class*="st-key-rf_next_"] { padding: 1.25rem 1.2rem 1.35rem; border-radius: 18px; gap: .9rem; }
   .rf-next-body { max-width: calc(100% - 108px); }
-  .rf-next-eyebrow { font-size: .92rem; padding: .22rem .85rem; margin-bottom: .7rem; }
-  .rf-next-title { font-size: 1.45rem; }
-  .rf-next-text { font-size: 1rem; }
+  .rf-next-eyebrow { font-size: var(--rf-small); padding: .22rem .85rem; margin-bottom: .7rem; }
+  .rf-next-title { font-size: var(--rf-h1); }
+  .rf-next-text { font-size: var(--rf-body); }
   .rf-next-art { width: 104px; top: .5rem; right: .3rem; transform: none; }
   [class*="st-key-rf_next_"] [data-testid="stElementContainer"]:has(.stButton),
   [class*="st-key-rf_next_"] .stButton, [class*="st-key-rf_next_"] .stButton > button { width: 100% !important; }
@@ -732,8 +742,8 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   .rf-stat { padding: 1.1rem 1.2rem; gap: 1.1rem; border-radius: 16px; }
   .rf-stat-icon { flex-basis: 52px; height: 52px; }
   .rf-stat-icon svg { width: 27px !important; height: 27px !important; }
-  .rf-stat-value { font-size: 1.5rem; }
-  .rf-stat-label { font-size: .98rem; }
+  .rf-stat-value { font-size: var(--rf-h1); }
+  .rf-stat-label { font-size: var(--rf-body); }
 }
 """.replace("__ARROW__", _icon_uri("arrow", "#000000", 2.2)).replace("__SEARCH__", _icon_uri("search", "#000000", 2))
 
@@ -760,12 +770,12 @@ _FIT_CSS = """
   section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .45rem; }
   .rfd-logo { gap: .5rem; padding: .1rem .5rem .9rem; height: 2.2rem; }
   .rfd-logo svg { width: 1.7rem !important; height: 1.7rem !important; }
-  .rfd-logo span { font-size: 1.3rem; }
+  .rfd-logo span { font-size: var(--rf-h2); }
   [class*="st-key-rf_nav"] button { min-height: 3.1rem; padding: .5rem .15rem .5rem .45rem; gap: .4rem; border-radius: .8rem; }
   [class*="st-key-rf_nav"] button > div { gap: .35rem; }
-  .stApp [class*="st-key-rf_nav"] button p, .stApp [class*="st-key-rf_sub"] button p { font-size: max(1rem, 13.5px); line-height: 1.4; }
+  .stApp [class*="st-key-rf_nav"] button p, .stApp [class*="st-key-rf_sub"] button p { font-size: var(--rf-body); line-height: 1.4; }
   [class*="st-key-rf_nav"] button::before { flex: 0 0 1.4rem; height: 1.4rem; }
-  [class*="st-key-rf_nav"] button > div::before { flex: 0 0 1.3rem; width: 1.3rem; height: 1.3rem; font-size: max(.75rem, 10.5px); }
+  [class*="st-key-rf_nav"] button > div::before { flex: 0 0 1.3rem; width: 1.3rem; height: 1.3rem; font-size: var(--rf-small); }
   [class*="st-key-rf_navx"] button { min-height: 2.6rem; padding-top: .25rem; padding-bottom: .25rem; }
   [class*="st-key-rf_navx"] button::before { flex-basis: 1.4rem; height: 1.4rem; margin: 0; }
   [class*="st-key-rf_sub"] button { min-height: 2.5rem; padding: .3rem .4rem .3rem 3.3rem; }
@@ -780,15 +790,15 @@ _FIT_CSS = """
   [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(3) { flex: 0 0 2.75rem !important; width: 2.75rem !important; }
   [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] [role="group"],
   [class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"] { height: 2.75rem; min-height: 2.75rem; }
-  [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] input { font-size: max(1rem, 13.5px); padding-left: 1rem; height: 2.5rem; }
+  [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] input { font-size: var(--rf-body); padding-left: 1rem; height: 2.5rem; }
   [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] button svg { width: 1.25rem; height: 1.25rem; }
   [class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"]::before { left: .95rem; width: 1.2rem; height: 1.2rem; margin-top: -.6rem; }
-  [class*="st-key-rf_topbar"] [data-testid="stTextInputField"] { padding-left: 2.7rem; font-size: max(1rem, 13.5px); height: 2.5rem; }
-  .rf-avatar { width: 2.75rem; height: 2.75rem; font-size: max(.95rem, 12px); }
+  [class*="st-key-rf_topbar"] [data-testid="stTextInputField"] { padding-left: 2.7rem; font-size: var(--rf-body); height: 2.5rem; }
+  .rf-avatar { width: 2.75rem; height: 2.75rem; font-size: var(--rf-body); }
 
   /* ---- page titles a little smaller everywhere ---- */
-  [data-testid="stMain"] [data-testid="stHeading"] h1 { font-size: 2.1rem; padding-top: .4rem; padding-bottom: .5rem; }
-  .rf-page-header h1 { font-size: 1.7rem; }
+  [data-testid="stMain"] [data-testid="stHeading"] h1 { font-size: var(--rf-h1); padding-top: .4rem; padding-bottom: .5rem; }
+  .rf-page-header h1 { font-size: var(--rf-h1); }
 
   /* ---- Dashboard: more air between the blocks (v3.64: compact was too tight) ---- */
   __D__ { padding-bottom: 1.5rem; }
@@ -797,9 +807,9 @@ _FIT_CSS = """
   /* banner: one line - small label, project name, sentence */
   .rf-page-header.rf-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem 1rem;
     padding: .7rem 1.4rem .8rem; margin: 0 0 1.4rem; border-radius: 1rem; }
-  .rf-banner .rf-eyebrow { font-size: max(.8rem, 12px); margin: 0; line-height: 1.5; }
-  .stApp .rf-banner h1, .stApp .rf-banner h1.rf-latin { font-size: 1.75rem; line-height: 1.4; }
-  .rf-banner p { font-size: max(1rem, 13.5px); margin: 0; line-height: 1.5; }
+  .rf-banner .rf-eyebrow { font-size: var(--rf-small); margin: 0; line-height: 1.5; }
+  .stApp .rf-banner h1, .stApp .rf-banner h1.rf-latin { font-size: var(--rf-h1); line-height: 1.4; }
+  .rf-banner p { font-size: var(--rf-body); margin: 0; line-height: 1.5; }
   .rf-banner-art { width: 38%; }
 
   /* tracker: smaller circles, one-line names */
@@ -807,20 +817,20 @@ _FIT_CSS = """
   .rf-step { gap: .35rem; }
   .rf-step::before { top: 1.05rem; }
   .rf-step.line-on::before { top: 1rem; }
-  .rf-node { width: 2.2rem; height: 2.2rem; font-size: 1rem; }
-  .rf-step-label { font-size: max(1rem, 13.5px); line-height: 1.4; max-width: 13rem; }
+  .rf-node { width: 2.2rem; height: 2.2rem; font-size: var(--rf-body); }
+  .rf-step-label { font-size: var(--rf-body); line-height: 1.4; max-width: 13rem; }
   __D__ [data-testid="stCaptionContainer"] { margin: -.5rem 0 0; }
   __D__ [data-testid="stCaptionContainer"] p { line-height: 1.4; }
 
   /* next-step card */
   [class*="st-key-rf_next_"] { border-radius: 1rem; padding: .9rem 1.4rem 1rem; margin: 0; gap: .3rem; }
   .rf-next-body { max-width: calc(100% - 13rem); }
-  .rf-next-eyebrow { font-size: max(.85rem, 12px); line-height: 1.4; padding: .15rem .8rem; margin-bottom: .35rem; }
-  .rf-next-title, .rf-next-title.rf-latin { font-size: 1.6rem; line-height: 1.35; }
-  .rf-next-text { font-size: max(1rem, 13.5px); line-height: 1.5; margin: .1rem 0 1rem; }
+  .rf-next-eyebrow { font-size: var(--rf-small); line-height: 1.4; padding: .15rem .8rem; margin-bottom: .35rem; }
+  .rf-next-title, .rf-next-title.rf-latin { font-size: var(--rf-h1); line-height: 1.35; }
+  .rf-next-text { font-size: var(--rf-body); line-height: 1.5; margin: .1rem 0 1rem; }
   .rf-next-art { width: 10.5rem; right: 1.6rem; }
   [class*="st-key-rf_next_"] .stButton > button { min-height: 2.9rem; padding: .2rem 1.8rem; gap: .6rem; }
-  [class*="st-key-rf_next_"] .stButton > button p { font-size: max(1.05rem, 13px); }
+  [class*="st-key-rf_next_"] .stButton > button p { font-size: var(--rf-body); }
   [class*="st-key-rf_next_"] .stButton > button::after { flex: 0 0 1.25rem; width: 1.25rem; height: 1.25rem; }
 
   /* number cards: one tidy row of four small cards */
@@ -828,16 +838,16 @@ _FIT_CSS = """
   .rf-stat { gap: .8rem; padding: .8rem 1.1rem; border-radius: .9rem; min-width: 0; }
   .rf-stat-icon { flex: 0 0 2.9rem; height: 2.9rem; }
   .rf-stat-icon svg { width: 1.5rem !important; height: 1.5rem !important; }
-  .rf-stat-value { font-size: 1.55rem; line-height: 1.15; }
-  .rf-stat-label { font-size: max(.95rem, 13.5px); line-height: 1.35; margin: 0; }
+  .rf-stat-value { font-size: var(--rf-h1); line-height: 1.15; }
+  .rf-stat-label { font-size: var(--rf-body); line-height: 1.35; margin: 0; }
 
   /* the three boxes under the cards */
   __D__ [data-testid="stExpander"] summary { padding: .45rem .9rem; }
 
   /* ---- reading floor for typed / chosen values and drop-down lines (were 11.2px) ---- */
   [data-testid="stSelectbox"] input, [data-testid="stMultiSelect"] input,
-  [data-testid="stMain"] :is([data-testid="stTextInputField"], textarea, [data-testid="stNumberInput"] input, [data-testid="stDateInput"] input) { font-size: max(1rem, 14px); }
-  :is([data-testid="stSelectboxVirtualDropdown"], [data-testid="stMultiSelectDropdown"]) :is(li, [role="option"], [role="option"] *, li *) { font-size: max(1rem, 14px) !important; }
+  [data-testid="stMain"] :is([data-testid="stTextInputField"], textarea, [data-testid="stNumberInput"] input, [data-testid="stDateInput"] input) { font-size: var(--rf-body); }
+  :is([data-testid="stSelectboxVirtualDropdown"], [data-testid="stMultiSelectDropdown"]) :is(li, [role="option"], [role="option"] *, li *) { font-size: var(--rf-body) !important; }
 }
 
 /* narrow desktop windows: cards two by two rather than squeezed */
@@ -850,38 +860,38 @@ _FIT_CSS = """
   .block-container { padding: 2.9rem .85rem 2rem; }
   __D__ > div > [data-testid="stVerticalBlock"], __D__ > [data-testid="stVerticalBlock"] { gap: .7rem; }
   [class*="st-key-rf_topbar"] { margin-bottom: .2rem; gap: .6rem; }
-  .rf-tb-brand .rfd-logo span { font-size: 1.25rem; }
+  .rf-tb-brand .rfd-logo span { font-size: var(--rf-h2); }
   .rf-tb-brand .rfd-logo svg { width: 1.7rem !important; height: 1.7rem !important; }
-  .rf-tb-brand .rf-avatar { width: 2.4rem; height: 2.4rem; font-size: .85rem; }
+  .rf-tb-brand .rf-avatar { width: 2.4rem; height: 2.4rem; font-size: var(--rf-body); }
   [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] [role="group"], [class*="st-key-rf_topbar"] [data-testid="stTextInputRootElement"] { height: 2.75rem; min-height: 2.75rem; }
-  [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] input, [class*="st-key-rf_topbar"] [data-testid="stTextInputField"] { height: 2.5rem; font-size: 1rem; }
+  [class*="st-key-rf_topbar"] [data-testid="stSelectbox"] input, [class*="st-key-rf_topbar"] [data-testid="stTextInputField"] { height: 2.5rem; font-size: var(--rf-body); }
   [class*="st-key-rf_topbar"] [data-testid="stColumn"]:nth-child(2) { flex: 0 0 2.75rem !important; width: 2.75rem !important; }
-  [data-testid="stMain"] [data-testid="stHeading"] h1 { font-size: 1.5rem; }
-  .rf-page-header h1 { font-size: 1.35rem; }
+  [data-testid="stMain"] [data-testid="stHeading"] h1 { font-size: var(--rf-h1); }
+  .rf-page-header h1 { font-size: var(--rf-h1); }
   .rf-page-header.rf-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .7rem; padding: .6rem .9rem .7rem; margin: 0 0 1rem; border-radius: .9rem; }
-  .rf-banner .rf-eyebrow { font-size: .72rem; margin: 0; flex: 1 0 100%; }
-  .stApp .rf-banner h1, .stApp .rf-banner h1.rf-latin { font-size: 1.35rem; line-height: 1.4; }
-  .rf-banner p { font-size: .85rem; margin: 0; line-height: 1.5; }
+  .rf-banner .rf-eyebrow { font-size: var(--rf-small); margin: 0; flex: 1 0 100%; }
+  .stApp .rf-banner h1, .stApp .rf-banner h1.rf-latin { font-size: var(--rf-h1); line-height: 1.4; }
+  .rf-banner p { font-size: var(--rf-body); margin: 0; line-height: 1.5; }
   .rf-steps { margin: .3rem -.3rem 1rem; }
   .rf-step { gap: .3rem; }
   .rf-step::before { top: 13px; }
   .rf-step.line-on::before { top: 12.5px; }
-  .rf-node { width: 28px; height: 28px; font-size: .85rem; }
-  .rf-step-label { font-size: .72rem; line-height: 1.35; }
+  .rf-node { width: 28px; height: 28px; font-size: var(--rf-body); }
+  .rf-step-label { font-size: var(--rf-small); line-height: 1.35; }
   [class*="st-key-rf_next_"] { padding: .85rem .95rem 1rem; border-radius: .9rem; gap: .5rem; margin: 0; }
   .rf-next-body { max-width: calc(100% - 84px); }
-  .rf-next-eyebrow { font-size: .8rem; padding: .15rem .7rem; margin-bottom: .4rem; }
-  .rf-next-title, .rf-next-title.rf-latin { font-size: 1.25rem; line-height: 1.35; }
-  .rf-next-text { font-size: .9rem; margin: .1rem 0 1rem; line-height: 1.5; }
+  .rf-next-eyebrow { font-size: var(--rf-small); padding: .15rem .7rem; margin-bottom: .4rem; }
+  .rf-next-title, .rf-next-title.rf-latin { font-size: var(--rf-h1); line-height: 1.35; }
+  .rf-next-text { font-size: var(--rf-body); margin: .1rem 0 1rem; line-height: 1.5; }
   .rf-next-art { width: 80px; top: .5rem; right: .4rem; }
   [class*="st-key-rf_next_"] .stButton > button { min-height: 2.8rem; }
-  [class*="st-key-rf_next_"] .stButton > button p { font-size: 1rem; }
+  [class*="st-key-rf_next_"] .stButton > button p { font-size: var(--rf-body); }
   .rf-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin: 0 0 1rem; }
   .rf-stat { padding: .6rem .7rem; gap: .6rem; border-radius: .8rem; min-width: 0; }
   .rf-stat-icon { flex: 0 0 2.4rem; height: 2.4rem; }
   .rf-stat-icon svg { width: 1.25rem !important; height: 1.25rem !important; }
-  .rf-stat-value { font-size: 1.25rem; line-height: 1.2; }
-  .rf-stat-label { font-size: .8rem; line-height: 1.35; margin: 0; overflow-wrap: anywhere; }
+  .rf-stat-value { font-size: var(--rf-h1); line-height: 1.2; }
+  .rf-stat-label { font-size: var(--rf-small); line-height: 1.35; margin: 0; overflow-wrap: anywhere; }
   __D__ [data-testid="stExpander"] summary { padding: .55rem .9rem; }
 }
 """.replace("__D__", _D).replace("__SBREM__", _rem(SIDEBAR_PX / SCALE if SCALE else SIDEBAR_PX)).replace("__SBW__", f"{SIDEBAR_PX}px")
@@ -1149,7 +1159,7 @@ def render_icon_sheet(names=None) -> None:
     cells = "".join(
         f'<div class="rf-stat" style="padding:.8rem 1rem;gap:.9rem"><div class="rf-stat-icon" style="flex:0 0 3.25rem;height:3.25rem">'
         f'{_svg(n, 28, "currentColor", 2)}</div><div><div style="font-weight:700;color:var(--rfd-text)">{_esc(n)}</div>'
-        f'<div class="rf-stat-label" style="font-size:.9rem">{_esc(ICON_USES.get(n, ""))}</div></div></div>' for n in names)
+        f'<div class="rf-stat-label" style="font-size:var(--rf-body)">{_esc(ICON_USES.get(n, ""))}</div></div></div>' for n in names)
     st.markdown(f'<div class="rf-stats" style="grid-template-columns:repeat(auto-fit,minmax(18.75rem,1fr));gap:.8rem">{cells}</div>',
                 unsafe_allow_html=True)
 

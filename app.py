@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.74"
+APP_VERSION = "3.75"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -1743,15 +1743,15 @@ def _is_local_request():
 LOGIN_CSS = """<style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Myanmar:wght@400;500;600;700;800&display=swap');
 .rf-land { font-family: 'Inter', 'Noto Sans Myanmar', 'Myanmar Text', -apple-system, 'Segoe UI', sans-serif; background: #F0F0F2; border: 1px solid #D6D6DB; border-radius: 1.125rem; padding: 2.125rem 1.875rem 1.625rem; text-align: center; box-shadow: 0 0.625rem 1.75rem rgba(16,38,74,.08); }
-.rf-land h1 { color: #111111; font-size: 2.125rem; font-weight: 800; margin: 0 0 2px; line-height: 1.6; }
+.rf-land h1 { color: #111111; font-size: var(--rf-h1); font-weight: 800; margin: 0 0 2px; line-height: 1.6; }
 .rf-land h1 span.b { color: #111111; }
 .rf-land h1 span.t { color: #111111; }
-.rf-land .sub { color: #3F3F46; font-size: max(0.875rem, 12.5PX); font-weight: 600; margin-bottom: 0.75rem; line-height: 1.6; }
-.rf-land p { color: #3F3F46; font-size: max(0.9375rem, 12.5PX); line-height: 1.7; margin: 0 auto 0.875rem; max-width: 35rem; }
+.rf-land .sub { color: #3F3F46; font-size: var(--rf-body); font-weight: 600; margin-bottom: 0.75rem; line-height: 1.6; }
+.rf-land p { color: #3F3F46; font-size: var(--rf-body); line-height: 1.7; margin: 0 auto 0.875rem; max-width: 35rem; }
 .rf-land .stages { display: flex; flex-wrap: wrap; gap: 0.375rem; justify-content: center; margin: 0 auto 0.375rem; max-width: 35rem; }
-.rf-land .stg { background: #FFFFFF; border: 1px solid #D6D6DB; border-radius: 999px; padding: 0.3125rem 0.75rem; font-size: max(0.7812rem, 11PX); font-weight: 600; color: #111111; line-height: 1.6; }
+.rf-land .stg { background: #FFFFFF; border: 1px solid #D6D6DB; border-radius: 999px; padding: 0.3125rem 0.75rem; font-size: var(--rf-small); font-weight: 600; color: #111111; line-height: 1.6; }
 .rf-land .stg b { color: #111111; }
-.rf-land-note { text-align: center; color: #3F3F46; font-size: max(0.8125rem, 11PX); margin-top: 0.75rem; line-height: 1.6; }
+.rf-land-note { text-align: center; color: #3F3F46; font-size: var(--rf-small); margin-top: 0.75rem; line-height: 1.6; }
 @media (min-width: 769px) { html { font-size: 14px !important; } }
 </style>
 """
@@ -6991,47 +6991,47 @@ html, [data-testid="stMain"] { scroll-padding-top: 6rem; }
 .block-container { max-width: 82.5rem; }
 /* --- stage line above a stage page ---------------------------------------- */
 .rf-stage-line { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin: .6rem 0 .4rem;
-  color: var(--rfd-text2); font-size: .98rem; line-height: 1.7; }
+  color: var(--rfd-text2); font-size: var(--rf-body); line-height: 1.7; }
 .rf-stage-line b { color: var(--rfd-text); font-weight: 700; }
 .rf-stage-line .rf-pill { background: var(--rfd-chip); color: var(--rfd-text); border-radius: 999px;
-  padding: .1rem .75rem; font-size: .85rem; font-weight: 600; }
+  padding: .1rem .75rem; font-size: var(--rf-small); font-weight: 600; }
 .rf-stage-line .rf-pill.done { background: var(--rfd-ink); color: var(--rfd-on-ink); }
 .st-key-rf_stagebar .rf-steps { margin: .2rem 0 .6rem; }
-.st-key-rf_stagebar .rf-step-label { font-size: .95rem; }
+.st-key-rf_stagebar .rf-step-label { font-size: var(--rf-body); }
 /* --- dashboard stage cards (inside the "Stages" expander) ----------------- */
 .rf-home-stage { min-height: 6rem; display: flex; align-items: flex-start; gap: 0.625rem; background: var(--rfd-card);
   border: 1px solid var(--rfd-line); border-radius: 0.875rem; padding: 0.75rem; }
 .rf-home-stage.active { border-color: var(--rfd-ink); box-shadow: 0 0 0 1px var(--rfd-ink); }
 .rf-home-stage-no { width: 1.875rem; height: 1.875rem; flex: 0 0 1.875rem; display: flex; align-items: center; justify-content: center;
-  border-radius: 50%; background: var(--rfd-chip); color: var(--rfd-text); font-size: max(0.75rem, 11PX); font-weight: 700; }
+  border-radius: 50%; background: var(--rfd-chip); color: var(--rfd-text); font-size: var(--rf-small); font-weight: 700; }
 .rf-home-stage.active .rf-home-stage-no { background: var(--rfd-ink); color: var(--rfd-on-ink); }
 .rf-home-stage-copy { display: flex; min-width: 0; flex-direction: column; gap: 0.375rem; }
-.rf-home-stage-copy strong { color: var(--rfd-text); font-size: max(0.875rem, 12.5PX); line-height: 1.6; overflow-wrap: anywhere; }
-.rf-home-status { font-size: max(0.75rem, 11PX); line-height: 1.6; font-weight: 600; color: var(--rfd-text2); }
+.rf-home-stage-copy strong { color: var(--rfd-text); font-size: var(--rf-body); line-height: 1.6; overflow-wrap: anywhere; }
+.rf-home-status { font-size: var(--rf-small); line-height: 1.6; font-weight: 600; color: var(--rfd-text2); }
 .rf-home-status.done { color: var(--rfd-text); font-weight: 700; }
 /* --- recent-activity table and badge -------------------------------------- */
 .rf-table-wrap { overflow-x: auto; }
-.rf-table { width: 100%; border-collapse: collapse; font-size: max(0.875rem, 12.5PX); table-layout: fixed; }
+.rf-table { width: 100%; border-collapse: collapse; font-size: var(--rf-body); table-layout: fixed; }
 .rf-table th:nth-child(1), .rf-table td:nth-child(1) { width: 26%; }
 .rf-table th:nth-child(2), .rf-table td:nth-child(2) { width: 30%; }
 .rf-table th:nth-child(3), .rf-table td:nth-child(3) { width: 24%; }
 .rf-table th:nth-child(4), .rf-table td:nth-child(4) { width: 20%; }
-.rf-table th { text-align: left; color: var(--rfd-text2); font-size: max(0.75rem, 11PX); font-weight: 700; padding: 0.625rem 0.5rem;
+.rf-table th { text-align: left; color: var(--rfd-text2); font-size: var(--rf-small); font-weight: 700; padding: 0.625rem 0.5rem;
   border-bottom: 1px solid var(--rfd-line2); line-height: 1.6; overflow: hidden; }
 .rf-table td { padding: 0.5rem; border-bottom: 1px solid var(--rfd-line); color: var(--rfd-text); vertical-align: middle;
   line-height: 1.6; overflow: hidden; }
 .rf-table td:nth-child(2) { white-space: nowrap; text-overflow: ellipsis; }
 .rf-table tr:last-child td { border-bottom: none; }
-.rf-badge { display: inline-block; padding: 2px 0.625rem; border-radius: 999px; font-size: max(0.6875rem, 11PX); font-weight: 700;
+.rf-badge { display: inline-block; padding: 2px 0.625rem; border-radius: 999px; font-size: var(--rf-small); font-weight: 700;
   background: var(--rfd-chip); color: var(--rfd-text); white-space: nowrap; }
-.rf-side-user { color: var(--rfd-text2); font-size: .9rem; line-height: 1.7; margin: .2rem 0 .4rem; }
+.rf-side-user { color: var(--rfd-text2); font-size: var(--rf-body); line-height: 1.7; margin: .2rem 0 .4rem; }
 @media (max-width: 900px) {
   div[data-testid="stHorizontalBlock"]:has(.rf-home-stage) { flex-wrap: wrap !important; }
   div[data-testid="stHorizontalBlock"]:has(.rf-home-stage) > [data-testid="stColumn"] { flex: 1 1 30% !important; min-width: 9.0625rem !important; }
   [data-testid="stHorizontalBlock"]:has(.rf-table-wrap) { flex-wrap: wrap !important; }
 }
 @media (max-width: 640px) {
-  .st-key-rf_stagebar .rf-step-label { font-size: .78rem; }
+  .st-key-rf_stagebar .rf-step-label { font-size: var(--rf-small); }
 }
 </style>
 """
