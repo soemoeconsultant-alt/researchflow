@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.81"
+APP_VERSION = "3.82"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -180,7 +180,7 @@ def _damaged_copy_note(bak):
 def _damaged_repair_hint(name):
     """(English, Myanmar) how to repair a damaged notes file — worded so it
     can be followed on the hosted app, where the user has no file access."""
-    _tool_en = "restore a backup ZIP (Dashboard > Activity and project tools > Backup & restore)"
+    _tool_en = "restore a backup ZIP (Dashboard > Activity & tools > Backup & restore)"
     _tool_mm = "Backup ZIP ကနေ ပြန်ထည့်ပါ (Dashboard > လုပ်ဆောင်ချက်နဲ့ Project tools > Backup နဲ့ Restore)"
     try:
         _on_drive = bool(drive_available())
@@ -7733,8 +7733,8 @@ REPORT_TYPES_BUILT = {"Summary", "Topline report", "Full report", "Presentation"
 if page == "Dashboard":
     rf.render_banner(
         current_project(),
-        T("One clear path from client brief to evidence-backed report.",
-          "Client Brief ကနေ သက်သေအထောက်အထားပါတဲ့ Report အထိ အဆင့်လိုက်လုပ်ဆောင်ပါ။"),
+        T("From brief to evidence-backed report.",
+          "Brief ကနေ evidence ရှိတဲ့ report အထိ။"),
         eyebrow=T("Project dashboard", "Project ပင်မစာမျက်နှာ"),
     )
     _projects = st.session_state.get("project_list", ["Default"])
@@ -7766,7 +7766,7 @@ if page == "Dashboard":
             st.session_state["page"] = _STAGE_HOME[_cur_step]
             st.rerun()
     else:
-        st.success(T("All five stages are complete for this project.", "ဒီ Project ရဲ့ အဆင့်ငါးဆင့်လုံး ပြီးပါပြီ။"))
+        st.success(T("All 5 stages complete.", "၅ ဆင့်လုံး ပြီးပြီ။"))
 
     # number cards (v3.63 dashboard mockup): interviews / transcripts / reports,
     # all real counts from this project's own files — nothing invented.
@@ -7798,7 +7798,7 @@ if page == "Dashboard":
                     st.session_state["page"] = _STAGE_HOME[_stage_no]
                     st.rerun()
 
-    with st.expander(T("How the workflow works", "Workflow အလုပ်လုပ်ပုံ")):
+    with st.expander(T("How it works", "ဘယ်လိုအလုပ်လုပ်လဲ။")):
         st.markdown(T(
             "**1 · Client Brief** — capture the request → prepare proposal and quotation → record approval  \n"
             "**2 · Research Design** — build and save the Screener → draft and review the Discussion Guide  \n"
@@ -7812,7 +7812,7 @@ if page == "Dashboard":
             "**၅ · Analysis & Reports** — ရလဒ်ခွဲခြမ်း → client report နဲ့ presentation ပြင်ဆင်",
         ))
 
-    with st.expander(T("Activity and project tools", "လုပ်ဆောင်ချက်နဲ့ Project tools"), key="home_tools_box"):
+    with st.expander(T("Activity & tools", "လုပ်ဆောင်ချက် & tools။"), key="home_tools_box"):
         _activity_tab, _backup_tab, _system_tab = st.tabs([
             T("Recent activity", "နောက်ဆုံးလုပ်ဆောင်ချက်များ"),
             T("Backup & restore", "Backup နဲ့ Restore"),
@@ -7837,7 +7837,7 @@ if page == "Dashboard":
         with _backup_tab:
             _b1, _b2 = st.columns(2)
             with _b1:
-                st.write(T("Save a project copy to your computer as a ZIP.", "Project ကို ZIP အဖြစ် ကွန်ပျူတာမှာ သိမ်းပါ။"))
+                st.write(T("Save a ZIP copy.", "ZIP copy သိမ်းပါ။"))
                 if st.button(T("Create backup ZIP", "Backup ZIP လုပ်မယ်"), key="create_backup"):
                     with st.spinner(T("Creating backup ZIP...", "Backup ZIP လုပ်နေပါတယ်...")):
                         _bname, _bdata = build_backup_zip()
@@ -7848,7 +7848,8 @@ if page == "Dashboard":
                                        mime="application/zip", key="download_backup")
                     st.caption(f"{_bname} — {len(_bdata) / 1024 / 1024:.1f} MB")
             with _b2:
-                st.write(T("Restore from a ZIP. Existing files are backed up before replacement.", "ZIP ကနေ Restore လုပ်ပါ။ အစားမထိုးခင် ရှိပြီးသားဖိုင်တွေကို Backup ယူမယ်။"))
+                st.write(T("Restore from a ZIP.", "ZIP ကနေ Restore လုပ်ပါ။"))
+                st.caption(T("Existing files are backed up before replacement.", "အစားမထိုးခင် ရှိပြီးသားဖိုင်တွေကို Backup ယူမယ်။"))
                 _up = st.file_uploader(T("Choose a backup ZIP", "Backup ZIP ရွေးပါ"), type=["zip"], key="restore_upload")
                 if _up is not None:
                     _rdata = _up.getvalue()
