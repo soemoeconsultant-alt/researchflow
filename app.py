@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.79"
+APP_VERSION = "3.80"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7391,8 +7391,26 @@ _storage_label = (
 # user line and the short footer.
 st.sidebar.divider()
 # v3.71 font size: drag slider, full width, same as v3.69/v3.70.
-def _font_slider_changed():
-    _v = st.session_state.get("font_slider", "normal")
+# v3.80: Settings rows are segmented controls now (the two-button pills could
+# never be both narrow and joined in a wide column, and the font slider's end
+# labels were invisible). Each callback syncs the widget value into the
+# session state the rest of the app reads, then saves the pref.
+def _lang_seg_changed():
+    _v = st.session_state.get("lang_seg", "EN")
+    if _v in ("EN", "MM"):
+        st.session_state["lang"] = _v
+        _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang=_v)
+
+
+def _theme_seg_changed():
+    _v = st.session_state.get("theme_seg", "light")
+    if _v in ("light", "dark"):
+        st.session_state["theme"] = _v
+        _update_ui_prefs(theme=_v, lang=st.session_state.get("lang", "EN"))
+
+
+def _font_seg_changed():
+    _v = st.session_state.get("font_seg", "normal")
     if _v in ("small", "normal", "large"):
         st.session_state["font_size"] = _v
         _update_ui_prefs(font_size=_v)
@@ -10539,36 +10557,27 @@ elif page == "Profile":
     with _pll:
         st.markdown(f'<div class="rf-side-label">{T("Language", "ဘာသာစကား")}</div>', unsafe_allow_html=True)
     with _plr:
-        _a, _b = st.columns(2)
-        with _a:
-            if st.button("EN", icon=":material/language:", key="lang_en", type="primary" if st.session_state.get("lang", "EN") == "EN" else "secondary", use_container_width=True):
-                st.session_state["lang"] = "EN"
-                _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="EN")
-                st.rerun()
-        with _b:
-            if st.button("MM", icon=":material/translate:", key="lang_mm", type="primary" if st.session_state.get("lang", "EN") == "MM" else "secondary", use_container_width=True):
-                st.session_state["lang"] = "MM"
-                _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang="MM")
-                st.rerun()
+        st.segmented_control(T("Language", "ဘာသာစကား"), options=["EN", "MM"], selection_mode="single",
+                             default=st.session_state.get("lang", "EN"),
+                             key="lang_seg", on_change=_lang_seg_changed, label_visibility="collapsed")
     _ptl, _ptr = st.columns([3, 1])
     with _ptl:
         st.markdown(f'<div class="rf-side-label">{T("Theme", "အပြင်အဆင်")}</div>', unsafe_allow_html=True)
     with _ptr:
-        _a, _b = st.columns(2)
-        with _a:
-            if st.button("", icon=":material/light_mode:", help="Light", key="theme_light", type="primary" if st.session_state.get("theme", "light") == "light" else "secondary", use_container_width=True):
-                st.session_state["theme"] = "light"
-                _update_ui_prefs(theme="light", lang=st.session_state.get("lang", "EN"))
-                st.rerun()
-        with _b:
-            if st.button("", icon=":material/dark_mode:", help="Dark", key="theme_dark", type="primary" if st.session_state.get("theme", "light") == "dark" else "secondary", use_container_width=True):
-                st.session_state["theme"] = "dark"
-                _update_ui_prefs(theme="dark", lang=st.session_state.get("lang", "EN"))
-                st.rerun()
-    st.select_slider(T("Font size", "စာလုံးအရွယ်"), options=("small", "normal", "large"),
-                     format_func=lambda _v: T(*_FONT_SIZE_LABELS[_v]),
-                     value=st.session_state.get("font_size", "normal"),
-                     key="font_slider", on_change=_font_slider_changed)
+        st.segmented_control(T("Theme", "အပြင်အဆင်"), options=["light", "dark"],
+                             format_func=lambda _v: T("Light", "အလင်း") if _v == "light" else T("Dark", "အမှောင်"),
+                             selection_mode="single",
+                             default=st.session_state.get("theme", "light"),
+                             key="theme_seg", on_change=_theme_seg_changed, label_visibility="collapsed")
+    _pfl, _pfr = st.columns([3, 1])
+    with _pfl:
+        st.markdown(f'<div class="rf-side-label">{T("Font size", "စာလုံးအရွယ်")}</div>', unsafe_allow_html=True)
+    with _pfr:
+        st.segmented_control(T("Font size", "စာလုံးအရွယ်"), options=("small", "normal", "large"),
+                             format_func=lambda _v: T(*_FONT_SIZE_LABELS[_v]),
+                             selection_mode="single",
+                             default=st.session_state.get("font_size", "normal"),
+                             key="font_seg", on_change=_font_seg_changed, label_visibility="collapsed")
     st.markdown(f'<div class="rf-sec">{T("Storage", "သိမ်းဆည်းမှု")}</div>', unsafe_allow_html=True)
     st.caption(_storage_label)
     st.markdown(f'<div class="rf-sec">{T("About", "About")}</div>', unsafe_allow_html=True)

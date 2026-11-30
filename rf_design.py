@@ -407,12 +407,6 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
 [data-testid="stSlider"] div:has(> div > input[type="range"]) { background-color: var(--rfd-ink) !important; box-shadow: none !important; }
 [data-testid="stSlider"] [data-testid="stSliderThumbValue"], [data-testid="stSlider"] [data-testid="stSliderThumbValue"] p,
 [data-testid="stSlider"] [data-testid="stSliderTickBar"] * { color: var(--rfd-text) !important; }
-/* v3.79: the font-size slider's own labels were body size and its Small/Large
-   end labels were invisible in dark — all Small, all readable. */
-[class*="st-key-font_slider"] [data-testid="stWidgetLabel"] p,
-[class*="st-key-font_slider"] [data-testid="stSliderThumbValue"],
-[class*="st-key-font_slider"] [data-testid="stSliderThumbValue"] p,
-[class*="st-key-font_slider"] [data-testid="stSliderTickBar"] * { font-size: var(--rf-small) !important; color: var(--rfd-text) !important; }
 [data-testid="stMultiSelectTagsContainer"] [role="group"] > span { background-color: var(--rfd-ink) !important; color: var(--rfd-on-ink) !important; }
 [data-testid="stMultiSelectTagsContainer"] [role="group"] > span :is(span, button, svg) { color: var(--rfd-on-ink) !important; }
 [data-testid="stProgress"] [role="progressbar"] > div, [data-testid="stProgressBarTrack"] { background-color: var(--rfd-chip) !important; }
@@ -433,33 +427,13 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
    instead of truncating. Scoped to the settings button keys only. */
 [data-testid="stSidebar"] [data-testid="stExpanderDetails"] { padding: .6rem .7rem !important; }
 [data-testid="stSidebar"] [data-testid="stHorizontalBlock"] { gap: .4rem !important; }
-/* v3.78: Settings pills smaller (Ko Soe: the blocks were too big) — shorter
-   height, tighter padding; text stays Small (one of the 4 sizes). Was
-   min-height 2.3rem / padding .35rem. Scoped to the settings button keys only
-   (now on the Profile page). */
-[class*="st-key-lang_"] button, [class*="st-key-theme_"] button, [class*="st-key-font_"] button {
-  min-height: 1.9rem !important; padding: .2rem .15rem !important; font-size: var(--rf-small) !important;
-}
-[class*="st-key-lang_"] button p, [class*="st-key-theme_"] button p, [class*="st-key-font_"] button p {
-  font-size: var(--rf-small) !important; line-height: 1.2 !important; white-space: normal !important;
-  overflow: visible !important; text-overflow: clip !important;
-}
-/* v3.79: pills were ~230px wide each (they fill their columns) — cap them so
-   two-letter labels stay compact. And keep the pair joined in the main area
-   too: the gap-0 rule used to be sidebar-only, so on the Profile page the
-   two pills drifted apart. */
-[class*="st-key-lang_"] button, [class*="st-key-theme_"] button { max-width: 6rem !important; }
-[data-testid="stHorizontalBlock"]:has([class*="st-key-lang_"], [class*="st-key-theme_"]) { gap: 0 !important; }
-/* v3.71: Settings redesign — compact rows, label left / control right.
-   Pill pairs join into one segmented control (gap 0, square inner corners). */
+/* v3.80: Settings rows are segmented controls now — the v3.68–v3.79 pill
+   rules were removed with the two-button pills. The control sizes itself to
+   its options and joins them natively; options stay Small text. */
+[data-testid="stSegmentedControl"] button { font-size: var(--rf-small) !important; }
+/* v3.71: Settings redesign — compact rows, label left / control right. */
 .rf-side-label { font-size: var(--rf-small); color: var(--rfd-text2); line-height: 1.9rem; margin: 0; white-space: nowrap; }
 [data-testid="stSidebar"] [data-testid="stHorizontalBlock"] [data-testid="stHorizontalBlock"] { gap: 0 !important; }
-[class*="st-key-lang_en"] button, [class*="st-key-theme_light"] button {
-  border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important;
-}
-[class*="st-key-lang_mm"] button, [class*="st-key-theme_dark"] button {
-  border-top-left-radius: 0 !important; border-bottom-left-radius: 0 !important;
-}
 [data-testid="stTabs"] [role="tablist"] { border-bottom-color: var(--rfd-line) !important; box-shadow: inset 0 -1px 0 var(--rfd-line); }
 [data-testid="stTabs"] [role="tab"] { color: var(--rfd-text2) !important; font-weight: 500; }
 [data-testid="stTabs"] [role="tab"]:hover { color: var(--rfd-text) !important; }
