@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.82"
+APP_VERSION = "3.83"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7930,7 +7930,7 @@ elif page == "Client Brief":
     st.title(T("Client Brief", "Client Brief"))
     _brief = load_brief()
     _appr = _brief.get("approval", "Draft")
-    st.caption(T("Capture the client's request and research brief.", "Client လိုအပ်ချက်နဲ့ သုတေသန brief ကို မှတ်တမ်းတင်ပါ။"))
+    st.caption(T("Client request + research brief.", "Client လိုအပ်ချက် + brief။"))
     # v3.59 (Prompt 2): completeness indicator + summary view.
     # v3.76: "Questions to resolve" list removed per Ko Soe ("ဒါမသုံးဘူး ဖြုတ်လို့မရဘူး
     # လား") — the form below already shows every field; the list only repeated it.
@@ -8015,8 +8015,8 @@ elif page == "Client Brief":
         st.subheader(T("Requirements and notes", "လိုအပ်ချက်များနဲ့ မှတ်စု"))
         _requirements = st.text_area(T("Client requirements (optional)", "Client လိုအပ်ချက်များ (မဖြစ်မနေ မဟုတ်)"), value=_brief.get("requirements", ""), height=80, key="brief_requirements")
         _notes = st.text_area(T("Notes (optional)", "မှတ်စု (မဖြစ်မနေ မဟုတ်)"), value=_brief.get("notes", ""), height=80, key="brief_notes")
-        st.subheader(T("Client-provided guide or reference notes", "Client ပေးထားတဲ့ Guide သို့မဟုတ် ကိုးကားမှတ်စု"))
-        _dg = st.text_area(T("Reference material only — the moderator DG is drafted in Research Design", "ကိုးကားရန်သာ — Moderator DG ကို Research Design အဆင့်မှာ ရေးမယ်"), value=_brief.get("discussion_guide", ""), height=120, key="brief_dg")
+        st.subheader(T("Client guide / notes", "Client guide / မှတ်စု။"))
+        _dg = st.text_area(T("Reference only — DG is drafted in Research Design", "ကိုးကားရန်သာ — DG က Research Design မှာ ရေးမယ်"), value=_brief.get("discussion_guide", ""), height=120, key="brief_dg")
         if st.form_submit_button(T("Save brief", "Brief သိမ်းမယ်"), type="primary"):
             _data = {
                 "client_name": _client_name.strip(), "client_contact": _client_contact.strip(),
