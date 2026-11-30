@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.80"
+APP_VERSION = "3.81"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -6978,16 +6978,21 @@ html, [data-testid="stMain"] { scroll-padding-top: 6rem; }
 .st-key-rf_stagebar .rf-steps { margin: .2rem 0 .6rem; }
 .st-key-rf_stagebar .rf-step-label { font-size: var(--rf-body); }
 /* --- dashboard stage cards (inside the "Stages" expander) ----------------- */
-.rf-home-stage { min-height: 6rem; display: flex; align-items: flex-start; gap: 0.625rem; background: var(--rfd-card);
-  border: 1px solid var(--rfd-line); border-radius: 0.875rem; padding: 0.75rem; }
-.rf-home-stage.active { border-color: var(--rfd-ink); box-shadow: 0 0 0 1px var(--rfd-ink); }
-.rf-home-stage-no { width: 1.875rem; height: 1.875rem; flex: 0 0 1.875rem; display: flex; align-items: center; justify-content: center;
-  border-radius: 50%; background: var(--rfd-chip); color: var(--rfd-text); font-size: var(--rf-small); font-weight: 700; }
-.rf-home-stage.active .rf-home-stage-no { background: var(--rfd-ink); color: var(--rfd-on-ink); }
-.rf-home-stage-copy { display: flex; min-width: 0; flex-direction: column; gap: 0.375rem; }
-.rf-home-stage-copy strong { color: var(--rfd-text); font-size: var(--rf-body); line-height: 1.6; overflow-wrap: anywhere; }
-.rf-home-status { font-size: var(--rf-small); line-height: 1.6; font-weight: 600; color: var(--rfd-text2); }
-.rf-home-status.done { color: var(--rfd-text); font-weight: 700; }
+/* v3.81: the card IS the button now — no separate "Open stage" pill (Ko Soe
+   picked cards-only). The button is styled as the card; the active stage's
+   cyan border comes from a small <style> injected in the Dashboard branch,
+   keyed by stage number. */
+[class*="st-key-home_stage_"] button {
+  min-height: 6rem !important; display: flex !important; align-items: flex-start !important;
+  background: var(--rfd-card) !important; border: 1px solid var(--rfd-line) !important;
+  border-radius: 0.875rem !important; padding: 0.75rem 1rem !important; box-shadow: none !important;
+  text-align: left !important; justify-content: flex-start !important; white-space: normal !important;
+}
+[class*="st-key-home_stage_"] button:hover { border-color: var(--rfd-ink) !important; }
+[class*="st-key-home_stage_"] button p {
+  text-align: left !important; color: var(--rfd-text) !important;
+  font-size: var(--rf-body) !important; line-height: 1.6 !important; white-space: normal !important;
+}
 /* --- recent-activity table and badge -------------------------------------- */
 .rf-table-wrap { overflow-x: auto; }
 .rf-table { width: 100%; border-collapse: collapse; font-size: var(--rf-body); table-layout: fixed; }
@@ -7005,8 +7010,8 @@ html, [data-testid="stMain"] { scroll-padding-top: 6rem; }
   background: var(--rfd-chip); color: var(--rfd-text); white-space: nowrap; }
 .rf-side-user { color: var(--rfd-text2); font-size: var(--rf-body); line-height: 1.7; margin: .2rem 0 .4rem; }
 @media (max-width: 900px) {
-  div[data-testid="stHorizontalBlock"]:has(.rf-home-stage) { flex-wrap: wrap !important; }
-  div[data-testid="stHorizontalBlock"]:has(.rf-home-stage) > [data-testid="stColumn"] { flex: 1 1 30% !important; min-width: 9.0625rem !important; }
+  div[data-testid="stHorizontalBlock"]:has([class*="st-key-home_stage_"]) { flex-wrap: wrap !important; }
+  div[data-testid="stHorizontalBlock"]:has([class*="st-key-home_stage_"]) > [data-testid="stColumn"] { flex: 1 1 30% !important; min-width: 9.0625rem !important; }
   [data-testid="stHorizontalBlock"]:has(.rf-table-wrap) { flex-wrap: wrap !important; }
 }
 @media (max-width: 640px) {
@@ -7773,23 +7778,23 @@ if page == "Dashboard":
     ])
 
     with st.expander(T("Stages", "အဆင့်များ")):
+        # v3.81: the card IS the button — no "Open stage" pill. Active stage
+        # keeps its cyan border via this <style> (keyed by stage number).
+        st.markdown(
+            '<style>[class*="st-key-home_stage_' + str(_cur_step) + '"] button { border-color: var(--rfd-ink) !important; box-shadow: 0 0 0 1px var(--rfd-ink) !important; }</style>',
+            unsafe_allow_html=True,
+        )
         _stage_cols = st.columns(5)
         for _i, (_stage, _col) in enumerate(zip(_stages, _stage_cols)):
             _label, _desc, _started, _subs = _stage
             _status_text, _status_class = _stage_badge(_stage)
             _stage_no = _i + 1
             _stage_name = _label.split(" · ", 1)[1]
-            _active_cls = " active" if _stage_no == _cur_step else ""
             with _col:
-                st.markdown(
-                    '<div class="rf-home-stage' + _active_cls + '"><div class="rf-home-stage-no">'
-                    + f"{_stage_no:02d}</div><div class=\"rf-home-stage-copy\"><strong>"
-                    + html.escape(T(_stage_name, _STAGE_MM.get(_stage_name)))
-                    + '</strong><span class="rf-home-status ' + _status_class + '">'
-                    + html.escape(_status_text.split(" ", 1)[-1]) + '</span></div></div>',
-                    unsafe_allow_html=True,
-                )
-                if st.button(T("Open stage", "အဆင့်ဖွင့်မယ်"), key=f"home_stage_{_stage_no}", use_container_width=True):
+                if st.button(
+                    f"{_stage_no:02d} · **{T(_stage_name, _STAGE_MM.get(_stage_name))}**  \n{_status_text.split(' ', 1)[-1]}",
+                    key=f"home_stage_{_stage_no}", use_container_width=True,
+                ):
                     st.session_state["page"] = _STAGE_HOME[_stage_no]
                     st.rerun()
 

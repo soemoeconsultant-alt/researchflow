@@ -429,8 +429,10 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
 [data-testid="stSidebar"] [data-testid="stHorizontalBlock"] { gap: .4rem !important; }
 /* v3.80: Settings rows are segmented controls now — the v3.68–v3.79 pill
    rules were removed with the two-button pills. The control sizes itself to
-   its options and joins them natively; options stay Small text. */
-[data-testid="stSegmentedControl"] button { font-size: var(--rf-small) !important; }
+   its options and joins them natively; options stay Small text. v3.81: force
+   the option text to the theme ink — in dark mode the unselected option was
+   faint grey on a light pill. */
+[data-testid="stSegmentedControl"] button { font-size: var(--rf-small) !important; color: var(--rfd-text) !important; }
 /* v3.71: Settings redesign — compact rows, label left / control right. */
 .rf-side-label { font-size: var(--rf-small); color: var(--rfd-text2); line-height: 1.9rem; margin: 0; white-space: nowrap; }
 [data-testid="stSidebar"] [data-testid="stHorizontalBlock"] [data-testid="stHorizontalBlock"] { gap: 0 !important; }
