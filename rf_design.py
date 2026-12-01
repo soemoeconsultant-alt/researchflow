@@ -304,7 +304,10 @@ html, body, .stApp,
 [data-testid="stHeader"] :is(button, a, span, svg), [data-testid="stToolbar"] { color: var(--rfd-text) !important; }
 [data-testid="stSidebarCollapseButton"] :is(button, span), [data-testid="stExpandSidebarButton"] :is(button, span) { color: var(--rfd-text2) !important; }
 footer, [data-testid="stDecoration"] { display: none; }
-.block-container { max-width: 1180px; padding: 2.9rem 2.4rem 4rem; }
+.block-container { max-width: 1180px; padding: 2.9rem 2.4rem 4rem; animation: rfFadeIn .2s ease-out; }
+/* v3.84: short fade-in on every page render — Streamlit reruns on each click,
+   so the fade replays and page changes feel like a transition, not a hard swap. */
+@keyframes rfFadeIn { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: translateY(0); } }
 .stApp :is(h1, h2, h3, h4, h5, h6) { color: var(--rfd-text); font-weight: 700; line-height: 1.45; }
 h2 { font-size: var(--rf-h2); margin-top: 1.4rem; }
 h3 { font-size: var(--rf-h2); }
@@ -319,13 +322,14 @@ h3 { font-size: var(--rf-h2); }
   border-radius: 999px; min-height: 2.7rem; padding: .35rem 1.4rem;
   font-weight: 600; border: 1.5px solid var(--rfd-line2);
   background: var(--rfd-card); color: var(--rfd-text); box-shadow: none;
-  transition: background .15s, border-color .15s, color .15s;
+  transition: background .15s, border-color .15s, color .15s, transform .1s ease-out, box-shadow .15s ease;
 }
 .stButton > button:hover, .stDownloadButton > button:hover, .stFormSubmitButton > button:hover {
   border-color: var(--rfd-ink); color: var(--rfd-text); background: var(--rfd-soft);
 }
 .stButton > button:active, .stDownloadButton > button:active, .stFormSubmitButton > button:active {
   background: var(--rfd-chip); color: var(--rfd-text); border-color: var(--rfd-ink);
+  transform: scale(.97);
 }
 .stButton > button p, .stDownloadButton > button p, .stFormSubmitButton > button p { color: inherit; }
 .stApp button[kind="primary"], .stApp [data-testid="stBaseButton-primary"] {
@@ -351,6 +355,13 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
 [data-testid="stSelectbox"] [role="group"], [data-testid="stMultiSelect"] [role="group"] {
   border-radius: 12px !important; background-color: var(--rfd-card) !important;
   border: 1.5px solid var(--rfd-line2) !important; color: var(--rfd-text) !important;
+  transition: border-color .15s ease, box-shadow .15s ease !important;
+}
+/* v3.84: inputs brighten their border on hover, so fields feel alive before focus. */
+[data-testid="stTextInputRootElement"]:hover, [data-testid="stTextAreaRootElement"]:hover,
+[data-testid="stNumberInputContainer"]:hover,
+[data-testid="stSelectbox"] [role="group"]:hover, [data-testid="stMultiSelect"] [role="group"]:hover {
+  border-color: var(--rfd-ink) !important;
 }
 [data-testid="stTextInputRootElement"]:focus-within, [data-testid="stTextAreaRootElement"]:focus-within,
 [data-testid="stNumberInputContainer"]:focus-within,
@@ -416,8 +427,9 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
 /* ---- expanders, tabs, tables, alerts, metrics -------------------------- */
 [data-testid="stExpander"] details {
   border: 1px solid var(--rfd-line) !important; border-radius: var(--rfd-radius); background: var(--rfd-card) !important;
+  transition: border-color .2s ease, box-shadow .2s ease !important;
 }
-[data-testid="stExpander"] summary { background-color: var(--rfd-soft) !important; padding: .8rem 1.1rem; font-weight: 600; color: var(--rfd-text) !important; }
+[data-testid="stExpander"] summary { background-color: var(--rfd-soft) !important; padding: .8rem 1.1rem; font-weight: 600; color: var(--rfd-text) !important; transition: background-color .15s ease, color .15s ease !important; }
 [data-testid="stExpander"] summary :is(p, span, div) { color: var(--rfd-text) !important; }
 [data-testid="stExpander"] summary:hover svg { fill: var(--rfd-text); }
 [data-testid="stExpanderDetails"] { border-color: var(--rfd-line) !important; }
@@ -432,12 +444,13 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
    its options and joins them natively; options stay Small text. v3.81: force
    the option text to the theme ink — in dark mode the unselected option was
    faint grey on a light pill. */
-[data-testid="stSegmentedControl"] button { font-size: var(--rf-small) !important; color: var(--rfd-text) !important; }
+[data-testid="stSegmentedControl"] button { font-size: var(--rf-small) !important; color: var(--rfd-text) !important; transition: background-color .15s ease, color .15s ease, transform .1s ease !important; }
+[data-testid="stSegmentedControl"] button:active { transform: scale(.96) !important; }
 /* v3.71: Settings redesign — compact rows, label left / control right. */
 .rf-side-label { font-size: var(--rf-small); color: var(--rfd-text2); line-height: 1.9rem; margin: 0; white-space: nowrap; }
 [data-testid="stSidebar"] [data-testid="stHorizontalBlock"] [data-testid="stHorizontalBlock"] { gap: 0 !important; }
 [data-testid="stTabs"] [role="tablist"] { border-bottom-color: var(--rfd-line) !important; box-shadow: inset 0 -1px 0 var(--rfd-line); }
-[data-testid="stTabs"] [role="tab"] { color: var(--rfd-text2) !important; font-weight: 500; }
+[data-testid="stTabs"] [role="tab"] { color: var(--rfd-text2) !important; font-weight: 500; transition: color .15s ease, border-color .15s ease !important; }
 [data-testid="stTabs"] [role="tab"]:hover { color: var(--rfd-text) !important; }
 [data-testid="stTabs"] [role="tab"] p { color: inherit !important; }
 /* leftovers pass: the small scroll arrows at the ends of a long tab row follow the page colour (they were white in dark) */
@@ -445,7 +458,7 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
 [data-testid="stTabsScrollLeft"] { background: linear-gradient(to left, transparent, var(--rfd-bg) 40%) !important; color: var(--rfd-text2) !important; }
 :is([data-testid="stTabsScrollRight"], [data-testid="stTabsScrollLeft"]) svg { color: var(--rfd-text2) !important; fill: currentColor; }
 [data-testid="stTabs"] [role="tab"][aria-selected="true"] { color: var(--rfd-text) !important; font-weight: 700; }
-[data-testid="stTabs"] [role="tab"][aria-selected="true"] > div[data-rac] { background-color: var(--rfd-ink) !important; }
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] > div[data-rac] { background-color: var(--rfd-ink) !important; transition: background-color .2s ease !important; }
 [data-testid="stDataFrame"], [data-testid="stTable"] {
   border: 1px solid var(--rfd-line); border-radius: 14px; overflow: hidden; background: var(--rfd-card);
 }
@@ -492,7 +505,7 @@ section[data-testid="stSidebar"] { border-right: 1px solid var(--rfd-line); }
   section[data-testid="stSidebar"][aria-expanded="true"] { width: 312px !important; min-width: 312px !important; }
 }
 [data-testid="stSidebarHeader"] { height: 2.75rem !important; min-height: 2.75rem; padding-top: .4rem; padding-bottom: 0; }
-section[data-testid="stSidebar"] [data-testid="stSidebarContent"] { padding-left: .2rem; padding-right: .2rem; }
+section[data-testid="stSidebar"] [data-testid="stSidebarContent"] { padding-left: .2rem; padding-right: .2rem; scrollbar-gutter: stable; }
 section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding: .15rem .75rem 1.5rem !important; }
 section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 .rfd-logo { display: flex; align-items: center; gap: .7rem; padding: .2rem .7rem 1.9rem; height: 46px; box-sizing: content-box; color: var(--rfd-text); }
@@ -506,7 +519,10 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   width: 100%; display: flex; justify-content: flex-start; align-items: center; gap: .65rem;
   background: transparent; border: none; border-radius: 16px; box-shadow: none;
   padding: .8rem .35rem .8rem .95rem; min-height: 4.1rem; color: var(--rfd-text); font-weight: 500; text-align: left;
+  transition: background-color .18s ease, color .18s ease, transform .1s ease-out, box-shadow .18s ease;
 }
+/* v3.84: sidebar items press in slightly on click, so navigation feels tactile. */
+[class*="st-key-rf_nav"] button:active, [class*="st-key-rf_sub"] button:active { transform: scale(.98); }
 .stApp [class*="st-key-rf_nav"] button p, .stApp [class*="st-key-rf_sub"] button p {
   text-align: left; color: inherit; line-height: 1.45; font-size: var(--rf-body); font-weight: inherit;
 }

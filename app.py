@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.83"
+APP_VERSION = "3.84"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -6987,8 +6987,11 @@ html, [data-testid="stMain"] { scroll-padding-top: 6rem; }
   background: var(--rfd-card) !important; border: 1px solid var(--rfd-line) !important;
   border-radius: 0.875rem !important; padding: 0.75rem 1rem !important; box-shadow: none !important;
   text-align: left !important; justify-content: flex-start !important; white-space: normal !important;
+  transition: border-color .2s ease, box-shadow .2s ease, transform .12s ease !important;
 }
-[class*="st-key-home_stage_"] button:hover { border-color: var(--rfd-ink) !important; }
+/* v3.84: cards lift on hover and press in on click, so the Dashboard feels tactile. */
+[class*="st-key-home_stage_"] button:hover { border-color: var(--rfd-ink) !important; transform: translateY(-2px) !important; box-shadow: 0 4px 12px rgba(0,0,0,.06) !important; }
+[class*="st-key-home_stage_"] button:active { transform: translateY(0) scale(.98) !important; box-shadow: none !important; }
 [class*="st-key-home_stage_"] button p {
   text-align: left !important; color: var(--rfd-text) !important;
   font-size: var(--rf-body) !important; line-height: 1.6 !important; white-space: normal !important;
@@ -8688,6 +8691,10 @@ elif page == "Fieldworks":
                T(f"Participants: {_fw_counts['participants']}", f"Participants: {_fw_counts['participants']}"),
                T(f"Notes: {_fw_counts['notes']}", f"Notes: {_fw_counts['notes']}")]
     st.caption(" · ".join(_fw_sum))
+    # v3.84: one plan notice at the top of the page — sections 4 and 7 used to
+    # repeat the same caption on the same screen when no plan exists.
+    if not _fw_plan:
+        st.info(T("No fieldwork plan yet — add sessions on the Proposal & Quotation step first.", "Fieldwork Plan မရှိသေးဘူး — အရင် Proposal & Quotation အဆင့်မှာ session တွေ ထည့်ပါ။"))
     st.info(T("Offline: no internet in the field? Record or take notes first, then fill in and upload when you are back online. Responses submitted here are saved live to Drive (CSV).",
               "Offline: ကွင်းမှာ internet မရှိရင် အရင် record လုပ်ပါ / မှတ်စုရေးပါ၊ online ပြန်ရမှ form ဖြည့် / တင်ပါ။ ဒီမှာ တင်လိုက်တဲ့ response တွေ Drive (CSV) ထဲ တိုက်ရိုက် သိမ်းမယ်။"))
     st.caption(T("Choose a fieldwork activity below. Start from data collection, manage participants and sessions, then check progress.",
@@ -8995,9 +9002,7 @@ elif page == "Fieldworks":
 
         # ---- 4. Seating plan ----
         st.subheader(T("4. Seating plan", "၄။ Seating plan"))
-        if not _fw_plan:
-            st.caption(T("No fieldwork plan yet — add sessions on the Proposal & Quotation step first.", "Fieldwork Plan မရှိသေးဘူး — အရင် Proposal & Quotation အဆင့်မှာ session တွေ ထည့်ပါ။"))
-        else:
+        if _fw_plan:
             _sp_sel = st.selectbox(T("Session", "Session"), [_fw_session_key(s) for s in _fw_plan],
                                    format_func=lambda k: next((_fw_session_label(s) for s in _fw_plan if _fw_session_key(s) == k), k),
                                    key="fw_sp_session")
@@ -9074,9 +9079,7 @@ elif page == "Fieldworks":
 
         # ---- 7. F2F discussion ----
         st.subheader(T("7. F2F discussion", "၇။ F2F discussion"))
-        if not _fw_plan:
-            st.caption(T("No fieldwork plan yet — add sessions on the Proposal & Quotation step first.", "Fieldwork Plan မရှိသေးဘူး — အရင် Proposal & Quotation အဆင့်မှာ session တွေ ထည့်ပါ။"))
-        else:
+        if _fw_plan:
             _f2f_sel = st.selectbox(T("Session", "Session"), [_fw_session_key(s) for s in _fw_plan],
                                     format_func=lambda k: next((_fw_session_label(s) for s in _fw_plan if _fw_session_key(s) == k), k),
                                     key="fw_f2f_session")
@@ -10512,7 +10515,7 @@ elif page == "Report Editor":
                             out_name = f"{stem}_v{next_version_number(stem)}_analysis.txt"
                             store_write_text("analysis", out_name, new_text)
                             st.success(T(f"Saved: {out_name} — the original {selected} is unchanged.", f"Saved: {out_name} — မူရင်း {selected} က မပြောင်းဘူး."))
-                            st.caption(T("On the Reports page you can pick the new version and export PPTX/DOCX.", "Reports page သွားရင် version အသစ် ရွေးပြီး PPTX/DOCX export လုပ်လို့ရပြီ။"))
+                            st.caption(T("Pick the new version on Reports to export.", "Reports မှာ version အသစ် ရွေးပြီး export လုပ်ပါ။"))
                         except Exception as e:
                             st.error(f"Import မရဘူး: {e}")
         else:
@@ -10521,7 +10524,7 @@ elif page == "Report Editor":
                 out_name = f"{stem}_v{next_version_number(stem)}_analysis.txt"
                 store_write_text("analysis", out_name, edited or "")
                 st.success(T(f"Saved: {out_name} — the original {selected} is unchanged.", f"Saved: {out_name} — မူရင်း {selected} က မပြောင်းဘူး."))
-                st.caption(T("On the Reports page you can pick the new version and export PPTX/DOCX.", "Reports page သွားရင် version အသစ် ရွေးပြီး PPTX/DOCX export လုပ်လို့ရပြီ။"))
+                st.caption(T("Pick the new version on Reports to export.", "Reports မှာ version အသစ် ရွေးပြီး export လုပ်ပါ။"))
 
         st.divider()
         st.subheader("Versions")
