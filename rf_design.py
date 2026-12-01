@@ -443,6 +443,17 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
    faint grey on a light pill. */
 [data-testid="stSegmentedControl"] button { font-size: var(--rf-small) !important; color: var(--rfd-text) !important; transition: background-color .15s ease, color .15s ease, transform .1s ease !important; }
 [data-testid="stSegmentedControl"] button:active { transform: scale(.96) !important; }
+/* v3.86: the option pills kept Streamlit's own light fill in dark mode (white
+   pill, near-white text = unreadable). The rule above never matched: this
+   Streamlit (1.67) marks the options data-variant="segmented_control" inside
+   stButtonGroup, there is no stSegmentedControl test id. Paint them from the
+   palette in both modes: unselected = card fill, selected = chip fill +
+   strong border + bold. Sizes are left as they are. */
+button[data-variant="segmented_control"] { background-color: var(--rfd-card) !important; border-color: var(--rfd-line2) !important; color: var(--rfd-text) !important; }
+button[data-variant="segmented_control"] :is(p, span, div) { color: var(--rfd-text) !important; }
+button[data-variant="segmented_control"]:hover { background-color: var(--rfd-soft) !important; }
+button[data-variant="segmented_control"][aria-checked="true"] { background-color: var(--rfd-chip) !important; border-color: var(--rfd-text) !important; }
+button[data-variant="segmented_control"][aria-checked="true"] p { font-weight: 600; }
 /* v3.71: Settings redesign — compact rows, label left / control right. */
 .rf-side-label { font-size: var(--rf-small); color: var(--rfd-text2); line-height: 1.9rem; margin: 0; white-space: nowrap; }
 [data-testid="stSidebar"] [data-testid="stHorizontalBlock"] [data-testid="stHorizontalBlock"] { gap: 0 !important; }

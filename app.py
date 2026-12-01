@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.85"
+APP_VERSION = "3.86"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -1761,7 +1761,7 @@ def _landing_header():
                 for i, n in [
                     (1, T("Brief", "Brief")),
                     (2, T("Research Design", "သုတေသန ဒီဇိုင်း")),
-                    (3, T("Fieldworks", "ကွင်းဆင်းလုပ်ငန်း")),
+                    (3, T("Fieldwork", "ကွင်းဆင်းလုပ်ငန်း")),
                     (4, T("Data Cleansing", "ဒေတာ သန့်စင်ခြင်း")),
                     (5, T("Analysis & Reports", "ခွဲခြမ်းစိတ်ဖြာမှုနဲ့ Report")),
                 ]
@@ -7249,8 +7249,13 @@ _STAGE_MM = {
 }
 
 
+# v3.86: English display name where it differs from the page id (ids never
+# change — saved state and navigation use them).
+_PAGE_EN = {"Fieldworks": "Fieldwork"}
+
+
 def page_label(page_id):
-    return T(page_id, _PAGE_MM.get(page_id))
+    return T(_PAGE_EN.get(page_id, page_id), _PAGE_MM.get(page_id))
 
 
 def _sl(label):
@@ -7281,6 +7286,12 @@ _PAGE_SHORT = {
 # below are unchanged — only these display labels changed.
 _NEXT_STEP_GO = {1: "Client Brief", 2: "Research Design", 3: "Fieldwork",
                 4: "Transcripts", 5: "Market Analysis"}
+# v3.86: the same destinations in Myanmar, through the existing name maps.
+_NEXT_STEP_GO_MM = {_n: _PAGE_MM.get(_d) or _STAGE_MM.get(_d) or _d for _n, _d in _NEXT_STEP_GO.items()}
+# v3.86: sidebar stage labels in the Myanmar view — one short word each so the
+# row still fits the 224px sidebar on one line; Brief / Transcript / Report
+# stay English, as everywhere else in the MM view.
+_STAGE_SHORT_MM = {1: "Brief", 2: "ဒီဇိုင်း", 3: "ကွင်းဆင်း", 4: "Transcript", 5: "Report"}
 _STAGE_HOME = {1: "Client Brief", 2: "Research Design", 3: "Fieldworks",
                4: "Upload & Transcribe", 5: "Market Analysis"}
 # stage -> [(section EN, section MM, [(page id, step EN, step MM), ...]), ...]
@@ -7377,7 +7388,7 @@ def _rf_stage_pages(stage_no):
 
 _cur_stage = PAGE_STAGE.get(st.session_state["page"])
 st.session_state["page"] = rf.render_sidebar(
-    [{"label": _STAGE_SHORT[_n],
+    [{"label": T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]),
       "pages": _rf_stage_pages(_n), "icon": _RF_STAGE_ICONS[_n]} for _n in range(1, 6)],
     st.session_state["page"],
     page_labels={_p: _PAGE_SHORT.get(_p, page_label(_p)) for _p in PAGE_STAGE},
@@ -7762,7 +7773,9 @@ if page == "Dashboard":
         _cur_name = _cur_label.split(" · ", 1)[1]
         if rf.render_next_step(
             T(_cur_name, _STAGE_MM.get(_cur_name)), _cur_desc,
-            T(f"Go to {_NEXT_STEP_GO[_cur_step]} →", f"Go to {_NEXT_STEP_GO[_cur_step]} →"), key="workflow_continue",
+            # v3.86: no "→" typed here — the button draws its own arrow icon
+            # (two arrows showed). MM: destination through the existing maps.
+            T(f"Go to {_NEXT_STEP_GO[_cur_step]}", f"{_NEXT_STEP_GO_MM[_cur_step]} သွားမယ်"), key="workflow_continue",
             eyebrow=T(f"Next step · Stage {_cur_step}", f"နောက်တစ်ဆင့် · အဆင့် {_cur_step}"),
             icon=_RF_STAGE_ICONS[_cur_step],
         ):
@@ -7805,12 +7818,12 @@ if page == "Dashboard":
         st.markdown(T(
             "**1 · Client Brief** — capture the request → prepare proposal and quotation → record approval  \n"
             "**2 · Research Design** — build and save the Screener → draft and review the Discussion Guide  \n"
-            "**3 · Fieldworks** — brief the team and collect interviews, surveys and field notes  \n"
+            "**3 · Fieldwork** — brief the team and collect interviews, surveys and field notes  \n"
             "**4 · Data Cleansing** — upload, transcribe, merge and quality-check the data  \n"
             "**5 · Analysis & Reports** — analyze findings → prepare client reports and presentations",
             "**၁ · Client Brief** — လိုအပ်ချက်မှတ်တမ်းတင် → Proposal/Quotation ပြင်ဆင် → အတည်ပြုချက်မှတ်  \n"
             "**၂ · Research Design** — Screener ရေးပြီးသိမ်း → Discussion Guide ရေးပြီးစစ်  \n"
-            "**၃ · Fieldworks** — အဖွဲ့ကိုရှင်းပြပြီး interview, survey နဲ့ field note စု  \n"
+            "**၃ · Fieldwork** — အဖွဲ့ကိုရှင်းပြပြီး interview, survey နဲ့ field note စု  \n"
             "**၄ · Data Cleansing** — upload, transcript, merge နဲ့ data quality စစ်  \n"
             "**၅ · Analysis & Reports** — ရလဒ်ခွဲခြမ်း → client report နဲ့ presentation ပြင်ဆင်",
         ))
@@ -8019,7 +8032,7 @@ elif page == "Client Brief":
         _requirements = st.text_area(T("Client requirements (optional)", "Client လိုအပ်ချက်များ (မဖြစ်မနေ မဟုတ်)"), value=_brief.get("requirements", ""), height=80, key="brief_requirements")
         _notes = st.text_area(T("Notes (optional)", "မှတ်စု (မဖြစ်မနေ မဟုတ်)"), value=_brief.get("notes", ""), height=80, key="brief_notes")
         st.subheader(T("Client guide / notes", "Client guide / မှတ်စု။"))
-        _dg = st.text_area(T("Reference only — DG is drafted in Research Design", "ကိုးကားရန်သာ — DG က Research Design မှာ ရေးမယ်"), value=_brief.get("discussion_guide", ""), height=120, key="brief_dg")
+        _dg = st.text_area(T("Reference only — Discussion Guide is drafted in Research Design", "ကိုးကားရန်သာ — Discussion Guide က Research Design မှာ ရေးမယ်"), value=_brief.get("discussion_guide", ""), height=120, key="brief_dg")
         if st.form_submit_button(T("Save brief", "Brief သိမ်းမယ်"), type="primary"):
             _data = {
                 "client_name": _client_name.strip(), "client_contact": _client_contact.strip(),
@@ -8666,7 +8679,7 @@ elif page == "Fieldworks":
     # tracking, plus the existing chunk recorder (unchanged, last section).
     # The form runs here behind the login gate; a public link-only route for
     # respondents needs an auth exception and is NOT built in v3.26.
-    st.title(T("Fieldworks", "ကွင်းဆင်းလုပ်ငန်း"))
+    st.title(T("Fieldwork", "ကွင်းဆင်းလုပ်ငန်း"))
     # Workflow status reminder only; this does not block fieldwork actions.
     if load_brief().get("approval") != "Approved":
         st.warning(
@@ -9108,8 +9121,8 @@ elif page == "Fieldworks":
                 st.rerun()
 
     with _fw_progress_tab:
-        # ---- 8. Tracking ----
-        st.subheader(T("8. Tracking", "၈။ Tracking"))
+        # ---- 9. Tracking (v3.86: was 8; shown after Record so each tab counts in order) ----
+        st.subheader(T("9. Tracking", "၉။ Tracking"))
         if not _fw_plan:
             st.caption(T("No fieldwork plan yet — tracking appears once sessions exist.", "Fieldwork Plan မရှိသေးဘူး — session ရှိလာရင် tracking ဒီမှာ ပေါ်မယ်။"))
         else:
@@ -9143,8 +9156,8 @@ elif page == "Fieldworks":
                         f"Responses: {_fw_counts['responses']} · Participants: {_fw_counts['participants']} · Notes: {_fw_counts['notes']} · Survey files: {_fw_counts['survey_files']}"))
 
     with _fw_session_tab:
-        # ---- 9. Record (existing chunk recorder — unchanged) ----
-        st.subheader(T("9. Record", "၉။ အသံသွင်းခြင်း"))
+        # ---- 8. Record (existing chunk recorder — unchanged; v3.86: was 9) ----
+        st.subheader(T("8. Record", "၈။ အသံသွင်းခြင်း"))
         st.caption(T("Record one chunk at a time. 15 min per chunk.", "Chunk တစ်ခုချင်း record လုပ်ပါ။ 15 မိနစ် တစ်ပိုင်း။"))
         st.info(T("Allow mic when asked. Many voices → separation gets worse.", "Mic ခွင့်ပေးပါ။ လူများရင် speaker ခွဲတာ အားနည်းမယ်။"))
 
@@ -9519,8 +9532,8 @@ elif page == "Data Cleansing":
         _survey_meta = [f for f in (load_fieldwork().get("survey_files") or [])
                         if isinstance(f, dict) and (NOTES_DIR / str(f.get("name", ""))).exists()]
         if not _survey_meta:
-            st.info(T("No saved survey files yet. Add a CSV or XLSX in Fieldworks → Collect data first.",
-                      "Survey ဖိုင် မရှိသေးပါ။ Fieldworks → Collect data မှာ CSV သို့မဟုတ် XLSX အရင်တင်ပါ။"))
+            st.info(T("No saved survey files yet. Add a CSV or XLSX in Fieldwork → Collect data first.",
+                      "Survey ဖိုင် မရှိသေးပါ။ Fieldwork → Collect data မှာ CSV သို့မဟုတ် XLSX အရင်တင်ပါ။"))
         else:
             _survey_names = [str(f.get("name")) for f in _survey_meta]
             _survey_name = st.selectbox(T("Choose a survey file", "Survey ဖိုင်ရွေးပါ"), _survey_names, key="survey_qc_file")
@@ -9682,7 +9695,7 @@ elif page == "Market Analysis":
     ]
     st.dataframe(pd.DataFrame(_completeness_rows), use_container_width=True, hide_index=True)
     _completeness_actions = st.columns(3)
-    if _completeness_actions[0].button(T("Open Fieldworks", "Fieldworks ဖွင့်မယ်"), key="analysis_open_fieldworks"):
+    if _completeness_actions[0].button(T("Open Fieldwork", "Fieldwork ဖွင့်မယ်"), key="analysis_open_fieldworks"):
         st.session_state["page"] = "Fieldworks"
         st.rerun()
     if _completeness_actions[1].button(T("Open Transcripts", "Transcripts ဖွင့်မယ်"), key="analysis_open_transcripts"):
