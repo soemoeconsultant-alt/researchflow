@@ -304,10 +304,7 @@ html, body, .stApp,
 [data-testid="stHeader"] :is(button, a, span, svg), [data-testid="stToolbar"] { color: var(--rfd-text) !important; }
 [data-testid="stSidebarCollapseButton"] :is(button, span), [data-testid="stExpandSidebarButton"] :is(button, span) { color: var(--rfd-text2) !important; }
 footer, [data-testid="stDecoration"] { display: none; }
-.block-container { max-width: 1180px; padding: 2.9rem 2.4rem 4rem; animation: rfFadeIn .2s ease-out; }
-/* v3.84: short fade-in on every page render — Streamlit reruns on each click,
-   so the fade replays and page changes feel like a transition, not a hard swap. */
-@keyframes rfFadeIn { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: translateY(0); } }
+.block-container { max-width: 1180px; padding: 2.9rem 2.4rem 4rem; }
 .stApp :is(h1, h2, h3, h4, h5, h6) { color: var(--rfd-text); font-weight: 700; line-height: 1.45; }
 h2 { font-size: var(--rf-h2); margin-top: 1.4rem; }
 h3 { font-size: var(--rf-h2); }
