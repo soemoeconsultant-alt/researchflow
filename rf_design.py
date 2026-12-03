@@ -304,7 +304,11 @@ html, body, .stApp,
 [data-testid="stHeader"] :is(button, a, span, svg), [data-testid="stToolbar"] { color: var(--rfd-text) !important; }
 [data-testid="stSidebarCollapseButton"] :is(button, span), [data-testid="stExpandSidebarButton"] :is(button, span) { color: var(--rfd-text2) !important; }
 footer, [data-testid="stDecoration"] { display: none; }
-.block-container { max-width: 1180px; padding: 2.9rem 2.4rem 4rem; }
+.block-container { max-width: 1180px; padding: 2.9rem 2.4rem 4rem; animation: rfSlideIn .18s ease-out; }
+/* v3.87: page change slides in from the right — translate only, opacity stays
+   1, so it reads as motion, not loading. (v3.85 removed the fade: opacity 0->1
+   on every rerun felt laggy.) Replays on each rerun by design. */
+@keyframes rfSlideIn { from { transform: translateX(10px); } to { transform: translateX(0); } }
 .stApp :is(h1, h2, h3, h4, h5, h6) { color: var(--rfd-text); font-weight: 700; line-height: 1.45; }
 h2 { font-size: var(--rf-h2); margin-top: 1.4rem; }
 h3 { font-size: var(--rf-h2); }
