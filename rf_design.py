@@ -163,9 +163,9 @@ _PALETTES = {
         "banner-art1": "rgba(255,255,255,.05)", "banner-art2": "rgba(255,255,255,.06)", "banner-art3": "rgba(255,255,255,.07)",   # wave shapes on the band
         "link": "#063C31",      # links (the light green is too pale for text on white)
         "mark": "#14926E",      # small selected marks (sub-page icon)
-        "btn2-bg": "#063C31", "btn2-text": "#FFFFFF", "btn2-line": "#063C31", "btn2-hover": "#10745A",   # secondary buttons
+        "btn2-bg": "#FFFFFF", "btn2-text": "#063C31", "btn2-line": "#063C31", "btn2-hover": "#F0F2F3",   # secondary buttons: white, dark-green outline (less green)
         "nav-on-bg": "#FFFFFF", "nav-on-text": "#1C1E20",   # selected menu row (marker bar is --rfd-ink)
-        "badge-bg": "#063C31", "badge-fg": "#14926E",       # logo badge (brain)
+        "badge-bg": "#063C31", "badge-fg": "#FFFFFF",       # logo badge (brain)
     },
     # Dark: neutral grey + black, one green #12705A used sparingly.
     "dark": {
@@ -379,6 +379,12 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   border-color: var(--rfd-ink); box-shadow: none;
 }
 .stButton > button[kind="secondary"]:focus:not(:active) { color: var(--rfd-btn2-text); }
+/* v3.89: disabled buttons (any kind) — quiet grey pill with readable grey label, both themes */
+.stApp button:disabled, .stApp button:disabled:hover, .stApp button[disabled], .stApp [data-testid^="stBaseButton"]:disabled {
+  background: var(--rfd-soft) !important; border-color: var(--rfd-line2) !important; color: var(--rfd-text2) !important;
+  --rfd-text: var(--rfd-text2); opacity: 1 !important; cursor: not-allowed;
+}
+.stApp button:disabled p, .stApp button:disabled span, .stApp button[disabled] p { color: var(--rfd-text2) !important; opacity: 1 !important; }
 
 /* ---- inputs (Streamlit 1.67 has no BaseWeb: fields are data-testid / role=group) */
 [data-testid="stTextInputRootElement"], [data-testid="stTextAreaRootElement"],
@@ -552,7 +558,7 @@ section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding:
 section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 .rfd-logo { display: flex; align-items: center; gap: .7rem; padding: .2rem .7rem 1.9rem; height: 46px; box-sizing: content-box; color: var(--rfd-text); }
 .rfd-logo svg { flex: 0 0 auto; }
-.rfd-logo span { font-size: var(--rf-h2); font-weight: 700; color: var(--rfd-text); }
+.rfd-logo span { font-size: 1.02rem !important; font-weight: 700; color: var(--rfd-text); white-space: nowrap; }
 .rfd-logo span.rf-latin { letter-spacing: -0.02em; }
 
 /* nav buttons (keys: rf_nav_*, rf_navon_*, rf_sub_*, rf_subon_*) */
@@ -1016,7 +1022,7 @@ _LOGO_SVG = (
 )
 
 
-def _logo_html(name: str = "ResearchFlow") -> str:
+def _logo_html(name: str = "ResearchFlow Master") -> str:
     return f'<div class="rfd-logo">{_LOGO_SVG}<span class="{_latin(name).strip()}">{_esc(name)}</span></div>'
 
 
@@ -1357,7 +1363,7 @@ def _usage_example():
         import streamlit as st
         import rf_design as rf
 
-        st.set_page_config(page_title="ResearchFlow", layout="wide")
+        st.set_page_config(page_title="ResearchFlow Master", layout="wide")
         rf.apply_theme(mode="light")          # or mode="dark"
 
         STAGES = [

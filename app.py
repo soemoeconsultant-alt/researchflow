@@ -42,14 +42,14 @@ from docx import Document
 from docx.shared import RGBColor as DocxRGBColor
 
 st.set_page_config(
-    page_title="ResearchFlow | AI Market Research",
+    page_title="ResearchFlow Master | AI Market Research",
     page_icon="🔮",
     layout="wide"
 )
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.88"
+APP_VERSION = "3.89"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7434,7 +7434,7 @@ def _font_seg_changed():
         st.session_state["font_size"] = _v
         _update_ui_prefs(font_size=_v)
 st.sidebar.markdown('<div class="rf-side-user">Soe Moe · Research Team</div>', unsafe_allow_html=True)
-st.sidebar.caption(f"ResearchFlow · v{APP_VERSION}")
+st.sidebar.caption(f"ResearchFlow Master · v{APP_VERSION}")
 st.sidebar.caption("Storage: Google Drive")
 
 _pending_q = [i for i in _load_sync_queue()
@@ -10603,7 +10603,7 @@ elif page == "Profile":
     st.markdown(f'<div class="rf-sec">{T("Storage", "သိမ်းဆည်းမှု")}</div>', unsafe_allow_html=True)
     st.caption(_storage_label)
     st.markdown(f'<div class="rf-sec">{T("About", "About")}</div>', unsafe_allow_html=True)
-    st.caption(f"ResearchFlow · v{APP_VERSION}")
+    st.caption(f"ResearchFlow Master · v{APP_VERSION}")
     if _MY_EMAIL:
         if st.button(T("Log out", "Log out ထွက်မယ်"), icon=":material/logout:", key="logout_btn"):
             st.logout()
