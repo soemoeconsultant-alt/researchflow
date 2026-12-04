@@ -23,17 +23,17 @@ import streamlit as st
 # --------------------------------------------------------------------------- #
 # Palette
 # --------------------------------------------------------------------------- #
-INK = "#111111"        # black used for active items, buttons, icons (light mode)
+INK = "#1C1E20"        # black used for active items, buttons, icons (light mode)
 INK_DARK = "#000000"
-MUTED = "#3F3F46"      # secondary text (light mode)
+MUTED = "#5C6165"      # secondary text (light mode)
 WHITE = "#FFFFFF"
 # Charts: one series = CHART_COLOR (cyan, Ko Soe's pick v3.65); several series =
 # CHART_GREYS in order (also set as theme.chartCategoricalColors in
 # .streamlit/config.toml). In dark mode the chart picture is turned over by
 # _DARK_GRID_CSS, so these light-mode values come out as near-white / lighter
 # greys on a near-black chart; do NOT give dark-mode colours here.
-CHART_COLOR = "#0891B2"
-CHART_GREYS = ["#111111", "#8E8E96", "#55555C", "#BDBDC4"]
+CHART_COLOR = "#14926E"
+CHART_GREYS = ["#1C1E20", "#8E9498", "#5C6165", "#C9CED2"]
 # Desktop size (Ko Soe 2026-11-29 22:25: "bigger than needed; 80% zoom looks right").
 # On screens wider than SCALE_MAX_PHONE the root text size is SCALE x 16px, so everything
 # measured in rem (Streamlit's own widgets and this module) is drawn at 80% - the same
@@ -131,49 +131,75 @@ TEAL_DARK = INK_DARK
 
 # Every colour the CSS uses, per mode. Greys only (r = g = b, or within a few points).
 _PALETTES = {
+    # v-theme 2026-12-04 (Ko Soe's approved colours). Light: white + neutral greys,
+    # ONLY two greens: dark #063C31 (header band, logo badge, secondary buttons)
+    # and light #14926E (primary button, bars, selected-menu marker, done marks).
     "light": {
         "bg": "#FFFFFF",        # page
-        "card": "#FFFFFF",      # cards, sidebar, fields
-        "soft": "#F0F0F2",      # banner card, table heads, hover
-        "soft2": "#F5F5F7",     # next-step card
-        "chip": "#E2E2E6",      # pills, number circles, avatar, icon circles
-        "ink": "#0891B2",       # solid fills: active pill, primary button, done steps
-        "ink-hover": "#0E7490",  # v3.65: Cyan (Ko Soe's pick) — modern colour with black
+        "card": "#FFFFFF",      # cards, fields
+        "side": "#FAFBFB",      # sidebar
+        "soft": "#F0F2F3",      # table heads, hover, expander heads
+        "soft2": "#FAFBFB",     # next-step card
+        "chip": "#E6E9EB",      # pills, number circles, avatar, icon circles
+        "track": "#F0F2F3",     # progress-bar track
+        "ink": "#14926E",       # solid fills: primary button, bars, done steps
+        "ink-hover": "#10745A",
+        "ink2": "#063C31",      # dark green
         "warn": "#A16207",       # v3.67: warning text (no background) — dark amber, reads on white
         "on-ink": "#FFFFFF",    # text / icons on a solid fill
-        "ink-chip": "#3C3C3C",  # number circle on the active pill
+        "ink-chip": "#14926E",  # number circle on the active menu row
         "on-ink-chip": "#FFFFFF",
-        "text": "#111111",      # headings, body, stage names
-        "text2": "#3F3F46",     # secondary text (labels under numbers, upcoming steps)
-        "muted": "#5B5B63",     # placeholders, captions
-        "line": "#D6D6DB",      # card borders, dividers
-        "line2": "#B4B4BC",     # field borders, upcoming step circles and line
-        "art1": "#E6E6EA", "art2": "#DCDCE1", "art3": "#D2D2D8",   # grey wave shapes
+        "text": "#1C1E20",      # headings, body, stage names
+        "text2": "#5C6165",     # secondary text
+        "muted": "#5C6165",     # placeholders, captions
+        "line": "#E6E9EB",      # card borders, dividers
+        "line2": "#C9CED2",     # field borders, upcoming step circles and line
+        "art1": "#F0F2F3", "art2": "#EBEEEF", "art3": "#E6E9EB",   # grey shapes behind the next-step drawing
         "paper": "#FFFFFF",     # the document drawing
         "shadow": "0 1px 2px rgba(17,17,17,.05), 0 6px 18px rgba(17,17,17,.04)",
         "track-filter": "none",
+        "banner-bg": "linear-gradient(90deg, #063C31 0%, #10745A 100%)",   # page header band
+        "banner-text": "#FFFFFF", "banner-line": "#063C31",
+        "banner-art1": "rgba(255,255,255,.05)", "banner-art2": "rgba(255,255,255,.06)", "banner-art3": "rgba(255,255,255,.07)",   # wave shapes on the band
+        "link": "#063C31",      # links (the light green is too pale for text on white)
+        "mark": "#14926E",      # small selected marks (sub-page icon)
+        "btn2-bg": "#063C31", "btn2-text": "#FFFFFF", "btn2-line": "#063C31", "btn2-hover": "#10745A",   # secondary buttons
+        "nav-on-bg": "#FFFFFF", "nav-on-text": "#1C1E20",   # selected menu row (marker bar is --rfd-ink)
+        "badge-bg": "#063C31", "badge-fg": "#14926E",       # logo badge (brain)
     },
+    # Dark: neutral grey + black, one green #12705A used sparingly.
     "dark": {
-        "bg": "#0B0B0C",
-        "card": "#161618",
-        "soft": "#1D1D20",
-        "soft2": "#19191B",
-        "chip": "#303034",
-        "ink": "#22D3EE",  # v3.65: Cyan, lightened for dark backgrounds (was white)
-        "ink-hover": "#67E8F9",
+        "bg": "#26282A",
+        "card": "#323537",
+        "side": "#1A1B1D",
+        "soft": "#3A3D40",
+        "soft2": "#2C2E30",
+        "chip": "#4A4E51",
+        "track": "#1E2021",
+        "ink": "#12705A",
+        "ink-hover": "#0F5F4C",
+        "ink2": "#12705A",
         "warn": "#FDE047",       # v3.67: warning text (no background) — bright yellow on black
-        "on-ink": "#0B0B0C",
-        "ink-chip": "#D2D2D6",
-        "on-ink-chip": "#0B0B0C",
-        "text": "#F5F5F5",
-        "text2": "#CFCFD4",
-        "muted": "#A6A6AD",
-        "line": "#34343A",
-        "line2": "#5E5E66",
-        "art1": "#242427", "art2": "#2B2B2F", "art3": "#333338",
-        "paper": "#161618",
+        "on-ink": "#F5F7F6",
+        "ink-chip": "#12705A",
+        "on-ink-chip": "#F5F7F6",
+        "text": "#ECEEEF",
+        "text2": "#AAAFB2",
+        "muted": "#AAAFB2",
+        "line": "#4A4E51",
+        "line2": "#6A6F73",
+        "art1": "#383B3D", "art2": "#3D4042", "art3": "#424548",
+        "paper": "#323537",
         "shadow": "0 1px 2px rgba(0,0,0,.5), 0 6px 18px rgba(0,0,0,.35)",
         "track-filter": "invert(1)",
+        "banner-bg": "#323537",
+        "banner-text": "#ECEEEF", "banner-line": "#4A4E51",
+        "banner-art1": "#383B3D", "banner-art2": "#3D4042", "banner-art3": "#424548",
+        "link": "#ECEEEF",
+        "mark": "#ECEEEF",
+        "btn2-bg": "#ECEEEF", "btn2-text": "#1A1B1D", "btn2-line": "#ECEEEF", "btn2-hover": "#D5D9DB",
+        "nav-on-bg": "#323537", "nav-on-text": "#ECEEEF",
+        "badge-bg": "#12705A", "badge-fg": "#ECEEEF",
     },
 }
 
@@ -312,7 +338,7 @@ footer, [data-testid="stDecoration"] { display: none; }
 .stApp :is(h1, h2, h3, h4, h5, h6) { color: var(--rfd-text); font-weight: 700; line-height: 1.45; }
 h2 { font-size: var(--rf-h2); margin-top: 1.4rem; }
 h3 { font-size: var(--rf-h2); }
-.stApp a, .stApp a:visited { color: var(--rfd-ink); text-decoration: underline; text-underline-offset: 3px; }
+.stApp a, .stApp a:visited { color: var(--rfd-link); text-decoration: underline; text-underline-offset: 3px; }
 .stApp a:hover { text-decoration-thickness: 2px; }
 .stApp hr { border-color: var(--rfd-line); margin: 1.5rem 0; }
 ::selection { background: var(--rfd-ink); color: var(--rfd-on-ink); }
@@ -321,18 +347,22 @@ h3 { font-size: var(--rf-h2); }
 .stButton > button, .stDownloadButton > button, .stFormSubmitButton > button,
 [data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-primary"] {
   border-radius: 999px; min-height: 2.7rem; padding: .35rem 1.4rem;
-  font-weight: 600; border: 1.5px solid var(--rfd-line2);
-  background: var(--rfd-card); color: var(--rfd-text); box-shadow: none;
+  font-weight: 600; border: 1.5px solid var(--rfd-btn2-line);
+  background: var(--rfd-btn2-bg); color: var(--rfd-btn2-text); box-shadow: none;
   transition: background .15s, border-color .15s, color .15s, transform .1s ease-out, box-shadow .15s ease;
 }
 .stButton > button:hover, .stDownloadButton > button:hover, .stFormSubmitButton > button:hover {
-  border-color: var(--rfd-ink); color: var(--rfd-text); background: var(--rfd-soft);
+  border-color: var(--rfd-btn2-hover); color: var(--rfd-btn2-text); background: var(--rfd-btn2-hover);
 }
 .stButton > button:active, .stDownloadButton > button:active, .stFormSubmitButton > button:active {
-  background: var(--rfd-chip); color: var(--rfd-text); border-color: var(--rfd-ink);
+  background: var(--rfd-btn2-hover); color: var(--rfd-btn2-text); border-color: var(--rfd-btn2-hover);
   transform: scale(.97);
 }
 .stButton > button p, .stDownloadButton > button p, .stFormSubmitButton > button p { color: inherit; }
+.stApp [data-testid^="stBaseButton-secondary"] { --rfd-text: var(--rfd-btn2-text); }
+/* the main button of a form (type="primary") is drawn as a primary button too */
+.stApp [data-testid="stBaseButton-primaryFormSubmit"] { background: var(--rfd-ink); border-color: var(--rfd-ink); color: var(--rfd-on-ink); --rfd-text: var(--rfd-on-ink); }
+.stApp [data-testid="stBaseButton-primaryFormSubmit"]:hover { background: var(--rfd-ink-hover); border-color: var(--rfd-ink-hover); color: var(--rfd-on-ink); }
 .stApp button[kind="primary"], .stApp [data-testid="stBaseButton-primary"] {
   background: var(--rfd-ink); border-color: var(--rfd-ink); color: var(--rfd-on-ink);
 }
@@ -348,7 +378,7 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
 .stButton > button:focus:not(:active), .stDownloadButton > button:focus:not(:active) {
   border-color: var(--rfd-ink); box-shadow: none;
 }
-.stButton > button[kind="secondary"]:focus:not(:active) { color: var(--rfd-text); }
+.stButton > button[kind="secondary"]:focus:not(:active) { color: var(--rfd-btn2-text); }
 
 /* ---- inputs (Streamlit 1.67 has no BaseWeb: fields are data-testid / role=group) */
 [data-testid="stTextInputRootElement"], [data-testid="stTextAreaRootElement"],
@@ -421,7 +451,7 @@ label[data-testid="stRadioOption"]:has(input:checked) > div > div:first-child > 
 [data-testid="stSlider"] [data-testid="stSliderTickBar"] * { color: var(--rfd-text) !important; }
 [data-testid="stMultiSelectTagsContainer"] [role="group"] > span { background-color: var(--rfd-ink) !important; color: var(--rfd-on-ink) !important; }
 [data-testid="stMultiSelectTagsContainer"] [role="group"] > span :is(span, button, svg) { color: var(--rfd-on-ink) !important; }
-[data-testid="stProgress"] [role="progressbar"] > div, [data-testid="stProgressBarTrack"] { background-color: var(--rfd-chip) !important; }
+[data-testid="stProgress"] [role="progressbar"] > div, [data-testid="stProgressBarTrack"] { background-color: var(--rfd-track) !important; }
 [data-testid="stProgressBarTrack"] > div, [data-testid="stProgress"] [role="progressbar"] > div > div { background-color: var(--rfd-ink) !important; }
 [data-testid="stSpinner"] i { border-top-color: var(--rfd-ink) !important; }
 
@@ -511,7 +541,7 @@ button[data-variant="segmented_control"][aria-checked="true"] p { font-weight: 6
 }
 
 /* ---- sidebar (white / dark card) --------------------------------------- */
-section[data-testid="stSidebar"], section[data-testid="stSidebar"] > div { background: var(--rfd-card) !important; }
+section[data-testid="stSidebar"], section[data-testid="stSidebar"] > div { background: var(--rfd-side) !important; }
 section[data-testid="stSidebar"] { border-right: 1px solid var(--rfd-line); }
 @media (min-width: 992px) {
   section[data-testid="stSidebar"][aria-expanded="true"] { width: 312px !important; min-width: 312px !important; }
@@ -526,6 +556,7 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 .rfd-logo span.rf-latin { letter-spacing: -0.02em; }
 
 /* nav buttons (keys: rf_nav_*, rf_navon_*, rf_sub_*, rf_subon_*) */
+[class*="st-key-rf_nav"], [class*="st-key-rf_sub"], [class*="st-key-home_stage_"] { --rfd-btn2-text: var(--rfd-text); }
 [class*="st-key-rf_nav"], [class*="st-key-rf_sub"] { width: 100%; }
 [class*="st-key-rf_nav"] button, [class*="st-key-rf_sub"] button {
   width: 100%; display: flex; justify-content: flex-start; align-items: center; gap: .65rem;
@@ -560,10 +591,10 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 }
 [class*="st-key-rf_navon_"] button, [class*="st-key-rf_navon_"] button:hover,
 [class*="st-key-rf_navon_"] button:focus:not(:active), [class*="st-key-rf_navon_"] button:active {
-  background: var(--rfd-ink); color: var(--rfd-on-ink); font-weight: 600; border: none;
-  box-shadow: 0 6px 14px rgba(0,0,0,.16);
+  background: var(--rfd-nav-on-bg); color: var(--rfd-nav-on-text); font-weight: 600; border: none;
+  box-shadow: inset 4px 0 0 var(--rfd-ink), 0 0 0 1px var(--rfd-line);
 }
-.stApp [class*="st-key-rf_navon_"] button p { color: var(--rfd-on-ink); }
+.stApp [class*="st-key-rf_navon_"] button p { color: var(--rfd-nav-on-text); }
 [class*="st-key-rf_navon_"] button > div::before { background: var(--rfd-ink-chip); color: var(--rfd-on-ink-chip); }
 /* pages under the active stage: reachable, but quiet */
 [class*="st-key-rf_sub"] button { min-height: 2.05rem; padding: .2rem .8rem .2rem 4.35rem; position: relative; color: var(--rfd-text2); border-radius: 10px; }
@@ -576,16 +607,17 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
   -webkit-mask-size: contain; mask-size: contain;
 }
 [class*="st-key-rf_subon_"] button { color: var(--rfd-text); font-weight: 700; background: var(--rfd-soft); }
-[class*="st-key-rf_subon_"] button::after { background-color: var(--rfd-ink); }
+[class*="st-key-rf_subon_"] button::after { background-color: var(--rfd-mark); }
 /* items outside the stages (Dashboard, New project, Prompt Library): same row, no number circle */
 [class*="st-key-rf_navx"] button { min-height: 3.1rem; padding-top: .45rem; padding-bottom: .45rem; }
 [class*="st-key-rf_navx"] button::before { flex-basis: 26px; height: 26px; margin: 0 2px; }
 [class*="st-key-rf_navx"] button > div::before { display: none; }
 [class*="st-key-rf_navxon_"] button, [class*="st-key-rf_navxon_"] button:hover,
 [class*="st-key-rf_navxon_"] button:focus:not(:active), [class*="st-key-rf_navxon_"] button:active {
-  background: var(--rfd-ink); color: var(--rfd-on-ink); font-weight: 600; border: none;
+  background: var(--rfd-nav-on-bg); color: var(--rfd-nav-on-text); font-weight: 600; border: none;
+  box-shadow: inset 4px 0 0 var(--rfd-ink), 0 0 0 1px var(--rfd-line);
 }
-.stApp [class*="st-key-rf_navxon_"] button p { color: var(--rfd-on-ink); }
+.stApp [class*="st-key-rf_navxon_"] button p { color: var(--rfd-nav-on-text); }
 .rf-nav-gap { height: .5rem; border-top: 1px solid var(--rfd-line); margin: .6rem .7rem 0; }
 
 /* ---- top bar: project picker pill, search field, initials avatar -------- */
@@ -630,7 +662,9 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .4rem; }
 .rf-sec { font-size: var(--rf-body); font-weight: 700; color: var(--rfd-text); line-height: 1.5; margin: 1.3rem 0 .5rem; }
 .rf-eyebrow.rf-latin { text-transform: uppercase; letter-spacing: .07em; }
 .rf-page-header.rf-banner {
-  position: relative; overflow: hidden; background: var(--rfd-soft); border: 1px solid var(--rfd-line);
+  position: relative; overflow: hidden; background: var(--rfd-banner-bg); border: 1px solid var(--rfd-banner-line);
+  --rfd-text: var(--rfd-banner-text); --rfd-text2: var(--rfd-banner-text);
+  --rfd-art1: var(--rfd-banner-art1); --rfd-art2: var(--rfd-banner-art2); --rfd-art3: var(--rfd-banner-art3);
   border-radius: 22px; padding: 1.9rem 2.4rem 2.1rem; margin: 0 0 2rem;
 }
 .rf-banner h1 { font-size: var(--rf-h1); font-weight: 700; line-height: 1.35; position: relative; z-index: 1; }
@@ -940,9 +974,9 @@ def current_mode() -> str:
 # (st.audio_input), which Streamlit also paints in its own light theme. Bars are drawn
 # near-black (CHART_COLOR), so turned over they show near-white in dark.
 _DARK_GRID_CSS = """
-[data-testid="stDataFrame"] > * { filter: invert(.92) hue-rotate(180deg); }
-[data-testid="stVegaLiteChart"] { filter: invert(.92) hue-rotate(180deg); }
-[data-testid="stAudioInput"] > :not(label):not([data-testid="stWidgetLabel"]) { filter: invert(.92) hue-rotate(180deg); }
+[data-testid="stDataFrame"] > * { filter: invert(.85) hue-rotate(180deg); }
+[data-testid="stVegaLiteChart"] { filter: invert(.85) hue-rotate(180deg); }
+[data-testid="stAudioInput"] > :not(label):not([data-testid="stWidgetLabel"]) { filter: invert(.85) hue-rotate(180deg); }
 """
 
 
@@ -969,11 +1003,16 @@ def _latin(text) -> str:
     return " rf-latin" if str(text).isascii() else ""
 
 
+_LOGO_BRAIN = "data:image/png;base64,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"
+# v-theme 2026-12-04: brain badge (Ko Soe's logo pick #4) in the old 34x34 logo slot.
+# The brain is a white-on-black picture used as a mask, painted in --rfd-badge-fg.
 _LOGO_SVG = (
     '<svg width="34" height="34" style="width:2.125rem;height:2.125rem" viewBox="0 0 30 30" aria-hidden="true">'
-    '<rect x="2" y="14" width="7" height="14" rx="3.5" fill="currentColor"/>'
-    '<rect x="11.5" y="8" width="7" height="20" rx="3.5" fill="currentColor"/>'
-    '<rect x="21" y="2" width="7" height="26" rx="3.5" fill="currentColor"/></svg>'
+    '<circle cx="15" cy="15" r="15" style="fill:var(--rfd-badge-bg)"/>'
+    '<foreignObject x="3.5" y="5.5" width="23" height="19">'
+    '<div xmlns="http://www.w3.org/1999/xhtml" style="width:100%;height:100%;background:var(--rfd-badge-fg);'
+    '-webkit-mask:url(' + _LOGO_BRAIN + ') center/contain no-repeat;mask:url(' + _LOGO_BRAIN + ') center/contain no-repeat;'
+    '-webkit-mask-mode:luminance;mask-mode:luminance"></div></foreignObject></svg>'
 )
 
 
@@ -1358,10 +1397,10 @@ def _usage_example():
     black instead of Streamlit's default red accent:
 
         [theme]
-        primaryColor = "#111111"
+        primaryColor = "#14926E"
         backgroundColor = "#FFFFFF"
-        secondaryBackgroundColor = "#F0F0F2"
-        textColor = "#111111"
+        secondaryBackgroundColor = "#F0F2F3"
+        textColor = "#1C1E20"
         font = "sans serif"
 
     Dark mode is done by this module's CSS on top of that light Streamlit theme

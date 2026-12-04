@@ -49,7 +49,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.87"
+APP_VERSION = "3.88"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -1721,16 +1721,16 @@ def _is_local_request():
 # from CUSTOM_CSS because login_gate() runs before CUSTOM_CSS is injected.
 LOGIN_CSS = """<style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Myanmar:wght@400;500;600;700;800&display=swap');
-.rf-land { font-family: 'Inter', 'Noto Sans Myanmar', 'Myanmar Text', -apple-system, 'Segoe UI', sans-serif; background: #F0F0F2; border: 1px solid #D6D6DB; border-radius: 1.125rem; padding: 2.125rem 1.875rem 1.625rem; text-align: center; box-shadow: 0 0.625rem 1.75rem rgba(16,38,74,.08); }
-.rf-land h1 { color: #111111; font-size: var(--rf-h1); font-weight: 800; margin: 0 0 2px; line-height: 1.6; }
-.rf-land h1 span.b { color: #111111; }
-.rf-land h1 span.t { color: #111111; }
-.rf-land .sub { color: #3F3F46; font-size: var(--rf-body); font-weight: 600; margin-bottom: 0.75rem; line-height: 1.6; }
-.rf-land p { color: #3F3F46; font-size: var(--rf-body); line-height: 1.7; margin: 0 auto 0.875rem; max-width: 35rem; }
+.rf-land { font-family: 'Inter', 'Noto Sans Myanmar', 'Myanmar Text', -apple-system, 'Segoe UI', sans-serif; background: #FAFBFB; border: 1px solid #E6E9EB; border-radius: 1.125rem; padding: 2.125rem 1.875rem 1.625rem; text-align: center; box-shadow: 0 0.625rem 1.75rem rgba(16,38,74,.08); }
+.rf-land h1 { color: #1C1E20; font-size: var(--rf-h1); font-weight: 800; margin: 0 0 2px; line-height: 1.6; }
+.rf-land h1 span.b { color: #1C1E20; }
+.rf-land h1 span.t { color: #1C1E20; }
+.rf-land .sub { color: #5C6165; font-size: var(--rf-body); font-weight: 600; margin-bottom: 0.75rem; line-height: 1.6; }
+.rf-land p { color: #5C6165; font-size: var(--rf-body); line-height: 1.7; margin: 0 auto 0.875rem; max-width: 35rem; }
 .rf-land .stages { display: flex; flex-wrap: wrap; gap: 0.375rem; justify-content: center; margin: 0 auto 0.375rem; max-width: 35rem; }
-.rf-land .stg { background: #FFFFFF; border: 1px solid #D6D6DB; border-radius: 999px; padding: 0.3125rem 0.75rem; font-size: var(--rf-small); font-weight: 600; color: #111111; line-height: 1.6; }
-.rf-land .stg b { color: #111111; }
-.rf-land-note { text-align: center; color: #3F3F46; font-size: var(--rf-small); margin-top: 0.75rem; line-height: 1.6; }
+.rf-land .stg { background: #FFFFFF; border: 1px solid #E6E9EB; border-radius: 999px; padding: 0.3125rem 0.75rem; font-size: var(--rf-small); font-weight: 600; color: #1C1E20; line-height: 1.6; }
+.rf-land .stg b { color: #1C1E20; }
+.rf-land-note { text-align: center; color: #5C6165; font-size: var(--rf-small); margin-top: 0.75rem; line-height: 1.6; }
 @media (min-width: 769px) { html { font-size: 14px !important; } }
 </style>
 """
@@ -1744,9 +1744,9 @@ def _landing_header():
         st.markdown(
             '<div class="rf-land">'
             '<svg width="44" height="44" viewBox="0 0 32 32" fill="none">'
-            '<rect x="2" y="19" width="6" height="10" rx="2" fill="#111111"/>'
-            '<rect x="11" y="12" width="6" height="17" rx="2" fill="#111111"/>'
-            '<rect x="20" y="5" width="6" height="24" rx="2" fill="#111111"/>'
+            '<rect x="2" y="19" width="6" height="10" rx="2" fill="#063C31"/>'
+            '<rect x="11" y="12" width="6" height="17" rx="2" fill="#063C31"/>'
+            '<rect x="20" y="5" width="6" height="24" rx="2" fill="#063C31"/>'
             '</svg>'
             '<h1><span class="b">Research</span><span class="t">Flow</span></h1>'
             '<div class="sub">' + T("Market Research AI", "Market Research AI") + '</div><p>'
