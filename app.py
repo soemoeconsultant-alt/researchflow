@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.93"
+APP_VERSION = "3.94"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -1739,6 +1739,7 @@ LOGIN_CSS = """<style>
 .rf-land-note { text-align: center; color: #5C6165; font-size: 0.875rem; margin-top: 0.75rem; line-height: 1.6; }
 div.stButton > button[kind="primary"], button[data-testid="stBaseButton-primary"] { background: #063C31 !important; border-color: #063C31 !important; color: #FFFFFF !important; font-weight: 700 !important; border-radius: 0.625rem !important; min-height: 3rem; }
 div.stButton > button[kind="primary"] p, button[data-testid="stBaseButton-primary"] p { color: #FFFFFF !important; font-weight: 700 !important; }
+[data-testid="stToolbarActions"], [data-testid="stAppDeployButton"], [data-testid="stMainMenu"], #MainMenu { display: none !important; }
 @media (min-width: 769px) { html { font-size: 14px !important; } }
 </style>
 """

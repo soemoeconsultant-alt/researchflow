@@ -8,3 +8,6 @@ chartCategoricalColors = ["#1C1E20", "#8E9498", "#5C6165", "#C9CED2"]
 
 [server]
 enableStaticServing = true
+
+[client]
+toolbarMode = "minimal"

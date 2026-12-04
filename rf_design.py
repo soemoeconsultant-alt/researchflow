@@ -330,6 +330,7 @@ html, body, .stApp,
 [data-testid="stHeader"] :is(button, a, span, svg), [data-testid="stToolbar"] { color: var(--rfd-text) !important; }
 [data-testid="stSidebarCollapseButton"] :is(button, span), [data-testid="stExpandSidebarButton"] :is(button, span) { color: var(--rfd-text2) !important; }
 footer, [data-testid="stDecoration"] { display: none; }
+[data-testid="stToolbarActions"], [data-testid="stAppDeployButton"], [data-testid="stMainMenu"], #MainMenu { display: none !important; }
 .block-container { max-width: 1180px; padding: 2.9rem 2.4rem 4rem; animation: rfSlideIn .18s ease-out; }
 /* v3.87: page change slides in from the right — translate only, opacity stays
    1, so it reads as motion, not loading. (v3.85 removed the fade: opacity 0->1
