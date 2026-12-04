@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.92"
+APP_VERSION = "3.93"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -1732,48 +1732,28 @@ def _is_local_request():
 # from CUSTOM_CSS because login_gate() runs before CUSTOM_CSS is injected.
 LOGIN_CSS = """<style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Myanmar:wght@400;500;600;700;800&display=swap');
-.rf-land { font-family: 'Inter', 'Noto Sans Myanmar', 'Myanmar Text', -apple-system, 'Segoe UI', sans-serif; background: #FAFBFB; border: 1px solid #E6E9EB; border-radius: 1.125rem; padding: 2.125rem 1.875rem 1.625rem; text-align: center; box-shadow: 0 0.625rem 1.75rem rgba(16,38,74,.08); }
-.rf-land h1 { color: #1C1E20; font-size: var(--rf-h1); font-weight: 800; margin: 0 0 2px; line-height: 1.6; }
-.rf-land h1 span.b { color: #1C1E20; }
-.rf-land h1 span.t { color: #1C1E20; }
-.rf-land .sub { color: #5C6165; font-size: var(--rf-body); font-weight: 600; margin-bottom: 0.75rem; line-height: 1.6; }
-.rf-land p { color: #5C6165; font-size: var(--rf-body); line-height: 1.7; margin: 0 auto 0.875rem; max-width: 35rem; }
-.rf-land .stages { display: flex; flex-wrap: wrap; gap: 0.375rem; justify-content: center; margin: 0 auto 0.375rem; max-width: 35rem; }
-.rf-land .stg { background: #FFFFFF; border: 1px solid #E6E9EB; border-radius: 999px; padding: 0.3125rem 0.75rem; font-size: var(--rf-small); font-weight: 600; color: #1C1E20; line-height: 1.6; }
-.rf-land .stg b { color: #1C1E20; }
-.rf-land-note { text-align: center; color: #5C6165; font-size: var(--rf-small); margin-top: 0.75rem; line-height: 1.6; }
+.rf-land { font-family: 'Inter', 'Noto Sans Myanmar', 'Myanmar Text', -apple-system, 'Segoe UI', sans-serif; text-align: center; padding: 2.5rem 0 0.5rem; }
+.rf-land img { width: 96px; height: 96px; border-radius: 50%; }
+.rf-land h1 { color: #1C1E20; font-size: 1.9rem; font-weight: 800; margin: 0.9rem 0 2px; padding: 0; line-height: 1.4; }
+.rf-land .sub { color: #5C6165; font-size: 1.05rem; font-weight: 600; margin-bottom: 0.9rem; line-height: 1.6; }
+.rf-land-note { text-align: center; color: #5C6165; font-size: 0.875rem; margin-top: 0.75rem; line-height: 1.6; }
+div.stButton > button[kind="primary"], button[data-testid="stBaseButton-primary"] { background: #063C31 !important; border-color: #063C31 !important; color: #FFFFFF !important; font-weight: 700 !important; border-radius: 0.625rem !important; min-height: 3rem; }
+div.stButton > button[kind="primary"] p, button[data-testid="stBaseButton-primary"] p { color: #FFFFFF !important; font-weight: 700 !important; }
 @media (min-width: 769px) { html { font-size: 14px !important; } }
 </style>
 """
 
 
 def _landing_header():
-    """Branded landing card shown before login (logo, name, what it does)."""
+    """Simple landing shown before login: logo, name, one line (v3.93)."""
     st.markdown(LOGIN_CSS, unsafe_allow_html=True)
-    _l, _c, _r = st.columns([1, 2.2, 1])
+    _l, _c, _r = st.columns([1.4, 1.2, 1.4])
     with _c:
         st.markdown(
             '<div class="rf-land">'
-            '<img src="' + rf._LOGO_ICON + '" width="64" height="64" style="width:64px;height:64px;border-radius:50%" alt=""/>'
-            '<h1><span class="b">Research</span><span class="t">Flow</span><span class="b"> Master</span></h1>'
-            '<div class="sub">' + T("Market Research AI", "Market Research AI") + '</div><p>'
-            + T("Turn interview and survey data into clear findings and client-ready "
-                "reports — from client brief to final presentation, one project, one place.",
-                "Interview နဲ့ survey data တွေကို ရှင်းလင်းတဲ့ finding နဲ့ client-ready report "
-                "အဖြစ် ပြောင်းပေးတယ် — client brief ကနေ နောက်ဆုံး တင်ပြမှုအထိ၊ project "
-                "တစ်ခုတည်း၊ တစ်နေရာတည်း။")
-            + '</p><div class="stages">'
-            + "".join(
-                f'<span class="stg"><b>{i}</b> {n}</span>'
-                for i, n in [
-                    (1, T("Brief", "Brief")),
-                    (2, T("Research Design", "သုတေသန ဒီဇိုင်း")),
-                    (3, T("Fieldwork", "ကွင်းဆင်းလုပ်ငန်း")),
-                    (4, T("Data Cleansing", "ဒေတာ သန့်စင်ခြင်း")),
-                    (5, T("Analysis & Reports", "ခွဲခြမ်းစိတ်ဖြာမှုနဲ့ Report")),
-                ]
-            )
-            + '</div></div>',
+            '<img src="' + rf._LOGO_ICON + '" width="96" height="96" alt=""/>'
+            '<h1>ResearchFlow Master</h1>'
+            '<div class="sub">Market Research AI</div></div>',
             unsafe_allow_html=True,
         )
 
@@ -1792,7 +1772,7 @@ def login_gate():
         st.stop()
     if not st.user.is_logged_in:
         _landing_header()
-        _l, _c, _r = st.columns([1, 2.2, 1])
+        _l, _c, _r = st.columns([1.4, 1.2, 1.4])
         with _c:
             if st.button(
                 T("Sign in with Google", "Google နဲ့ sign in ဝင်ပါ"),
@@ -1803,8 +1783,8 @@ def login_gate():
                 st.login()
             st.markdown(
                 '<div class="rf-land-note">'
-                + T("Sign in with Google — only accounts approved by the owner can enter.",
-                    "Google နဲ့ sign in ဝင်ပါ — owner က ခွင့်ပြုထားတဲ့ account ပဲ ဝင်ရတယ်။")
+                + T("Only accounts approved by the owner can enter.",
+                    "Owner က ခွင့်ပြုထားတဲ့ account ပဲ ဝင်ရတယ်။")
                 + '</div>',
                 unsafe_allow_html=True,
             )
