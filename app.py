@@ -41,15 +41,26 @@ from pptx.oxml.ns import qn
 from docx import Document
 from docx.shared import RGBColor as DocxRGBColor
 
+def _rf_page_icon():
+    """App icon (gold brain on dark green), kept as base64 text beside app.py; falls back to the emoji."""
+    try:
+        import base64 as _b64, io as _io
+        from PIL import Image as _Img
+        _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rf_icon_b64.txt")
+        with open(_p, "r", encoding="ascii") as _f:
+            return _Img.open(_io.BytesIO(_b64.b64decode(_f.read().strip())))
+    except Exception:
+        return "🔮"
+
 st.set_page_config(
     page_title="ResearchFlow Master | AI Market Research",
-    page_icon="🔮",
+    page_icon=_rf_page_icon(),
     layout="wide"
 )
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.89"
+APP_VERSION = "3.90"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
