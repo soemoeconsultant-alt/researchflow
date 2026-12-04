@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.91"
+APP_VERSION = "3.92"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -1794,7 +1794,13 @@ def login_gate():
         _landing_header()
         _l, _c, _r = st.columns([1, 2.2, 1])
         with _c:
-            st.login()
+            if st.button(
+                T("Sign in with Google", "Google နဲ့ sign in ဝင်ပါ"),
+                type="primary",
+                use_container_width=True,
+                key="rf_login_btn",
+            ):
+                st.login()
             st.markdown(
                 '<div class="rf-land-note">'
                 + T("Sign in with Google — only accounts approved by the owner can enter.",
