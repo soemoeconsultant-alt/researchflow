@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.90"
+APP_VERSION = "3.91"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -1754,12 +1754,8 @@ def _landing_header():
     with _c:
         st.markdown(
             '<div class="rf-land">'
-            '<svg width="44" height="44" viewBox="0 0 32 32" fill="none">'
-            '<rect x="2" y="19" width="6" height="10" rx="2" fill="#063C31"/>'
-            '<rect x="11" y="12" width="6" height="17" rx="2" fill="#063C31"/>'
-            '<rect x="20" y="5" width="6" height="24" rx="2" fill="#063C31"/>'
-            '</svg>'
-            '<h1><span class="b">Research</span><span class="t">Flow</span></h1>'
+            '<img src="' + rf._LOGO_ICON + '" width="64" height="64" style="width:64px;height:64px;border-radius:50%" alt=""/>'
+            '<h1><span class="b">Research</span><span class="t">Flow</span><span class="b"> Master</span></h1>'
             '<div class="sub">' + T("Market Research AI", "Market Research AI") + '</div><p>'
             + T("Turn interview and survey data into clear findings and client-ready "
                 "reports — from client brief to final presentation, one project, one place.",
