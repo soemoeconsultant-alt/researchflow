@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.94"
+APP_VERSION = "3.95"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -465,22 +465,24 @@ def ensure_project(name):
 BRIEF_APPROVALS = ["Draft", "Pending", "Approved", "Revision"]
 BRIEF_DELIVERABLES = ["PPTX Report", "DOCX Report", "Presentation"]
 
-# v3.59 (Prompt 2): required vs optional Brief fields, and the question to
-# resolve for each missing required field. The required set is the brief
-# content the next steps (Proposal, Research Design) already read as inputs
-# — client/contact, industry, background, objectives, research questions,
-# target audience, geographic coverage, methodology, sample size, client
-# need, scope, timeline, deliverables. Optional: project code, requirements,
-# notes, and the reference DG notes. Nothing is invented: a missing field
-# stays missing and is listed as a question to resolve.
+# v3.59 (Prompt 2): required vs optional Brief fields.
+# v3.95: only 4 things are required — the project title (the project
+# itself; a project always has a name once it is open), objectives,
+# target audience and methodology. Everything else is optional and never
+# blocks saving or a later stage. The completeness indicator counts those
+# 4; missing optional fields stay missing and are never invented.
+# v3.95: "paste a brief, AI fills the form" fills these fields from pasted
+# text only (see brief_ai_fill below) — same evidence rule.
 BRIEF_REQUIRED_FIELDS = [
-    "client_name", "client_contact", "client_email", "industry",
-    "background", "objectives", "research_questions",
-    "target_audience", "geographic_coverage",
-    "methodology", "sample_size", "client_need",
-    "scope", "timeline_start", "timeline_end", "deliverables",
+    "objectives", "target_audience", "methodology",
 ]
-BRIEF_OPTIONAL_FIELDS = ["project_code", "requirements", "notes", "discussion_guide"]
+BRIEF_OPTIONAL_FIELDS = [
+    "client_name", "client_contact", "client_email", "industry",
+    "project_code", "background", "research_questions",
+    "geographic_coverage", "sample_size", "client_need",
+    "scope", "timeline_start", "timeline_end", "deliverables",
+    "requirements", "notes", "discussion_guide",
+]
 
 
 def _brief_value_filled(value):
@@ -491,10 +493,18 @@ def _brief_value_filled(value):
 
 
 def brief_completeness(brief):
-    """(filled_count, total, missing_keys) for the required Brief fields."""
+    """(filled_count, total, missing_keys) for the required Brief fields.
+
+    v3.95: 4 required items — project title, objectives, target audience,
+    methodology. The title is the project itself (always present once a
+    project is open), so it counts as filled; `missing` lists only the
+    brief fields still empty.
+    """
     brief = brief or {}
     missing = [k for k in BRIEF_REQUIRED_FIELDS if not _brief_value_filled(brief.get(k))]
-    return len(BRIEF_REQUIRED_FIELDS) - len(missing), len(BRIEF_REQUIRED_FIELDS), missing
+    total = len(BRIEF_REQUIRED_FIELDS) + 1  # + project title
+    done = len(BRIEF_REQUIRED_FIELDS) - len(missing) + 1
+    return done, total, missing
 
 
 def load_brief():
@@ -2615,6 +2625,134 @@ def ask_gemini(prompt):
         except Exception as e:
             last_error = e
     return None, f"All models failed: {last_error}"
+
+
+# --- Brief AI fill (v3.95) ---
+# Paste a client brief / proposal / email; Gemini maps it onto the Brief
+# fields. Evidence rule: only what is written in the pasted text may be
+# used — the model must never invent a value; anything not stated comes
+# back empty.
+_BRIEF_AI_FILL_FIELDS = {
+    "client_name": "Client name",
+    "client_contact": "Contact person",
+    "client_email": "Contact email",
+    "project_code": "Project code",
+    "industry": "Industry",
+    "background": "Background",
+    "objectives": "Objectives (each on its own line)",
+    "research_questions": "Research questions (each on its own line)",
+    "target_audience": "Target audience / respondents",
+    "geographic_coverage": "Geographic coverage",
+    "methodology": "Proposed methodology",
+    "sample_size": "Expected sample size",
+    "client_need": "Need & expected outcome",
+    "scope": "In scope / out of scope",
+    "timeline_start": "Start date (YYYY-MM-DD)",
+    "timeline_end": "End date (YYYY-MM-DD)",
+    "deliverables": "Deliverables — only these values allowed: PPTX Report, DOCX Report, Presentation",
+    "requirements": "Client requirements",
+    "notes": "Notes",
+    "discussion_guide": "Reference notes for the Discussion Guide",
+}
+
+_BRIEF_FIELD_LABELS = {
+    "client_name": ("Client name", "Client နာမည်"),
+    "client_contact": ("Contact person", "ဆက်သွယ်ရမည့်သူ"),
+    "client_email": ("Contact email", "ဆက်သွယ်ရန် email"),
+    "project_code": ("Project code", "Project code"),
+    "industry": ("Industry", "Industry"),
+    "background": ("Background", "နောက်ခံ"),
+    "objectives": ("Objectives", "ရည်ရွယ်ချက်"),
+    "research_questions": ("Research questions", "Research question များ"),
+    "target_audience": ("Target audience", "ပစ်မှတ်အုပ်စု"),
+    "geographic_coverage": ("Geographic coverage", "ဒေသ"),
+    "methodology": ("Methodology", "Methodology"),
+    "sample_size": ("Sample size", "Sample size"),
+    "client_need": ("Need & outcome", "လိုအပ်ချက် & ရလဒ်"),
+    "scope": ("Scope", "Scope"),
+    "timeline_start": ("Start date", "စမည့်ရက်"),
+    "timeline_end": ("End date", "ပြီးမည့်ရက်"),
+    "deliverables": ("Deliverables", "ထုတ်ပေးမည့်အရာများ"),
+    "requirements": ("Client requirements", "Client လိုအပ်ချက်များ"),
+    "notes": ("Notes", "မှတ်စု"),
+    "discussion_guide": ("Reference notes", "ကိုးကားမှတ်စု"),
+}
+
+_BRIEF_WIDGET_KEYS = {
+    "client_name": "brief_client_name",
+    "client_contact": "brief_client_contact",
+    "client_email": "brief_client_email",
+    "industry": "brief_industry",
+    "project_code": "brief_project_code",
+    "background": "brief_background",
+    "objectives": "brief_objectives",
+    "research_questions": "brief_research_questions",
+    "target_audience": "brief_target_audience",
+    "geographic_coverage": "brief_geographic_coverage",
+    "scope": "brief_scope",
+    "methodology": "brief_methodology",
+    "sample_size": "brief_sample_size",
+    "client_need": "brief_client_need",
+    "timeline_start": "brief_start",
+    "timeline_end": "brief_end",
+    "deliverables": "brief_deliverables",
+    "requirements": "brief_requirements",
+    "notes": "brief_notes",
+    "discussion_guide": "brief_dg",
+}
+
+
+def brief_ai_fill(pasted_text):
+    """Map pasted brief text onto Brief fields with Gemini.
+
+    Returns (filled, empty_keys, error): `filled` maps brief keys to the
+    values found in the text (deliverables as a list, restricted to
+    BRIEF_DELIVERABLES); `empty_keys` are the fields with nothing stated
+    in the text; `error` is a plain-language message or None. The prompt
+    forbids inventing values — anything not in the text stays empty.
+    """
+    _field_lines = "\n".join(
+        f'- "{k}": {v}' for k, v in _BRIEF_AI_FILL_FIELDS.items()
+    )
+    prompt = (
+        "Extract a market-research client brief into JSON. "
+        "Use ONLY information written in the pasted text below. "
+        "Never invent, guess or infer a value. If a field is not stated, "
+        "return an empty string for it (an empty list for deliverables). "
+        "Reply with JSON ONLY — no other text — using exactly these keys:\n"
+        + _field_lines
+        + "\n\nPasted brief text:\n"
+        + pasted_text.strip()
+    )
+    text, _model = ask_gemini(prompt)
+    if text is None:
+        return {}, [], T("AI could not fill the form: ", "AI က form မဖြည့်နိုင်ဘူး: ") + str(_model)
+    try:
+        _start, _end = text.index("{"), text.rindex("}") + 1
+        data = json.loads(text[_start:_end])
+    except Exception:
+        return {}, [], T("AI reply was not clear JSON — try again.",
+                        "AI ရဲ့ အဖြေ JSON မဟုတ်ဘူး — ထပ်လုပ်ကြည့်ပါ။")
+    if not isinstance(data, dict):
+        return {}, [], T("AI reply was not clear JSON — try again.",
+                        "AI ရဲ့ အဖြေ JSON မဟုတ်ဘူး — ထပ်လုပ်ကြည့်ပါ။")
+    filled, empty = {}, []
+    for key in _BRIEF_AI_FILL_FIELDS:
+        val = data.get(key, "")
+        if key == "deliverables":
+            vals = [str(v).strip() for v in val] if isinstance(val, (list, tuple)) else []
+            vals = [v for v in vals if v in BRIEF_DELIVERABLES]
+            if vals:
+                filled[key] = vals
+            else:
+                empty.append(key)
+            continue
+        val = str(val or "").strip()
+        if val:
+            filled[key] = val
+        else:
+            empty.append(key)
+    return filled, empty, None
 
 
 def check_gemini_models():
@@ -7990,38 +8128,72 @@ elif page == "Client Brief":
             })
         st.dataframe(pd.DataFrame(_bf_rows), use_container_width=True, hide_index=True)
     st.divider()
+    # v3.95: paste a brief, let AI fill the form (automation step 1). The
+    # fill button sits OUTSIDE the form below, so the click runs before the
+    # form widgets are drawn and the filled values land in the inputs.
+    st.subheader(T("Fill from a pasted brief", "Brief ကူးထည့်ပြီး ဖြည့်မယ်"))
+    st.caption(T("Paste the client brief, proposal or email. AI fills the form from that text only — it never invents a value. Review and edit below, then save as usual.",
+                 "Client brief / proposal / email စာသား ကူးထည့်ပါ။ AI က အဲဒီစာသားထဲက အချက်အလက်နဲ့ပဲ form ဖြည့်ပေးမယ် — မရှိတာကို မထွင်ဘူး။ အောက်မှာ စစ်ပြီး ပြင်လို့ရတယ်၊ ပြီးမှ ပုံမှန် သိမ်းပါ။"))
+    st.text_area(T("Brief text", "Brief စာသား"),
+                 value=st.session_state.get("brief_paste_text", ""), height=150,
+                 key="brief_paste_text",
+                 help=T("Paste the client brief, proposal or email text here.",
+                        "Client brief / proposal / email စာသား ဒီမှာ ကူးထည့်ပါ။"))
+    if st.button(T("Fill with AI", "AI နဲ့ ဖြည့်မယ်"), key="brief_ai_fill_btn"):
+        _paste_text = st.session_state.get("brief_paste_text", "")
+        if not str(_paste_text or "").strip():
+            st.warning(T("Paste some brief text first.", "Brief စာသား အရင် ကူးထည့်ပါ။"))
+        else:
+            _filled, _empty, _fill_err = brief_ai_fill(_paste_text)
+            if _fill_err:
+                st.error(_fill_err)
+            else:
+                for _fk, _fv in _filled.items():
+                    st.session_state[_BRIEF_WIDGET_KEYS[_fk]] = _fv
+                st.session_state["brief_ai_fill_report"] = (_filled, _empty)
+                st.rerun()
+    _fill_report = st.session_state.get("brief_ai_fill_report")
+    if _fill_report:
+        _rf_filled, _rf_empty = _fill_report
+        if _rf_filled:
+            st.success(T("AI filled: ", "AI ဖြည့်ပေးလိုက်တာ: ") + ", ".join(
+                T(*_BRIEF_FIELD_LABELS[k]) for k in _rf_filled))
+        if _rf_empty:
+            st.caption(T("Not in the pasted text — left empty: ", "စာသားထဲမှာ မပါလို့ မဖြည့်ထားဘူး: ") + ", ".join(
+                T(*_BRIEF_FIELD_LABELS[k]) for k in _rf_empty))
+    st.divider()
     with st.form("brief_form"):
         st.subheader(T("Client info", "Client info"))
         _bc1, _bc2 = st.columns(2)
-        _client_name = _bc1.text_input(T("Client name*", "Client နာမည်*"), value=_brief.get("client_name", ""), key="brief_client_name")
-        _client_contact = _bc2.text_input(T("Contact person*", "ဆက်သွယ်ရမည့်သူ*"), value=_brief.get("client_contact", ""), key="brief_client_contact")
-        _client_email = st.text_input(T("Contact email*", "ဆက်သွယ်ရန် email*"), value=_brief.get("client_email", ""), key="brief_client_email")
-        _industry = st.text_input(T("Industry*", "Industry*"), value=_brief.get("industry", ""), key="brief_industry")
+        _client_name = _bc1.text_input(T("Client name", "Client နာမည်"), value=_brief.get("client_name", ""), key="brief_client_name")
+        _client_contact = _bc2.text_input(T("Contact person", "ဆက်သွယ်ရမည့်သူ"), value=_brief.get("client_contact", ""), key="brief_client_contact")
+        _client_email = st.text_input(T("Contact email", "ဆက်သွယ်ရန် email"), value=_brief.get("client_email", ""), key="brief_client_email")
+        _industry = st.text_input(T("Industry", "Industry"), value=_brief.get("industry", ""), key="brief_industry")
         st.subheader(T("Project info", "Project info"))
         _bp1, _bp2 = st.columns(2)
         _project_code = _bp1.text_input(T("Project code (optional)", "Project code (မဖြစ်မနေ မဟုတ်)"), value=_brief.get("project_code", ""), key="brief_project_code")
-        _background = st.text_area(T("Background*", "နောက်ခံ*"), value=_brief.get("background", ""), height=100, key="brief_background")
+        _background = st.text_area(T("Background", "နောက်ခံ"), value=_brief.get("background", ""), height=100, key="brief_background")
         st.subheader(T("Objectives", "ရည်ရွယ်ချက်များ"))
         _objectives = st.text_area(T("Objectives*", "ရည်ရွယ်ချက်*"), value=_brief.get("objectives", ""), height=100, key="brief_objectives")
-        _research_questions = st.text_area(T("Research questions*", "Research question များ*"), value=_brief.get("research_questions", ""), height=100, key="brief_research_questions")
+        _research_questions = st.text_area(T("Research questions", "Research question များ"), value=_brief.get("research_questions", ""), height=100, key="brief_research_questions")
         st.subheader(T("Target audience", "ပစ်မှတ်အုပ်စု"))
         _audience = st.text_area(T("Respondents*", "မေးမယ့်သူများ*"), value=_brief.get("target_audience", ""), height=80, key="brief_target_audience")
-        _geo = st.text_input(T("Geographic coverage*", "ဒေသ*"), value=_brief.get("geographic_coverage", ""), key="brief_geographic_coverage")
+        _geo = st.text_input(T("Geographic coverage", "ဒေသ"), value=_brief.get("geographic_coverage", ""), key="brief_geographic_coverage")
         st.subheader(T("Scope", "Scope"))
-        _scope = st.text_area(T("In scope / out of scope*", "ပါတာ / မပါဘူး*"), value=_brief.get("scope", ""), height=80, key="brief_scope")
+        _scope = st.text_area(T("In scope / out of scope", "ပါတာ / မပါဘူး"), value=_brief.get("scope", ""), height=80, key="brief_scope")
         st.subheader(T("Methodology and sample size", "Methodology နဲ့ Sample size"))
         _methodology = st.text_area(T("Proposed methodology*", "အဆိုပြုတဲ့ methodology*"), value=_brief.get("methodology", ""), height=80, key="brief_methodology")
-        _sample_size = st.text_input(T("Expected sample size*", "မျှော်လင့်တဲ့ sample size*"), value=_brief.get("sample_size", ""), key="brief_sample_size")
+        _sample_size = st.text_input(T("Expected sample size", "မျှော်လင့်တဲ့ sample size"), value=_brief.get("sample_size", ""), key="brief_sample_size")
         st.subheader(T("Need & outcome", "လိုအပ်ချက် & ရလဒ်"))
-        _client_need = st.text_area(T("Need & outcome*", "လိုအပ်ချက် & ရလဒ်*"), value=_brief.get("client_need", ""), height=100, key="brief_client_need")
+        _client_need = st.text_area(T("Need & outcome", "လိုအပ်ချက် & ရလဒ်"), value=_brief.get("client_need", ""), height=100, key="brief_client_need")
         st.subheader(T("Timeline", "အချိန်ဇယား"))
         # v3.72: how-to-write caption removed per Ko Soe — no instruction text
         # in the Brief form; the dates are plain text fields (YYYY-MM-DD).
         _bt1, _bt2 = st.columns(2)
-        _start = _bt1.text_input(T("Start date*", "စမည့်ရက်*"), value=_brief.get("timeline_start", ""), key="brief_start")
-        _end = _bt2.text_input(T("End date*", "ပြီးမည့်ရက်*"), value=_brief.get("timeline_end", ""), key="brief_end")
+        _start = _bt1.text_input(T("Start date", "စမည့်ရက်"), value=_brief.get("timeline_start", ""), key="brief_start")
+        _end = _bt2.text_input(T("End date", "ပြီးမည့်ရက်"), value=_brief.get("timeline_end", ""), key="brief_end")
         st.subheader(T("Deliverables", "ထုတ်ပေးမည့်အရာများ"))
-        _delivs = st.multiselect(T("Deliverables*", "ထုတ်ပေးမည့်အရာများ*"), BRIEF_DELIVERABLES, default=[d for d in _brief.get("deliverables", []) if d in BRIEF_DELIVERABLES], key="brief_deliverables")
+        _delivs = st.multiselect(T("Deliverables", "ထုတ်ပေးမည့်အရာများ"), BRIEF_DELIVERABLES, default=[d for d in _brief.get("deliverables", []) if d in BRIEF_DELIVERABLES], key="brief_deliverables")
         st.subheader(T("Requirements and notes", "လိုအပ်ချက်များနဲ့ မှတ်စု"))
         _requirements = st.text_area(T("Client requirements (optional)", "Client လိုအပ်ချက်များ (မဖြစ်မနေ မဟုတ်)"), value=_brief.get("requirements", ""), height=80, key="brief_requirements")
         _notes = st.text_area(T("Notes (optional)", "မှတ်စု (မဖြစ်မနေ မဟုတ်)"), value=_brief.get("notes", ""), height=80, key="brief_notes")
@@ -8044,6 +8216,7 @@ elif page == "Client Brief":
                 "discussion_guide": _dg.strip(),
                 "approval": _appr,
             }
+            st.session_state.pop("brief_ai_fill_report", None)  # v3.95: fill report served its purpose
             save_brief(_data)
             _flash(T("Brief saved.", "Brief သိမ်းပြီးပြီ။"))
             st.rerun()
