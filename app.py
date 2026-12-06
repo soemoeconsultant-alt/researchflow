@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.95"
+APP_VERSION = "3.96"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -422,17 +422,65 @@ def list_drive_projects():
 
 
 def list_projects():
-    """All known projects: 'Default' first, then Drive folders + local project dirs."""
+    """All known projects: 'Default' first, then Drive folders + local project dirs.
+    v3.96: names in the local hidden list are left out (hide, not delete)."""
+    _hidden = _load_hidden_projects()
     names = ["Default"]
     for n in list_drive_projects():
-        if n not in names:
+        if n not in names and n not in _hidden:
             names.append(n)
     local_root = BASE_DIR / "projects"
     if local_root.exists():
         for d in sorted(local_root.iterdir()):
-            if d.is_dir() and d.name not in names:
+            if d.is_dir() and d.name not in names and d.name not in _hidden:
                 names.append(d.name)
     return names
+
+
+# v3.96: hide a project from the app list (NOT a delete). The project stays in
+# Drive exactly as it is and its local files stay too — only its name is
+# recorded in this local JSON file, and list_projects() leaves it out.
+# Same limit as .ui_prefs.json: on Streamlit Cloud the file lives in the
+# deployed app folder, so a redeploy/reboot resets it and a hidden project
+# may reappear in the list (harmless — hide it again). Nothing is ever
+# written to Drive for hiding. Re-creating a project with the same name
+# un-hides it (see ensure_project).
+HIDDEN_PROJECTS_PATH = BASE_DIR / ".hidden_projects.json"
+
+
+def _load_hidden_projects():
+    """Set of project names hidden from the app list (local file only)."""
+    try:
+        data = json.loads(HIDDEN_PROJECTS_PATH.read_text(encoding="utf-8"))
+        return {str(n) for n in data} if isinstance(data, list) else set()
+    except Exception:
+        return set()
+
+
+def _save_hidden_projects(names):
+    """Save the hidden set. Returns True on success."""
+    try:
+        _atomic_write_bytes(HIDDEN_PROJECTS_PATH, json.dumps(sorted(names), ensure_ascii=False).encode("utf-8"))
+        return True
+    except Exception:
+        return False
+
+
+def hide_project(name):
+    """Hide one project from the app list. Drive and local files are never
+    touched — only the name is recorded locally. Never hides 'Default'.
+    Returns (ok, message)."""
+    clean = (name or "").strip()
+    if not clean or clean == "Default":
+        return False, T("The Default project cannot be hidden.", "Default project ကို ဖျောက်လို့မရပါ။")
+    hidden = _load_hidden_projects()
+    if clean in hidden:
+        return True, T(f"'{clean}' is already hidden from the app list.", f"'{clean}' ကို app စာရင်းထဲက ဖျောက်ထားပြီးသားပါ။")
+    hidden.add(clean)
+    if not _save_hidden_projects(hidden):
+        return False, T("Could not save the hidden list — try again.", "ဖျောက်ထားတဲ့ စာရင်း မသိမ်းနိုင်ဘူး — ထပ်ကြိုးစားကြည့်ပါ။")
+    return True, T(f"'{clean}' is hidden from the app list. Its Drive files stay exactly as they are.",
+                   f"'{clean}' ကို app စာရင်းထဲက ဖျောက်ပြီးပြီ — Drive ထဲက ဖိုင်တွေ အတိုင်းပဲ ကျန်တယ်။")
 
 
 def ensure_project(name):
@@ -451,6 +499,11 @@ def ensure_project(name):
     base = BASE_DIR / "projects" / clean
     for sub in ("audio", "output", "output/merged", "analysis", "reports", "notes"):
         (base / sub).mkdir(parents=True, exist_ok=True)
+    # v3.96: re-creating a project with the same name un-hides it.
+    _hidden = _load_hidden_projects()
+    if clean in _hidden:
+        _hidden.discard(clean)
+        _save_hidden_projects(_hidden)
     return clean
 
 # --- Client Brief (v3.21, Stage 1; v3.59 Prompt 2 fields): one brief.json
@@ -7945,6 +7998,46 @@ if page == "Dashboard":
                 ):
                     st.session_state["page"] = _STAGE_HOME[_stage_no]
                     st.rerun()
+
+    # v3.96: hide a project from the app list (NOT a delete — Drive files
+    # stay exactly as they are). Two clicks: Hide, then confirm.
+    with st.expander(T("Manage projects", "Project များ စီမံခန့်ခွဲခြင်း")):
+        st.caption(T("Hide a project from this app list. Its Drive files stay exactly as they are — nothing in Drive is changed. To see it again, create a project with the same name.",
+                     "Project တစ်ခုကို app စာရင်းထဲက ဖျောက်မယ် — Drive ထဲက ဖိုင်တွေ အတိုင်းပဲ ကျန်မယ်, Drive မှာ ဘာမှ မပြင်ဘူး။ ပြန်မြင်ချင်ရင် ဒီနာမည်နဲ့ Project အသစ် ထပ်ဖွင့်ပါ။"))
+        _manageable = [p for p in _projects if p != "Default"]
+        if not _manageable:
+            st.info(T("No other projects yet.", "တခြား Project မရှိသေးပါ။"))
+        for _mp in _manageable:
+            _mc1, _mc2 = st.columns([3, 1])
+            with _mc1:
+                st.write(_mp)
+            with _mc2:
+                if st.button(T("Hide", "ဖျောက်မယ်"), key=f"proj_hide_{_mp}"):
+                    st.session_state["hide_project_target"] = _mp
+                    st.rerun()
+        _hide_target = st.session_state.get("hide_project_target")
+        if _hide_target in _manageable:
+            st.warning(T(f"Hide **{_hide_target}** from the app list? Its Drive files stay exactly as they are.",
+                         f"**{_hide_target}** ကို app စာရင်းထဲက ဖျောက်မလား — Drive ထဲက ဖိုင်တွေ အတိုင်းပဲ ကျန်မယ်။"))
+            _hc1, _hc2 = st.columns(2)
+            if _hc1.button(T("Yes, hide it", "သေချာ ဖျောက်မယ်"), key="proj_hide_confirm", type="primary"):
+                _ok, _msg = hide_project(_hide_target)
+                st.session_state.pop("hide_project_target", None)
+                if _ok:
+                    if _hide_target in st.session_state.get("project_list", []):
+                        st.session_state["project_list"].remove(_hide_target)
+                    if current_project() == _hide_target:
+                        st.session_state["active_project"] = "Default"
+                        st.session_state["drive_synced"] = False
+                        _clear_project_editor_state()
+                        _update_ui_prefs(active_project="Default")
+                    _flash(_msg)
+                else:
+                    _flash(_msg, kind="error")
+                st.rerun()
+            if _hc2.button(T("Cancel", "မဖျောက်တော့ဘူး"), key="proj_hide_cancel"):
+                st.session_state.pop("hide_project_target", None)
+                st.rerun()
 
     with st.expander(T("How it works", "ဘယ်လိုအလုပ်လုပ်လဲ။")):
         st.markdown(T(
