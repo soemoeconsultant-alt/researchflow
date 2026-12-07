@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.99"
+APP_VERSION = "4.00"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -3103,9 +3103,12 @@ def is_rate_limit_error(e):
     )
 
 
-def transcribe_audio(audio_path):
+def transcribe_audio(audio_path, mode="idi"):
     """Upload audio to Gemini and transcribe with generate_content
-    (same call as the working analysis). Returns (text, model_used)."""
+    (same call as the working analysis). Returns (text, model_used).
+    mode 'idi' (default) uses the 2-speaker template; mode 'fgd' uses the
+    FGD variant (Speakers 1-8 + [MM:SS] timestamps, moderator name
+    call-outs kept verbatim)."""
     client = get_gemini_client()
     if client is None:
         return None, "GEMINI_API_KEY not set"
@@ -3114,6 +3117,8 @@ def transcribe_audio(audio_path):
     except Exception as e:
         return None, f"Upload failed: {e}"
     prompt = PROMPT_LIBRARY["transcription"]["template"]
+    if mode == "fgd":
+        prompt = PROMPT_LIBRARY["transcription"]["variants"]["FGD (up to 8 speakers + timestamps)"]
     last_error = None
     for model in MODELS:
         try:
@@ -3234,6 +3239,24 @@ CROSS_INTERVIEW_RULES = (
 TRANSCRIPTION_TEMPLATE = (
     "Transcribe this audio in Burmese. Separate speakers clearly: "
     "Speaker 1 = Respondent, Speaker 2 = Moderator. "
+    "Do not summarize. Preserve the original spoken meaning. "
+    "Medicine, brand, and disease names in English. "
+    "Mark unclear parts as [unclear]."
+)
+
+# v4.00: FGD variant — up to 8 speakers + timestamps. The IDI template
+# above is unchanged (2 speakers). The moderator calls each speaker by an
+# abbreviated name when they speak: those call-outs are the speaker tags,
+# so the prompt keeps them verbatim.
+TRANSCRIPTION_FGD_TEMPLATE = (
+    "Transcribe this audio in Burmese. This is a focus group discussion "
+    "with up to 8 speakers. Separate speakers clearly: give each distinct "
+    "voice its own label, Speaker 1 to Speaker 8, and keep the same label "
+    "for the same voice throughout. Put a timestamp in [MM:SS] format at "
+    "the start of every speaker turn. "
+    "The moderator calls each speaker by an abbreviated name when they "
+    "speak — keep those name call-outs EXACTLY as spoken, word for word. "
+    "Never drop, clean up, or normalise them: they are the speaker tags. "
     "Do not summarize. Preserve the original spoken meaning. "
     "Medicine, brand, and disease names in English. "
     "Mark unclear parts as [unclear]."
@@ -3518,9 +3541,10 @@ PROMPT_LIBRARY = {
     "transcription": {
         "name": "1. Transcription Engine",
         "icon": "🎙️",
-        "purpose": "Turns audio into a Burmese transcript with speakers separated (Respondent / Moderator). No summary, no invention — unclear parts marked [unclear].",
-        "used_by": "Upload & Transcribe page (transcribe_audio)",
+        "purpose": "Turns audio into a Burmese transcript with speakers separated (Respondent / Moderator). No summary, no invention — unclear parts marked [unclear]. The FGD variant separates up to 8 speakers with [MM:SS] timestamps and keeps the moderator's abbreviated-name call-outs verbatim.",
+        "used_by": "Upload & Transcribe page and Batch Processing (transcribe_audio)",
         "template": TRANSCRIPTION_TEMPLATE,
+        "variants": {"FGD (up to 8 speakers + timestamps)": TRANSCRIPTION_FGD_TEMPLATE},
     },
     "planning": {
         "name": "2. Research Planning Engine",
@@ -8346,10 +8370,11 @@ def batch_add_files(drive_files, local_names):
     return added, skipped
 
 
-def batch_run_queue(queue, status_box=None):
+def batch_run_queue(queue, status_box=None, mode="fgd"):
     """Process the queue one file at a time, in order. Stops — does not
     fail — when quota runs out; the queue is saved after every file, so a
-    closed tab or a redeploy loses nothing already done. Returns a summary
+    closed tab or a redeploy loses nothing already done. mode 'fgd'
+    (default — the batch case is 2-hour FGDs) or 'idi'. Returns a summary
     dict: done_now, incomplete, missing, quota_stopped (item or None)."""
     items = queue.get("items", [])
     done_now = 0
@@ -8399,10 +8424,10 @@ def batch_run_queue(queue, status_box=None):
         if status_box is not None:
             status_box.info(T(f"Transcribing {name}… (long audio can take a few minutes)",
                               f"{name} ကို transcribe လုပ်နေတယ်… (audio ကြာရင် မိနစ်အနည်းငယ် ကြာနိုင်တယ်)"))
-        text, model = transcribe_audio(local_path)
+        text, model = transcribe_audio(local_path, mode=mode)
         if not text and "429" in str(model):
             time.sleep(_BATCH_QUOTA_SHORT_RETRY_SLEEP_S)
-            text, model = transcribe_audio(local_path)
+            text, model = transcribe_audio(local_path, mode=mode)
         if text:
             out = store_write_text("transcripts", local_path.stem + ".txt", text)
             item["status"] = "done"
@@ -10037,9 +10062,15 @@ elif page == "Upload & Transcribe":
         else:
             st.info(T("No audio file yet — upload one first.", "Audio file မရှိသေးပါ — အရင် upload လုပ်ပါ။"))
 
+    # v4.00: transcription mode — IDI (2 speakers, unchanged) or FGD
+    # (up to 8 speakers + timestamps). Persists per session via the key.
+    _transcribe_mode = st.radio(T("Transcription mode", "Transcribe ပုံစံ"),
+                                ["idi", "fgd"],
+                                format_func=lambda v: T("IDI — 2 speakers (Respondent / Moderator)", "IDI — ၂ ယောက် (ဖြေသူ / မေးသူ)") if v == "idi" else T("FGD — up to 8 speakers + timestamps", "FGD — ၈ ယောက်ထိ + နာရီမှတ်"),
+                                horizontal=True, key="transcribe_mode")
     if audio_path is not None and st.button("Transcribe"):
         with st.spinner(T("Transcribing... (long audio can take a few minutes)", "Transcribing... (audio ကြာရင် မိနစ်အနည်းငယ် ကြာနိုင်တယ်)")):
-            text, model = transcribe_audio(audio_path)
+            text, model = transcribe_audio(audio_path, mode=_transcribe_mode)
         if text:
             out_file = store_write_text("transcripts", audio_path.stem + ".txt", text)
             st.success(f"Done — model: {model}")
@@ -10172,6 +10203,13 @@ elif page == "Batch Processing":
 
     # --- 3. Run the batch ---
     st.subheader(T("3 · Run the batch", "၃ · Batch လုပ်မယ်"))
+    # v4.00: transcription mode for the batch — FGD by default (the
+    # batch case is 2-hour FGDs); IDI is one tap back. Shown here, above
+    # the queue state, so the mode is visible before the batch starts.
+    _batch_mode = st.radio(T("Transcription mode", "Transcribe ပုံစံ"),
+                           ["fgd", "idi"],
+                           format_func=lambda v: T("FGD — up to 8 speakers + timestamps", "FGD — ၈ ယောက်ထိ + နာရီမှတ်") if v == "fgd" else T("IDI — 2 speakers (Respondent / Moderator)", "IDI — ၂ ယောက် (ဖြေသူ / မေးသူ)"),
+                           horizontal=True, key="batch_transcribe_mode")
     if not _bq_items:
         st.caption(T("Add audio files first, then start the batch.",
                      "အရင် audio ထည့်ပါ၊ ပြီးမှ batch စလုပ်ပါ။"))
@@ -10184,7 +10222,7 @@ elif page == "Batch Processing":
         _resume_label = T("Resume batch", "Batch ဆက်လုပ်မယ်") if _bq_done_n else T("Start batch", "Batch စလုပ်မယ်")
         if st.button(_resume_label, key="batch_run"):
             _box = st.empty()
-            _summary = batch_run_queue(load_batch_queue(), _box)
+            _summary = batch_run_queue(load_batch_queue(), _box, mode=_batch_mode)
             if _summary["quota_stopped"]:
                 _qitem = _summary["quota_stopped"]
                 st.warning(T(f"Quota is full — batch paused at '{_qitem.get('name')}'. {batch_status_label(_qitem)}",
