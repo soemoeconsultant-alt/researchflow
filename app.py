@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.00"
+APP_VERSION = "4.01"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -8293,6 +8293,323 @@ def save_batch_queue(queue):
     return True
 
 
+# --- Persona codebook (v4.01, Step 1 of the persona analysis pipeline) ---
+# The codebook is the list of codes used to tag transcript quotes in the
+# coding step (a later version). It lives WITH the project:
+# notes/codebook.json, written by store_write_text so it is uploaded to
+# the project's Drive notes folder and pulled back by sync_from_drive —
+# it survives a redeploy/reboot, like notes/batch_queue.json (v3.97).
+# The default codebook is a starting point for the owner to review and
+# edit, not final. Codes never contain respondent quotes — definitions
+# describe what to look for; counts are computed in Python in a later
+# step, never by AI. The three 1-5 ratings are NOT codes (they are
+# numbers) and are kept as separate rating tags.
+_CODEBOOK_FILE = "codebook.json"
+_CODEBOOK_DIMENSIONS = [
+    {"id": "context", "name_en": "Context & Profile", "name_mm": "အခြေအနေ နှင့် ကိုယ်ရေးအကျဉ်း"},
+    {"id": "motivations", "name_en": "Core Motivations", "name_mm": "အဓိက လိုလားချက် နှင့် တွန်းအား"},
+    {"id": "behaviors", "name_en": "Behaviors & Habits", "name_mm": "လုပ်ကိုင်နေကျ အလေ့အထ"},
+    {"id": "pain", "name_en": "Pain Points & Barriers", "name_mm": "အခက်အခဲ နှင့် အတားအဆီး"},
+    {"id": "triggers", "name_en": "Triggers & Decision Drivers", "name_mm": "အပြောင်းအလဲ ဖြစ်စေမည့် အချက်"},
+]
+_CODEBOOK_DIM_IDS = tuple(d["id"] for d in _CODEBOOK_DIMENSIONS)
+_CODEBOOK_DIM_SHORT = {"context": "ctx", "motivations": "mot", "behaviors": "beh", "pain": "pain", "triggers": "trg"}
+# Default codes, derived from the YKKO discussion guide's 9 sections
+# mapped onto the 5 persona dimensions, plus the EVP promises as codes
+# (Card A: 4 promises; Card B: 3 values). No invented respondent quotes
+# anywhere — definitions and include/exclude describe what to look for.
+_CODEBOOK_DEFAULT_CODES = [
+    {"id": "ctx_daily_rhythm", "dimension": "context",
+     "name_en": "Daily routine & work rhythm", "name_mm": "နေ့စဉ် အလုပ်လည်ပတ်ပုံ",
+     "definition": "How a normal workday runs from start to finish — shifts, peak hours, handover and going home.",
+     "definition_mm": "ပုံမှန် အလုပ်တစ်နေ့တာ မနက်ကနေ ညအိမ်ပြန်တဲ့အထိ ဘယ်လို လည်ပတ်လဲ။",
+     "include": "Descriptions of a typical day, shift times, busy hours, daily tasks in order.",
+     "exclude": "Feelings about whether the day is good or bad (use pain/motivations); what they wish would change (use pain_magic_wand)."},
+    {"id": "ctx_role_clarity", "dimension": "context",
+     "name_en": "Role clarity & JD fit", "name_mm": "ရာထူး ရှင်းလင်းမှုနှင့် JD ကိုက်ညီမှု",
+     "definition": "What the job description says versus what the person actually does, and whether the role fits their interests.",
+     "definition_mm": "JD ထဲက တာဝန်နဲ့ လက်တွေ့လုပ်နေရတာ ကိုက်လား, ကိုယ်စိတ်ဝင်စားတဲ့ အလုပ်နဲ့ ကိုက်လား။",
+     "include": "JD tasks, extra tasks outside the JD, fit between role, department and personal interest.",
+     "exclude": "Training wishes (mot_skills_training); promotion hopes (mot_growth)."},
+    {"id": "ctx_tenure_background", "dimension": "context",
+     "name_en": "Tenure & background", "name_mm": "လုပ်သက်နှင့် နောက်ခံ",
+     "definition": "How long the person has been at YKKO and how they arrived here.",
+     "definition_mm": "YKKO မှာ လုပ်သက် ဘယ်လောက်ရှိပြီလဲ, ဘယ်လိုရောက်လာလဲ။",
+     "include": "Length of service, previous jobs, how they first came to YKKO.",
+     "exclude": "Why they chose YKKO over other offers (mot_join_attraction)."},
+    {"id": "ctx_onboarding", "dimension": "context",
+     "name_en": "Onboarding & expectation vs reality", "name_mm": "အလုပ်စဝင်ခြင်းနှင့် မျှော်လင့်ချက် vs လက်တွေ့",
+     "definition": "The first month at YKKO — what matched expectations and what was different from what they imagined.",
+     "definition_mm": "အလုပ်စဝင်တဲ့ ပထမတစ်လ — ထင်ထားတာနဲ့ တူတာက ဘာလဲ, ကွာတာက ဘာလဲ။",
+     "include": "First-week and first-month experience, surprises, what was as expected.",
+     "exclude": "Current daily routine (ctx_daily_rhythm); current pain points (pain_operational)."},
+    {"id": "ctx_culture_image", "dimension": "context",
+     "name_en": "Culture image (YKKO as a person)", "name_mm": "ယဉ်ကျေးမှု ပုံရိပ် (YKKO ကို လူအဖြစ်)",
+     "definition": "How employees picture YKKO's culture as a person — its personality, best trait, and what to improve.",
+     "definition_mm": "YKKO ကို လူတစ်ယောက်အဖြစ် မြင်ရင် ဘယ်လို စရိုက်လဲ, အားသာချက်က ဘာလဲ, ဘာပြင်စေချင်လဲ။",
+     "include": "Personification answers, best trait, area for improvement, best-day and worst-day stories about the culture.",
+     "exclude": "Specific operational problems (pain_operational); how leaders support people (beh_team_support)."},
+    {"id": "mot_join_attraction", "dimension": "motivations",
+     "name_en": "Why they joined (attraction drivers)", "name_mm": "ဘာကြောင့် ဝင်လာရခြင်း (ဆွဲဆောင်မှု)",
+     "definition": "What attracted the person to YKKO before joining — how they heard about the job, the brand image as a customer, and the key reason they chose YKKO over other offers.",
+     "definition_mm": "အလုပ်မဝင်ခင် YKKO ကို ဘာကြောင့် ရွေးခဲ့လဲ — ဘယ်ကနေ သိခဲ့လဲ, အပြင်ကနေ brand ကို ဘယ်လိုမြင်ခဲ့လဲ။",
+     "include": "How they heard about the job, brand image before joining, the deciding attraction.",
+     "exclude": "Pay and benefits as a company promise (evp_rewards); first-month experience (ctx_onboarding)."},
+    {"id": "mot_pride", "dimension": "motivations",
+     "name_en": "Pride & social recognition", "name_mm": "ဂုဏ်ယူမှုနှင့် အသိအမှတ်ပြုမှု",
+     "definition": "Feeling proud to work at YKKO and being recognised by family and friends for it.",
+     "definition_mm": "YKKO မှာ အလုပ်လုပ်ရတာ ဂုဏ်ယူမိတာ, မိသားစုနဲ့ မိတ်ဆွေတွေက အသိအမှတ်ပြုတာ။",
+     "include": "Proud moments, pride rating talk, how family and friends react.",
+     "exclude": "The company's legacy promise (evp_legacy); career growth hopes (mot_growth)."},
+    {"id": "mot_stay", "dimension": "motivations",
+     "name_en": "Why they stay (retention drivers)", "name_mm": "ဘာကြောင့် ဆက်နေခြင်း",
+     "definition": "The core reasons the person stays at YKKO until today, including things they will not give up (non-negotiables).",
+     "definition_mm": "ဒီနေ့အထိ YKKO မှာ ဆက်နေရတဲ့ အဓိကအကြောင်းရင်း, လုံးဝ အလျှော့မပေးနိုင်တဲ့ အချက်။",
+     "include": "Retention-sentence answers, non-negotiable factors, what keeps them here.",
+     "exclude": "A single moment that nearly made them leave (trg_decision_moment); push factors driving others away (pain_push_factors)."},
+    {"id": "mot_growth", "dimension": "motivations",
+     "name_en": "Career growth & promotion", "name_mm": "အလုပ်တိုးတက်မှုနှင့် ရာထူးတက်လမ်း",
+     "definition": "What career growth means to the person, their short- and long-term vision, and how open and fair the promotion and appraisal system feels.",
+     "definition_mm": "အလုပ်မှာ တိုးတက်တယ်ဆိုတာ ဘာကိုဆိုလိုလဲ, ရေတို/ရေရှည် မျှော်မှန်းချက်, ရာထူးတက်လမ်း ပွင့်လင်းပြီး မျှတလား။",
+     "include": "What growth means, 1-year and 3-5-year hopes, promotion transparency and fairness.",
+     "exclude": "The company's leadership-development promise (evp_leadership_factory); training courses (mot_skills_training)."},
+    {"id": "mot_skills_training", "dimension": "motivations",
+     "name_en": "Skills & training", "name_mm": "ကျွမ်းကျင်မှုနှင့် သင်တန်း",
+     "definition": "Useful skills gained at YKKO, training attended and how useful it was, and practical training the person still wants.",
+     "definition_mm": "YKKO မှာ ရလာတဲ့ အသုံးဝင်တဲ့ အရည်အချင်း, တက်ခဲ့တဲ့ သင်တန်း, နောက်ထပ် လိုချင်တဲ့ သင်တန်း။",
+     "include": "Transferable skills, training attended, training wanted.",
+     "exclude": "Promotion hopes (mot_growth); the leadership promise (evp_leadership_factory)."},
+    {"id": "evp_rewards", "dimension": "motivations",
+     "name_en": "EVP: Industry-Competitive Rewards", "name_mm": "EVP: ဈေးကွက်နဲ့ကိုက်ညီတဲ့ လစာနှင့် ခံစားခွင့်",
+     "definition": "Talk about YKKO's promise of fair pay and benefits matching market standards — whether real experience matches the promise.",
+     "definition_mm": "ဈေးကွက်စံနှုန်းနဲ့ ကိုက်ညီတဲ့ လစာနဲ့ ခံစားခွင့် ပေးမယ်ဆိုတဲ့ ကတိ — လက်တွေ့နဲ့ ကိုက်လား။",
+     "include": "Pay and benefits fairness versus the market, whether the promise feels true or has a gap.",
+     "exclude": "Personal reasons for joining (mot_join_attraction); general career growth (mot_growth). Use ONLY when the speaker talks about the promise itself."},
+    {"id": "evp_leadership_factory", "dimension": "motivations",
+     "name_en": "EVP: Leadership Factory", "name_mm": "EVP: ခေါင်းဆောင်ဖြစ်စေခြင်း",
+     "definition": "Talk about YKKO's promise to grow skills and bring out leadership ability — whether real experience matches the promise.",
+     "definition_mm": "ကျွမ်းကျင်မှု တိုးတက်စေပြီး ခေါင်းဆောင်နိုင်စွမ်း ဖော်ထုတ်ပေးမယ်ဆိုတဲ့ ကတိ — လက်တွေ့နဲ့ ကိုက်လား။",
+     "include": "Leadership development the company provides, whether the promise feels true or has a gap.",
+     "exclude": "Personal growth hopes (mot_growth); training courses (mot_skills_training). Use ONLY when the speaker talks about the promise itself."},
+    {"id": "evp_legacy", "dimension": "motivations",
+     "name_en": "EVP: A Trusted Legacy", "name_mm": "EVP: ဂုဏ်ယူစရာ အစဉ်အလာ",
+     "definition": "Talk about YKKO's promise of being part of a proud legacy and shaping the future — whether real experience matches the promise.",
+     "definition_mm": "ဂုဏ်ယူစရာ အစဉ်အလာရဲ့ တစ်စိတ်တစ်ပိုင်း ဖြစ်ပြီး အနာဂတ်ကို ပုံဖော်ခွင့်ရမယ်ဆိုတဲ့ ကတိ — လက်တွေ့နဲ့ ကိုက်လား။",
+     "include": "Being part of the legacy, shaping the future, whether the promise feels true or has a gap.",
+     "exclude": "Personal pride moments (mot_pride). Use ONLY when the speaker talks about the promise itself."},
+    {"id": "evp_impact", "dimension": "motivations",
+     "name_en": "EVP: Meaningful Impact", "name_mm": "EVP: အဓိပ္ပာယ်ရှိတဲ့ အလုပ်",
+     "definition": "Talk about YKKO's promise of creating meaningful work beyond one's own duties — whether real experience matches the promise.",
+     "definition_mm": "ကိုယ့်တာဝန်ထက် ကျော်ပြီး အဓိပ္ပာယ်ရှိတဲ့ အလုပ်ကို ဖန်တီးခွင့်ရမယ်ဆိုတဲ့ ကတိ — လက်တွေ့နဲ့ ကိုက်လား။",
+     "include": "Meaningful work beyond the job, whether the promise feels true or has a gap.",
+     "exclude": "Daily tasks (ctx_daily_rhythm). Use ONLY when the speaker talks about the promise itself."},
+    {"id": "beh_team_support", "dimension": "behaviors",
+     "name_en": "Team & leadership support", "name_mm": "အဖွဲ့နှင့် အထက်လူကြီး ပံ့ပိုးမှု",
+     "definition": "How the person gets help from peers and line managers when things get hard, and how freely they can speak up with ideas.",
+     "definition_mm": "အခက်အခဲ ကြုံရင် လုပ်ဖော်ကိုင်ဖက်နဲ့ အထက်လူကြီးဆီက ဘယ်လို ပံ့ပိုးမှု ရလဲ, အကြံကို ပွင့်ပွင့်လင်းလင်း တင်ပြလို့ရလား။",
+     "include": "Peer support, manager support, speaking up, psychological safety.",
+     "exclude": "Specific operational problems (pain_operational); culture image (ctx_culture_image)."},
+    {"id": "beh_media_habits", "dimension": "behaviors",
+     "name_en": "Media & job-search habits", "name_mm": "မီဒီယာ အသုံးပြုမှုနှင့် အလုပ်ရှာပုံ",
+     "definition": "Which digital platforms the person uses in free time, what content they watch, and what they look at first in a job advertisement.",
+     "definition_mm": "အားလပ်ချိန်မှာ ဘယ် platform တွေ သုံးလဲ, ဘာတွေ ကြည့်လဲ, အလုပ်ခေါ်စာမှာ ဘာကို အရင် ကြည့်လဲ။",
+     "include": "Facebook, TikTok, Viber, Telegram, LinkedIn and YouTube use; job-ad behaviour; best channel for internal updates.",
+     "exclude": "Recruitment messages they suggest (trg_ideal_persona)."},
+    {"id": "evp_own_it", "dimension": "behaviors",
+     "name_en": "EVP value: Own It", "name_mm": "EVP တန်ဖိုး: Own It",
+     "definition": "Talk about the value of owning traditions, being honest and taking responsibility — whether it is lived daily in their team or branch.",
+     "definition_mm": "အစဉ်အလာကို တန်ဖိုးထားပြီး ရိုးသားဖြောင့်မတ်စွာ တာဝန်ယူတယ်ဆိုတဲ့ တန်ဖိုး — နေ့စဉ် အသက်ဝင်လား။",
+     "include": "Responsibility, honesty, whether the value is lived or hard to practise.",
+     "exclude": "General culture image (ctx_culture_image). Use ONLY when the speaker talks about this value."},
+    {"id": "evp_be_bold", "dimension": "behaviors",
+     "name_en": "EVP value: Be Bold", "name_mm": "EVP တန်ဖိုး: Be Bold",
+     "definition": "Talk about the value of being curious, questioning routines and turning ideas into action — whether it is lived daily.",
+     "definition_mm": "သိချင်စိတ်ရှိပြီး လုပ်ရိုးလုပ်စဉ်ကို မေးခွန်းထုတ်ရဲကာ အကြံကို လက်တွေ့ ဖော်ဆောင်တယ်ဆိုတဲ့ တန်ဖိုး — နေ့စဉ် အသက်ဝင်လား။",
+     "include": "Curiosity, challenging routines, acting on ideas.",
+     "exclude": "General culture image (ctx_culture_image). Use ONLY when the speaker talks about this value."},
+    {"id": "evp_win_together", "dimension": "behaviors",
+     "name_en": "EVP value: Win Together", "name_mm": "EVP တန်ဖိုး: Win Together",
+     "definition": "Talk about the value of respecting every voice, helping each other and celebrating success together — whether it is lived daily.",
+     "definition_mm": "အသံတိုင်းကို လေးစားပြီး အချင်းချင်း ကူညီကာ အောင်မြင်မှုကို အတူတူ ဂုဏ်ပြုတယ်ဆိုတဲ့ တန်ဖိုး — နေ့စဉ် အသက်ဝင်လား။",
+     "include": "Respect, helping each other, shared success.",
+     "exclude": "Peer support in hard times (beh_team_support). Use ONLY when the speaker talks about this value."},
+    {"id": "pain_operational", "dimension": "pain",
+     "name_en": "Operational pain points", "name_mm": "လုပ်ငန်းလည်ပတ်မှု အခက်အခဲ",
+     "definition": "Day-to-day operational problems — shift schedules, peak-hour pressure and physical strain (shop and kitchen), or workload, coordination and system bottlenecks (office).",
+     "definition_mm": "နေ့စဉ် လုပ်ငန်းလည်ပတ်မှုမှာ ကြုံရတဲ့ အခက်အခဲ — shift, peak hour ဖိအား, workload, ဌာနအချင်းချင်း ချိတ်ဆက်မှု, system အတားအဆီး။",
+     "include": "Shift problems, peak pressure, workload sharing, cross-team coordination, process bottlenecks, worst-day stories.",
+     "exclude": "Reasons people leave (pain_push_factors); the one change they want most (pain_magic_wand)."},
+    {"id": "pain_push_factors", "dimension": "pain",
+     "name_en": "Push factors & why people leave", "name_mm": "ထွက်သွားစေသော အကြောင်းရင်း",
+     "definition": "Reasons colleagues left YKKO and what pushes people away — and which industries or companies they moved to.",
+     "definition_mm": "လုပ်ဖော်ကိုင်ဖက်တွေ ဘာကြောင့် ထွက်သွားလဲ, ဘယ်လို အကြောင်းရင်းတွေက တွန်းပို့လဲ, ထွက်ပြီး ဘယ်ကို ပြောင်းသွားလဲ။",
+     "include": "Push factors seen in others, where leavers went, what would push the speaker away.",
+     "exclude": "A single tipping-point moment (trg_decision_moment); the one change they want most (pain_magic_wand)."},
+    {"id": "pain_magic_wand", "dimension": "pain",
+     "name_en": "Magic Wand: the one change", "name_mm": "Magic Wand: အပြောင်းလဲချင်ဆုံး တစ်ခု",
+     "definition": "The single thing in YKKO's work system the person would change immediately if they could.",
+     "definition_mm": "YKKO ရဲ့ လုပ်ငန်းခွင်စနစ်ထဲက တစ်ခုတည်းကို ချက်ချင်းပြောင်းလဲခွင့်ရရင် ဘာကို အရင် ပြောင်းချင်လဲ။",
+     "include": "The one change named, why it matters most.",
+     "exclude": "General complaints (pain_operational); reasons people leave (pain_push_factors)."},
+    {"id": "trg_decision_moment", "dimension": "triggers",
+     "name_en": "Decision moment (tipping point)", "name_mm": "ဆုံးဖြတ်ချက် အခိုက်အတန့်",
+     "definition": "A moment the person thought about leaving — why they considered it, and what made them stay in the end.",
+     "definition_mm": "အလုပ်ထွက်ဖို့ စဉ်းစားမိတဲ့ အခိုက်အတန့် — ဘာကြောင့် စဉ်းစားမိပြီး, နောက်ဆုံး ဘာကြောင့် ပြန်ဆက်နေဖြစ်လဲ။",
+     "include": "Tipping-point moments, what stopped them leaving.",
+     "exclude": "General push factors (pain_push_factors); reasons they stay (mot_stay)."},
+    {"id": "trg_benchmark", "dimension": "triggers",
+     "name_en": "Employer benchmarking", "name_mm": "တခြား အလုပ်ရှင်များနှင့် နှိုင်းယှဉ်ခြင်း",
+     "definition": "How YKKO compares with other employers — where YKKO is better, what only YKKO offers, and where others are ahead.",
+     "definition_mm": "တခြား ကုမ္ပဏီတွေနဲ့ ယှဉ်ရင် YKKO က ဘာသာလဲ, YKKO မှာပဲ ရနိုင်တာ ဘာလဲ, တခြားက သာတာ ဘာလဲ။",
+     "include": "Competitor strengths, YKKO's unique benefits, areas to catch up, where similar jobs exist.",
+     "exclude": "The EVP promises themselves (evp_* codes)."},
+    {"id": "trg_ideal_persona", "dimension": "triggers",
+     "name_en": "Ideal employee & recruitment message", "name_mm": "အကိုက်ညီဆုံး ဝန်ထမ်းပုံရိပ်နှင့် ခေါ်ယူရေး စကား",
+     "definition": "What kind of person fits and thrives at YKKO, who would not fit, what they would tell a friend applying, and the key message and visuals recruitment should show.",
+     "definition_mm": "YKKO နဲ့ အကိုက်ညီဆုံး လူမျိုး ဘယ်လိုလဲ, ဘယ်လိုလူနဲ့ အဆင်မပြေနိုင်လဲ, သူငယ်ချင်းကို ဘာကြိုပြောမလဲ, ခေါ်ယူရေးမှာ ဘာ message ပြသင့်လဲ။",
+     "include": "Ideal employee traits, who does not fit, advice to a friend, campaign message and visuals.",
+     "exclude": "Media habits (beh_media_habits)."},
+    {"id": "trg_message_leadership", "dimension": "triggers",
+     "name_en": "Message to leadership", "name_mm": "ဦးဆောင်သူများထံ စကား",
+     "definition": "The one direct message the person would give YKKO's top management.",
+     "definition_mm": "YKKO ရဲ့ ဦးဆောင်သူများဆီကို တိုက်ရိုက် ပြောချင်တဲ့ အကြံပြုစကား တစ်ခွန်း။",
+     "include": "The direct message, what leadership should hear.",
+     "exclude": "General complaints (pain_operational); the one change (pain_magic_wand)."},
+]
+# The three 1-5 ratings from the discussion guide. These are NUMBERS, not
+# codes — they are recorded here so they are not mistaken for codes.
+# Summarise them in Python (counts and averages from recorded numbers).
+_CODEBOOK_DEFAULT_RATINGS = [
+    {"id": "rating_pride", "name_en": "Pride (1–5)", "name_mm": "ဂုဏ်ယူမှု (1–5)",
+     "definition": "How proud the person feels to be a YKKO employee, rated 1 to 5.",
+     "definition_mm": "YKKO ဝန်ထမ်းဖြစ်ရတာ ဂုဏ်ဘယ်လောက်ယူလဲ, 1 ကနေ 5 အထိ။",
+     "source": "DG Section 3"},
+    {"id": "rating_psych_safety", "name_en": "Psychological safety (1–5)", "name_mm": "ပွင့်လင်းစွာ ပြောဆိုခွင့် (1–5)",
+     "definition": "How freely the person can speak up with ideas, rated 1 to 5.",
+     "definition_mm": "အကြံဉာဏ်တွေကို ပွင့်ပွင့်လင်းလင်း တင်ပြခွင့် ဘယ်လောက်ရှိလဲ, 1 ကနေ 5 အထိ။",
+     "source": "DG Section 4"},
+    {"id": "rating_promotion", "name_en": "Promotion transparency & fairness (1–5)", "name_mm": "ရာထူးတက်လမ်း ပွင့်လင်းမှုနှင့် မျှတမှု (1–5)",
+     "definition": "How open and fair the promotion path and appraisal system feel, rated 1 to 5.",
+     "definition_mm": "ရာထူးတက်လမ်းနဲ့ စွမ်းဆောင်ရည် စစ်ဆေးမှု ပွင့်လင်းပြီး မျှတလား, 1 ကနေ 5 အထိ။",
+     "source": "DG Section 5"},
+]
+
+
+def _codebook_default():
+    """The default codebook (a fresh deep copy every time): the 5
+    dimensions, the default codes, and the rating tags."""
+    return {"version": 1,
+            "dimensions": [dict(d) for d in _CODEBOOK_DIMENSIONS],
+            "codes": [dict(c) for c in _CODEBOOK_DEFAULT_CODES],
+            "rating_tags": [dict(r) for r in _CODEBOOK_DEFAULT_RATINGS]}
+
+
+def _codebook_path():
+    return _safe_storage_path("notes", _CODEBOOK_FILE)
+
+
+def _codebook_clean(data):
+    """Validate a loaded codebook dict. Returns (cleaned, skipped):
+    cleaned is None when the data is not a codebook at all; skipped
+    counts codes dropped for a missing id, an unknown dimension, a
+    missing English name, or a duplicate id. Optional text defaults to
+    empty; extra fields are not kept."""
+    if not isinstance(data, dict):
+        return None, 0
+    codes = data.get("codes")
+    if not isinstance(codes, list):
+        return None, 0
+    kept, skipped = [], 0
+    seen = set()
+    for c in codes:
+        if not isinstance(c, dict):
+            skipped += 1
+            continue
+        _cid = str(c.get("id") or "").strip()
+        _dim = str(c.get("dimension") or "").strip()
+        _name = str(c.get("name_en") or "").strip()
+        if not _cid or _dim not in _CODEBOOK_DIM_IDS or not _name or _cid in seen:
+            skipped += 1
+            continue
+        seen.add(_cid)
+        kept.append({"id": _cid, "dimension": _dim, "name_en": _name,
+                     "name_mm": str(c.get("name_mm") or ""),
+                     "definition": str(c.get("definition") or ""),
+                     "definition_mm": str(c.get("definition_mm") or ""),
+                     "include": str(c.get("include") or ""),
+                     "exclude": str(c.get("exclude") or "")})
+    ratings = data.get("rating_tags")
+    kept_ratings = []
+    if isinstance(ratings, list):
+        for r in ratings:
+            if isinstance(r, dict) and str(r.get("id") or "").strip() and str(r.get("name_en") or "").strip():
+                kept_ratings.append({"id": str(r.get("id")).strip(), "name_en": str(r.get("name_en")).strip(),
+                                     "name_mm": str(r.get("name_mm") or ""), "definition": str(r.get("definition") or ""),
+                                     "definition_mm": str(r.get("definition_mm") or ""), "source": str(r.get("source") or "")})
+    return {"version": 1, "dimensions": [dict(d) for d in _CODEBOOK_DIMENSIONS],
+            "codes": kept, "rating_tags": kept_ratings}, skipped
+
+
+def load_codebook():
+    """(codebook, corrupt) for this project. Local file first; if it is
+    missing and Drive is on, try the Drive copy (so the codebook survives
+    a redeploy). Missing file -> the default codebook. corrupt=True only
+    when a saved file exists but cannot be read, so the UI can warn
+    instead of silently showing the default."""
+    corrupt = False
+    try:
+        data = json.loads(_codebook_path().read_text(encoding="utf-8"))
+        cleaned, _skipped = _codebook_clean(data)
+        if cleaned is not None:
+            return cleaned, False
+        corrupt = True
+    except FileNotFoundError:
+        pass
+    except Exception:
+        corrupt = True
+    if drive_available():
+        try:
+            found = _drive_find_file("notes", _CODEBOOK_FILE)
+            if found:
+                tmp = _codebook_path().with_name(f".{_CODEBOOK_FILE}.dl")
+                drive_download(found["id"], tmp)
+                data = json.loads(tmp.read_text(encoding="utf-8"))
+                tmp.unlink()
+                cleaned, _skipped = _codebook_clean(data)
+                if cleaned is not None:
+                    _atomic_write_text(_codebook_path(), json.dumps(cleaned, ensure_ascii=False, indent=1))
+                    return cleaned, False
+                corrupt = True
+        except Exception:
+            pass
+    return _codebook_default(), corrupt
+
+
+def save_codebook(data):
+    """Save the codebook locally AND to Drive (project notes folder) via
+    store_write_text, so it survives a redeploy/reboot. A failed Drive
+    upload goes into the app's retry queue; the local file is the working
+    copy either way. Never touches transcripts or audio."""
+    _stop_if_damaged(_CODEBOOK_FILE)
+    cleaned, _skipped = _codebook_clean(data)
+    if cleaned is None:
+        raise ValueError("Invalid codebook data")
+    cleaned["updated_at"] = _batch_now().isoformat(timespec="seconds")
+    return store_write_text("notes", _CODEBOOK_FILE, json.dumps(cleaned, ensure_ascii=False, indent=1))
+
+
+def _codebook_new_id(dimension, name_en, existing_ids):
+    """Stable id for a new code: dimension short code + slug of the
+    English name, made unique with a number suffix when needed."""
+    slug = re.sub(r"[^a-z0-9]+", "_", str(name_en or "").lower()).strip("_") or "code"
+    base = f"{_CODEBOOK_DIM_SHORT.get(dimension, 'code')}_{slug}"
+    _cid, _n = base, 2
+    while _cid in existing_ids:
+        _cid = f"{base}_{_n}"
+        _n += 1
+    return _cid
+
+
 def batch_queue_status(queue=None):
     """(incomplete, missing_names) — a batch is incomplete while any queued
     file still has no transcript. Projects with no queue are complete, so
@@ -10362,11 +10679,12 @@ elif page == "Data Cleansing":
     _qc_checked_n = sum(1 for _f in _qc_full_files if _qc_file_state.get(_f.name, {}).get("status") in ("Checked", "Needs correction", "Corrected"))
     _qc_needs_n = sum(1 for _f in _qc_full_files if _qc_file_state.get(_f.name, {}).get("status") == "Needs correction")
     _qc_corrected_n = sum(1 for _f in _qc_full_files if _qc_file_state.get(_f.name, {}).get("status") == "Corrected")
-    _qc_check_tab, _qc_review_tab, _qc_audit_tab, _qc_survey_tab = st.tabs([
+    _qc_check_tab, _qc_review_tab, _qc_audit_tab, _qc_survey_tab, _qc_codebook_tab = st.tabs([
         T("1 · Quality checks", "၁ · အရည်အသွေးစစ်ဆေးရန်"),
         T("2 · Review & correct", "၂ · ပြန်စစ်ပြီး ပြင်ရန်"),
         T("3 · Audit trail", "၃ · ပြင်ဆင်မှုမှတ်တမ်း"),
         T("4 · Survey data", "၄ · Survey ဒေတာ"),
+        T("5 · Codebook", "၅ · Codebook"),
     ])
 
     with _qc_check_tab:
@@ -10570,6 +10888,146 @@ elif page == "Data Cleansing":
             except Exception as _survey_qc_error:
                 st.error(T(f"Could not read this survey file: {_survey_qc_error}",
                            f"ဒီ survey ဖိုင်ကို ဖတ်မရပါ: {_survey_qc_error}"))
+
+    with _qc_codebook_tab:
+        st.subheader(T("Persona codebook", "Persona Codebook"))
+        st.caption(T("The codebook is the list of codes used to tag transcript quotes in the coding step. The default below comes from the YKKO discussion guide — it is a starting point for review, not final. Codes never contain respondent quotes. Counts are computed in Python in a later step, never by AI.",
+                     "Codebook ဆိုတာ transcript စကားတွေကို tag တပ်ဖို့ သုံးမယ့် code စာရင်းပါ။ အောက်က default က YKKO discussion guide ကနေ ထုတ်ထားတာ — ပြန်စစ်ပြီး ပြင်ဖို့ အစမှတ်ပါ, အပြီးသတ် မဟုတ်ပါ။ Code တွေထဲမှာ ဖြေဆိုသူရဲ့ စကား မပါပါ။ အရေအတွက်ကို နောက်အဆင့်မှာ Python နဲ့ တွက်မယ်, AI နဲ့ မတွက်ပါ။"))
+        _cb_data, _cb_corrupt = load_codebook()
+        if _cb_corrupt:
+            st.warning(T("The saved codebook could not be read, so the default is shown below. Saving any change will replace the unreadable file.",
+                         "သိမ်းထားတဲ့ codebook ကို ဖတ်လို့မရလို့ အောက်မှာ default ကို ပြထားပါတယ်။ တစ်ခုခု သိမ်းလိုက်ရင် ဖတ်မရတဲ့ဖိုင်ကို အစားထိုးသွားပါမယ်။"))
+        _cb_codes = _cb_data.get("codes") or []
+        _cb_ratings = _cb_data.get("rating_tags") or []
+        _cb_m1, _cb_m2, _cb_m3 = st.columns(3)
+        _cb_m1.metric(T("Codes", "Code"), len(_cb_codes))
+        _cb_m2.metric(T("Dimensions", "Dimension"), len(_CODEBOOK_DIMENSIONS))
+        _cb_m3.metric(T("Rating tags", "Rating tag"), len(_cb_ratings))
+        # --- edit form (shown when an Edit button was clicked) ---
+        _cb_edit_id = st.session_state.get("codebook_edit_id")
+        _cb_edit_code = next((c for c in _cb_codes if c.get("id") == _cb_edit_id), None) if _cb_edit_id else None
+        if _cb_edit_code is not None:
+            _cb_ekey = re.sub(r"[^\w]+", "_", str(_cb_edit_id))
+            st.markdown("**" + T(f"Edit code: {_cb_edit_code.get('name_en', '')}", f"Code ပြင်ပါ: {_cb_edit_code.get('name_en', '')}") + "**")
+            _cb_e_name_en = st.text_input(T("Name (English)", "နာမည် (English)"), value=_cb_edit_code.get("name_en", ""), key=f"cb_edit_name_en_{_cb_ekey}")
+            _cb_e_name_mm = st.text_input(T("Name (Myanmar)", "နာမည် (မြန်မာ)"), value=_cb_edit_code.get("name_mm", ""), key=f"cb_edit_name_mm_{_cb_ekey}")
+            _cb_e_def = st.text_area(T("Definition (English, plain language)", "အဓိပ္ပာယ် (English, ရိုးရိုးစကား)"), value=_cb_edit_code.get("definition", ""), key=f"cb_edit_def_{_cb_ekey}")
+            _cb_e_def_mm = st.text_area(T("Definition (Myanmar, plain language)", "အဓိပ္ပာယ် (မြန်မာ, ရိုးရိုးစကား)"), value=_cb_edit_code.get("definition_mm", ""), key=f"cb_edit_def_mm_{_cb_ekey}")
+            _cb_e_inc = st.text_area(T("Include — what to tag with this code", "Include — ဒီ code နဲ့ ဘာကို tag မလဲ"), value=_cb_edit_code.get("include", ""), key=f"cb_edit_inc_{_cb_ekey}")
+            _cb_e_exc = st.text_area(T("Exclude — what NOT to tag with this code", "Exclude — ဒီ code နဲ့ ဘာကို မတပ်ရဘူး"), value=_cb_edit_code.get("exclude", ""), key=f"cb_edit_exc_{_cb_ekey}")
+            _cb_e1, _cb_e2 = st.columns(2)
+            if _cb_e1.button(T("Save changes", "သိမ်းမယ်"), key="cb_edit_save", type="primary"):
+                if not _cb_e_name_en.strip():
+                    st.error(T("The English name cannot be empty.", "English နာမည် ဗလာမထားရပါ။"))
+                else:
+                    _cb_new = load_codebook()[0]
+                    for _c in _cb_new.get("codes") or []:
+                        if _c.get("id") == _cb_edit_id:
+                            _c["name_en"] = _cb_e_name_en.strip()
+                            _c["name_mm"] = _cb_e_name_mm.strip()
+                            _c["definition"] = _cb_e_def.strip()
+                            _c["definition_mm"] = _cb_e_def_mm.strip()
+                            _c["include"] = _cb_e_inc.strip()
+                            _c["exclude"] = _cb_e_exc.strip()
+                    save_codebook(_cb_new)
+                    st.session_state.pop("codebook_edit_id", None)
+                    _flash(T("Code saved.", "Code သိမ်းပြီးပါပြီ။"))
+                    st.rerun()
+            if _cb_e2.button(T("Cancel", "မပြင်တော့ဘူး"), key="cb_edit_cancel"):
+                st.session_state.pop("codebook_edit_id", None)
+                st.rerun()
+            st.divider()
+        # --- delete confirm (shown when a Delete button was clicked) ---
+        _cb_del_id = st.session_state.get("codebook_delete_id")
+        _cb_del_code = next((c for c in _cb_codes if c.get("id") == _cb_del_id), None) if _cb_del_id else None
+        if _cb_del_code is not None:
+            st.warning(T(f"Delete code **{_cb_del_code.get('name_en', '')}** ({_cb_del_code.get('id', '')})? It will be gone from the codebook. Quotes tagged with it in a later step will lose their code.",
+                         f"Code **{_cb_del_code.get('name_en', '')}** ({_cb_del_code.get('id', '')}) ကို ဖျက်မလား — codebook ထဲက ပျောက်သွားမယ်။ နောက်အဆင့်မှာ ဒီ code နဲ့ tag ထားတဲ့ စကားတွေ code ပျောက်သွားမယ်။"))
+            _cb_d1, _cb_d2 = st.columns(2)
+            if _cb_d1.button(T("Yes, delete it", "သေချာ ဖျက်မယ်"), key="cb_delete_confirm", type="primary"):
+                _cb_new = load_codebook()[0]
+                _cb_new["codes"] = [c for c in (_cb_new.get("codes") or []) if c.get("id") != _cb_del_id]
+                save_codebook(_cb_new)
+                st.session_state.pop("codebook_delete_id", None)
+                _flash(T("Code deleted.", "Code ဖျက်ပြီးပါပြီ။"))
+                st.rerun()
+            if _cb_d2.button(T("Cancel", "မဖျက်တော့ဘူး"), key="cb_delete_cancel"):
+                st.session_state.pop("codebook_delete_id", None)
+                st.rerun()
+        # --- reset to default (with confirm) ---
+        if st.session_state.get("codebook_reset_confirm"):
+            st.warning(T("Reset the codebook to the default? All your edits, added codes and deletions will be lost.",
+                         "Codebook ကို default အတိုင်း ပြန်ထားမလား — ပြင်ထားတာ, ထည့်ထားတာ, ဖျက်ထားတာ အကုန် ပျောက်သွားမယ်။"))
+            _cb_r1, _cb_r2 = st.columns(2)
+            if _cb_r1.button(T("Yes, reset to default", "သေချာ ပြန်ထားမယ်"), key="cb_reset_confirm", type="primary"):
+                save_codebook(_codebook_default())
+                st.session_state.pop("codebook_reset_confirm", None)
+                _flash(T("Codebook reset to default.", "Codebook ကို default အတိုင်း ပြန်ထားပြီးပါပြီ။"))
+                st.rerun()
+            if _cb_r2.button(T("Cancel", "မလုပ်တော့ဘူး"), key="cb_reset_cancel"):
+                st.session_state.pop("codebook_reset_confirm", None)
+                st.rerun()
+        elif st.button(T("Reset to default codebook", "Default codebook အတိုင်း ပြန်ထားမယ်"), key="cb_reset"):
+            st.session_state["codebook_reset_confirm"] = True
+            st.rerun()
+        # --- rating tags (numbers, not codes) ---
+        st.markdown("**" + T("Rating tags (numbers, not codes)", "Rating tag များ (ဂဏန်း, code မဟုတ်)") + "**")
+        st.caption(T("The three 1–5 ratings from the discussion guide are recorded here so they are not mistaken for codes. Summarise ratings in Python (counts and averages from the recorded numbers) — never tag quotes with them and never let AI invent them.",
+                     "Discussion guide ထဲက 1–5 rating ၃ ခုကို code နဲ့ မမှားအောင် ဒီမှာ သီးသန့်မှတ်ထားပါတယ်။ Rating တွေကို Python နဲ့ပဲ စုစည်းပါ (မှတ်ထားတဲ့ ဂဏန်းတွေကနေ အရေအတွက်နဲ့ ပျမ်းမျှ တွက်) — စကားတွေကို ဒီ tag နဲ့ မတပ်ပါနဲ့, AI ကို ဂဏန်း မဖန်တီးခိုင်းပါနဲ့။"))
+        if _cb_ratings:
+            st.dataframe(pd.DataFrame([{"ID": r.get("id", ""), "Name": r.get("name_en", ""), "နာမည်": r.get("name_mm", ""),
+                                        "Definition": r.get("definition", ""), "Source": r.get("source", "")} for r in _cb_ratings]),
+                         use_container_width=True, hide_index=True)
+        # --- codes grouped by dimension ---
+        for _dim in _CODEBOOK_DIMENSIONS:
+            _dim_codes = [c for c in _cb_codes if c.get("dimension") == _dim["id"]]
+            st.markdown(f"**{_dim['name_en']} — {_dim['name_mm']}**  ({len(_dim_codes)})")
+            for _code in _dim_codes:
+                _cid = str(_code.get("id", ""))
+                _ckey = re.sub(r"[^\w]+", "_", _cid)
+                with st.expander(f"{_code.get('name_en', '')} — {_code.get('name_mm', '')}  ·  {_cid}"):
+                    if _code.get("definition"):
+                        st.write(_code["definition"])
+                    if _code.get("definition_mm"):
+                        st.write(_code["definition_mm"])
+                    if _code.get("include"):
+                        st.markdown(f"**Include:** {_code['include']}")
+                    if _code.get("exclude"):
+                        st.markdown(f"**Exclude:** {_code['exclude']}")
+                    _cb_b1, _cb_b2 = st.columns(2)
+                    if _cb_b1.button(T("Edit", "ပြင်မယ်"), key=f"cb_edit_{_ckey}"):
+                        st.session_state["codebook_edit_id"] = _cid
+                        st.rerun()
+                    if _cb_b2.button(T("Delete", "ဖျက်မယ်"), key=f"cb_del_{_ckey}"):
+                        st.session_state["codebook_delete_id"] = _cid
+                        st.rerun()
+        # --- add a code ---
+        with st.expander(T("Add a code", "Code အသစ် ထည့်မယ်")):
+            _cb_a_dim = st.selectbox(T("Dimension", "Dimension"),
+                                     [d["id"] for d in _CODEBOOK_DIMENSIONS],
+                                     format_func=lambda _d: next(x["name_en"] + " — " + x["name_mm"] for x in _CODEBOOK_DIMENSIONS if x["id"] == _d),
+                                     key="cb_add_dim")
+            _cb_a_name_en = st.text_input(T("Name (English)", "နာမည် (English)"), key="cb_add_name_en")
+            _cb_a_name_mm = st.text_input(T("Name (Myanmar)", "နာမည် (မြန်မာ)"), key="cb_add_name_mm")
+            _cb_a_def = st.text_area(T("Definition (English, plain language)", "အဓိပ္ပာယ် (English, ရိုးရိုးစကား)"), key="cb_add_def")
+            _cb_a_def_mm = st.text_area(T("Definition (Myanmar, plain language)", "အဓိပ္ပာယ် (မြန်မာ, ရိုးရိုးစကား)"), key="cb_add_def_mm")
+            _cb_a_inc = st.text_area(T("Include — what to tag with this code", "Include — ဒီ code နဲ့ ဘာကို tag မလဲ"), key="cb_add_inc")
+            _cb_a_exc = st.text_area(T("Exclude — what NOT to tag with this code", "Exclude — ဒီ code နဲ့ ဘာကို မတပ်ရဘူး"), key="cb_add_exc")
+            if st.button(T("Add code", "Code ထည့်မယ်"), key="cb_add_save", type="primary"):
+                if not _cb_a_name_en.strip():
+                    st.error(T("The English name cannot be empty.", "English နာမည် ဗလာမထားရပါ။"))
+                else:
+                    _cb_new = load_codebook()[0]
+                    _existing = {str(c.get("id", "")) for c in (_cb_new.get("codes") or [])}
+                    _new_id = _codebook_new_id(_cb_a_dim, _cb_a_name_en.strip(), _existing)
+                    _cb_new.setdefault("codes", []).append({
+                        "id": _new_id, "dimension": _cb_a_dim,
+                        "name_en": _cb_a_name_en.strip(), "name_mm": _cb_a_name_mm.strip(),
+                        "definition": _cb_a_def.strip(), "definition_mm": _cb_a_def_mm.strip(),
+                        "include": _cb_a_inc.strip(), "exclude": _cb_a_exc.strip()})
+                    save_codebook(_cb_new)
+                    _flash(T(f"Code added: {_new_id}.", f"Code ထည့်ပြီးပါပြီ: {_new_id}။"))
+                    st.rerun()
 
 elif page == "Market Analysis":
     st.title(T("Market Analysis", "ဈေးကွက် ခွဲခြမ်းစိတ်ဖြာမှု"))
