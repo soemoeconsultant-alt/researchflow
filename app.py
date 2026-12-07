@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.96"
+APP_VERSION = "3.97"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7929,6 +7929,257 @@ REPORT_TYPES = ["Summary", "Topline report", "Full report", "Presentation",
                 "Data only", "Tabulation", "Transcripts"]
 REPORT_TYPES_BUILT = {"Summary", "Topline report", "Full report", "Presentation", "Data only", "Tabulation", "Transcripts"}
 
+# --- Batch transcription from Drive (v3.97) ---
+# Queue of audio files (from the project's Drive audio folder, or local
+# files when Drive is off) that transcribe one at a time, automatically.
+# Owner's rule: transcribe as much as quota allows, wait when quota runs
+# out, resume when quota returns, run analysis ONLY when every queued
+# transcript is done. Audio files are never moved, never deleted, never
+# renamed — Drive stays exactly as it is; only transcripts are written.
+# Queue state lives WITH the project: notes/batch_queue.json, written by
+# store_write_text so it is uploaded to the project's Drive notes folder
+# and pulled back by sync_from_drive — it survives a redeploy/reboot.
+# A Streamlit run cannot outlive the open page, so a long batch only
+# advances while this page stays open; closing the tab stops the run, but
+# every finished file is already saved and Resume picks up where it left
+# off. Quota waits are real waits (minutes), not rapid retries: on 429 the
+# file gets ONE quick retry after 60s, then a quota-wait with a growing
+# wait (15 → 30 → 60 min). The real 429 wait time is unmeasured (owner
+# saw 429 after ~5 quick calls, still 429 after 70s) — this ladder is a
+# starting point; the live check should record the actual wait.
+_BATCH_QUEUE_FILE = "batch_queue.json"
+_BATCH_AUDIO_EXTS = (".mp3", ".wav", ".m4a")
+_BATCH_QUOTA_WAITS_MIN = (15, 30, 60)  # minutes to wait, by quota-hit count
+_BATCH_BETWEEN_FILES_SLEEP_S = 60  # gentle pause between files (old batch)
+_BATCH_QUOTA_SHORT_RETRY_SLEEP_S = 60  # one quick retry before pausing
+_BATCH_MAX_FAILED_ATTEMPTS = 3
+_BATCH_INCOMPLETE_STATUSES = ("waiting", "downloading", "transcribing", "quota-wait", "failed")
+
+
+def _batch_now():
+    """Timezone-aware now (UTC); stored as ISO, shown in Asia/Rangoon."""
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _batch_queue_path():
+    return _safe_storage_path("notes", _BATCH_QUEUE_FILE)
+
+
+def _batch_new_item(drive_id, name):
+    now = _batch_now().isoformat(timespec="seconds")
+    return {"drive_id": drive_id or "", "name": name, "status": "waiting",
+            "attempts": 0, "quota_hits": 0, "quota_until": None,
+            "transcript": None, "error": "", "updated_at": now}
+
+
+def load_batch_queue():
+    """Queue state for this project. Local file first; if it is missing and
+    Drive is on, try the Drive copy (so the queue survives a redeploy)."""
+    try:
+        data = json.loads(_batch_queue_path().read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("items"), list):
+            return data
+    except Exception:
+        pass
+    if drive_available():
+        try:
+            found = _drive_find_file("notes", _BATCH_QUEUE_FILE)
+            if found:
+                tmp = _batch_queue_path().with_name(f".{_BATCH_QUEUE_FILE}.dl")
+                drive_download(found["id"], tmp)
+                data = json.loads(tmp.read_text(encoding="utf-8"))
+                tmp.unlink()
+                if isinstance(data, dict) and isinstance(data.get("items"), list):
+                    _atomic_write_text(_batch_queue_path(), json.dumps(data, ensure_ascii=False, indent=1))
+                    return data
+        except Exception:
+            pass
+    return {"version": 1, "items": []}
+
+
+def save_batch_queue(queue):
+    """Save queue state locally AND to Drive (project notes folder) via
+    store_write_text, so it survives a redeploy/reboot. A failed Drive
+    upload goes into the app's retry queue; the local file is the working
+    copy either way. Never touches audio or transcript files."""
+    queue = dict(queue or {})
+    queue["version"] = 1
+    queue["updated_at"] = _batch_now().isoformat(timespec="seconds")
+    text = json.dumps(queue, ensure_ascii=False, indent=1)
+    try:
+        store_write_text("notes", _BATCH_QUEUE_FILE, text)
+    except Exception:
+        _atomic_write_text(_batch_queue_path(), text)
+    return True
+
+
+def batch_queue_status(queue=None):
+    """(incomplete, missing_names) — a batch is incomplete while any queued
+    file still has no transcript. Projects with no queue are complete, so
+    analysis is never blocked for them."""
+    queue = queue if queue is not None else load_batch_queue()
+    missing = []
+    for it in queue.get("items", []):
+        if it.get("status") in _BATCH_INCOMPLETE_STATUSES:
+            missing.append(it.get("name", "?"))
+    return bool(missing), missing
+
+
+def batch_status_label(item):
+    """Plain-language status for one queue item (EN / MM)."""
+    status = item.get("status", "waiting")
+    if status == "done":
+        return T("Done", "ပြီးပြီ")
+    if status == "transcribing":
+        return T("Transcribing…", "Transcribe လုပ်နေတယ်…")
+    if status == "downloading":
+        return T("Downloading from Drive…", "Drive ကနေ ယူနေတယ်…")
+    if status == "quota-wait":
+        when = ""
+        try:
+            dt = datetime.datetime.fromisoformat(item.get("quota_until") or "")
+            when = dt.astimezone(ZoneInfo("Asia/Rangoon")).strftime("%H:%M")
+        except Exception:
+            when = str(item.get("quota_until") or "")
+        return T(f"Waiting for quota — next try {when}", f"quota ကုန်လို့ စောင့်နေတယ် — {when} မှ ပြန်လုပ်မယ်")
+    if status == "failed":
+        err = (item.get("error") or "")[:120]
+        return T(f"Failed: {err}", f"မအောင်မြင်ဘူး: {err}")
+    return T("Waiting", "စောင့်နေတယ်")
+
+
+def batch_drive_audio_files():
+    """Audio files in this project's Drive audio folder. [] when Drive is off
+    or the folder cannot be listed. Never moves or deletes anything."""
+    if not drive_available():
+        return []
+    try:
+        items = drive_list_files("audio")
+    except Exception:
+        return []
+    return [f for f in items
+            if f.get("mimeType") != "application/vnd.google-apps.folder"
+            and str(f.get("name", "")).lower().endswith(_BATCH_AUDIO_EXTS)]
+
+
+def batch_add_files(drive_files, local_names):
+    """Add Drive files (list of Drive file dicts) and/or local audio names to
+    the queue. Skips files already queued or already transcribed. Returns
+    (added_names, skipped_names). Audio files are never moved or deleted."""
+    queue = load_batch_queue()
+    have = {it.get("name") for it in queue.get("items", [])}
+    done_stems = {f.stem for f in get_transcript_files()}
+    added, skipped = [], []
+    for f in drive_files or []:
+        name = str(f.get("name", ""))
+        if not name or name in have or Path(name).stem in done_stems:
+            skipped.append(name)
+            continue
+        queue["items"].append(_batch_new_item(f.get("id", ""), name))
+        have.add(name)
+        added.append(name)
+    for name in local_names or []:
+        if not name or name in have or Path(name).stem in done_stems:
+            skipped.append(name)
+            continue
+        queue["items"].append(_batch_new_item("", name))
+        have.add(name)
+        added.append(name)
+    if added:
+        save_batch_queue(queue)
+    return added, skipped
+
+
+def batch_run_queue(queue, status_box=None):
+    """Process the queue one file at a time, in order. Stops — does not
+    fail — when quota runs out; the queue is saved after every file, so a
+    closed tab or a redeploy loses nothing already done. Returns a summary
+    dict: done_now, incomplete, missing, quota_stopped (item or None)."""
+    items = queue.get("items", [])
+    done_now = 0
+    stopped_quota = None
+    for item in items:
+        if item.get("status") == "done":
+            continue
+        name = item.get("name", "?")
+        if item.get("status") == "failed" and int(item.get("attempts", 0)) >= _BATCH_MAX_FAILED_ATTEMPTS:
+            continue  # failed 3 times already — leave it for a manual retry
+        if item.get("status") == "quota-wait":
+            try:
+                due = datetime.datetime.fromisoformat(item.get("quota_until") or "")
+            except Exception:
+                due = None
+            if due is not None and _batch_now() < due:
+                stopped_quota = item  # wait is not over yet — later files wait behind it
+                break
+        # --- download from Drive when the local copy is missing ---
+        local_path = AUDIO_DIR / name
+        if item.get("drive_id") and not local_path.exists():
+            item["status"] = "downloading"
+            item["updated_at"] = _batch_now().isoformat(timespec="seconds")
+            save_batch_queue(queue)
+            if status_box is not None:
+                status_box.info(T(f"Downloading {name} from Drive…", f"{name} ကို Drive ကနေ ယူနေတယ်…"))
+            try:
+                drive_download(item["drive_id"], local_path)
+            except Exception as e:
+                item["status"] = "failed"
+                item["attempts"] = int(item.get("attempts", 0)) + 1
+                item["error"] = f"Drive download failed: {str(e)[:200]}"
+                item["updated_at"] = _batch_now().isoformat(timespec="seconds")
+                save_batch_queue(queue)
+                continue
+        if not local_path.exists():
+            item["status"] = "failed"
+            item["attempts"] = int(item.get("attempts", 0)) + 1
+            item["error"] = "Audio file not found — upload it to Drive (audio folder) or the app first."
+            item["updated_at"] = _batch_now().isoformat(timespec="seconds")
+            save_batch_queue(queue)
+            continue
+        # --- transcribe (one quick retry on 429, then quota-wait) ---
+        item["status"] = "transcribing"
+        item["updated_at"] = _batch_now().isoformat(timespec="seconds")
+        save_batch_queue(queue)
+        if status_box is not None:
+            status_box.info(T(f"Transcribing {name}… (long audio can take a few minutes)",
+                              f"{name} ကို transcribe လုပ်နေတယ်… (audio ကြာရင် မိနစ်အနည်းငယ် ကြာနိုင်တယ်)"))
+        text, model = transcribe_audio(local_path)
+        if not text and "429" in str(model):
+            time.sleep(_BATCH_QUOTA_SHORT_RETRY_SLEEP_S)
+            text, model = transcribe_audio(local_path)
+        if text:
+            out = store_write_text("transcripts", local_path.stem + ".txt", text)
+            item["status"] = "done"
+            item["transcript"] = out.name
+            item["error"] = ""
+            item["updated_at"] = _batch_now().isoformat(timespec="seconds")
+            save_batch_queue(queue)
+            done_now += 1
+            _still_open, _ = batch_queue_status(queue)
+            if _still_open:  # gentle pause between files — not after the last one
+                time.sleep(_BATCH_BETWEEN_FILES_SLEEP_S)
+            continue
+        if "429" in str(model):
+            hits = int(item.get("quota_hits", 0))
+            wait_min = _BATCH_QUOTA_WAITS_MIN[min(hits, len(_BATCH_QUOTA_WAITS_MIN) - 1)]
+            item["status"] = "quota-wait"
+            item["quota_hits"] = hits + 1
+            item["quota_until"] = (_batch_now() + datetime.timedelta(minutes=wait_min)).isoformat(timespec="seconds")
+            item["error"] = str(model)[:200]
+            item["updated_at"] = _batch_now().isoformat(timespec="seconds")
+            save_batch_queue(queue)
+            stopped_quota = item
+            break
+        item["status"] = "failed"
+        item["attempts"] = int(item.get("attempts", 0)) + 1
+        item["error"] = str(model)[:200]
+        item["updated_at"] = _batch_now().isoformat(timespec="seconds")
+        save_batch_queue(queue)
+    _inc, _missing = batch_queue_status(queue)
+    return {"done_now": done_now, "incomplete": _inc, "missing": _missing,
+            "quota_stopped": stopped_quota}
+
+
 if page == "Dashboard":
     rf.render_banner(
         current_project(),
@@ -9535,51 +9786,123 @@ elif page == "Upload & Transcribe":
         else:
             st.error(f"Failed: {model}")
 elif page == "Batch Processing":
-    # v3.60 fix F2: page body restored from v3.47 (bda6fc7e); it was dropped in 127000c8.
+    # v3.97: Drive-pull batch queue. Old behaviour (button "Transcribe next
+    # 5" on local files, stop on 429, press again) is replaced by a queue
+    # that remembers everything in Drive: add Drive audio files, Start/Resume
+    # runs them one at a time, quota pauses the batch by itself, analysis
+    # waits until every queued transcript is done. Audio files are never
+    # moved or deleted; only transcripts are written.
     st.title(T("Batch Processing", "Batch လုပ်ဆောင်ခြင်း"))
+    st.caption(T("Drive audio files → transcripts, one at a time, automatically. Quota runs out → the batch waits and resumes later. Analysis runs only when every queued transcript is done.",
+                 "Drive က audio တွေ → transcript တွေ, တစ်ပွဲချင်း အလိုအလျောက်။ Quota ကုန်ရင် batch ရပ်စောင့်ပြီး နောက်မှ ဆက်လုပ်မယ်။ Queue ထဲက transcript အားလုံး ပြီးမှ analysis လုပ်လို့ရမယ်။"))
+    _bq = load_batch_queue()
+    _bq_items = _bq.get("items", [])
+    _bq_incomplete, _bq_missing = batch_queue_status(_bq)
+    _bq_done_n = sum(1 for _it in _bq_items if _it.get("status") == "done")
+    st.write(T(f"Queue: {len(_bq_items)} file(s) | Done: {_bq_done_n} | Remaining: {len(_bq_items) - _bq_done_n}",
+               f"Queue: {len(_bq_items)} file | ပြီးပြီ: {_bq_done_n} | ကျန်သေးတယ်: {len(_bq_items) - _bq_done_n}"))
 
-    audio_files = sorted(AUDIO_DIR.glob("*.mp3")) + sorted(AUDIO_DIR.glob("*.wav")) + sorted(AUDIO_DIR.glob("*.m4a"))
-    if not audio_files:
-        st.info(T("No audio file yet — upload one on the Upload & Transcribe page.", "Audio file မရှိသေးပါ — Upload & Transcribe page မှာ upload လုပ်ပါ။"))
+    # --- 1. Add audio files to the queue (Drive first; local when Drive is off) ---
+    st.subheader(T("1 · Add audio files to the queue", "၁ · Queue ထဲ audio ထည့်မယ်"))
+    _queued_names = {it.get("name") for it in _bq_items}
+    _done_stems = {f.stem for f in get_transcript_files()}
+    if drive_available():
+        _drive_audio = batch_drive_audio_files()
+        _addable = [f for f in _drive_audio
+                    if f.get("name") not in _queued_names and Path(f["name"]).stem not in _done_stems]
+        if not _drive_audio:
+            st.info(T("No audio in this project's Drive audio folder yet — upload the FGD files to Google Drive → ResearchFlow → <project> → audio, then come back.",
+                      "ဒီ project ရဲ့ Drive audio folder ထဲမှာ audio မရှိသေးဘူး — FGD ဖိုင်တွေကို Google Drive → ResearchFlow → <project> → audio ထဲ တင်ပြီးမှ ပြန်လာပါ။"))
+        else:
+            if not _addable:
+                st.caption(T("All Drive audio files are already queued or transcribed.",
+                             "Drive က audio အားလုံး queue ထဲရှိပြီးသား / transcribe ပြီးသားပါ။"))
+            _pick = st.multiselect(T("Pick audio files from Drive", "Drive ကနေ audio ရွေးပါ"),
+                                   [f["name"] for f in _addable], key="batch_drive_pick")
+            if _pick and st.button(T("Add to queue", "Queue ထဲ ထည့်မယ်"), key="batch_add_drive"):
+                _by_name = {f["name"]: f for f in _drive_audio}
+                _added, _skipped = batch_add_files([_by_name[n] for n in _pick], [])
+                if _added:
+                    st.success(T(f"Added to queue: {', '.join(_added)}", f"Queue ထဲ ထည့်ပြီးပြီ: {', '.join(_added)}"))
+                if _skipped:
+                    st.caption(T(f"Skipped (already queued or transcribed): {', '.join(_skipped)}",
+                                 f"မထည့်ဘူး (queue ထဲရှိပြီးသား / transcribe ပြီးသား): {', '.join(_skipped)}"))
+                st.rerun()
     else:
-        pending = []
-        done = []
-        for f in audio_files:
-            if (OUTPUT_DIR / (f.stem + ".txt")).exists():
-                done.append(f.name)
+        _local_audio = sorted(AUDIO_DIR.glob("*.mp3")) + sorted(AUDIO_DIR.glob("*.wav")) + sorted(AUDIO_DIR.glob("*.m4a"))
+        _addable_local = [f.name for f in _local_audio
+                          if f.name not in _queued_names and f.stem not in _done_stems]
+        if not _local_audio:
+            st.info(T("No audio file yet — upload one on the Upload & Transcribe page.",
+                      "Audio file မရှိသေးပါ — Upload & Transcribe page မှာ upload လုပ်ပါ။"))
+        else:
+            _pick_local = st.multiselect(T("Pick audio files from this app", "ဒီ app ထဲက audio ရွေးပါ"),
+                                         _addable_local, key="batch_local_pick")
+            if _pick_local and st.button(T("Add to queue", "Queue ထဲ ထည့်မယ်"), key="batch_add_local"):
+                _added, _skipped = batch_add_files([], _pick_local)
+                if _added:
+                    st.success(T(f"Added to queue: {', '.join(_added)}", f"Queue ထဲ ထည့်ပြီးပြီ: {', '.join(_added)}"))
+                if _skipped:
+                    st.caption(T(f"Skipped (already queued or transcribed): {', '.join(_skipped)}",
+                                 f"မထည့်ဘူး (queue ထဲရှိပြီးသား / transcribe ပြီးသား): {', '.join(_skipped)}"))
+                st.rerun()
+
+    # --- 2. Queue status ---
+    st.subheader(T("2 · Queue", "၂ · Queue"))
+    st.caption(T("Removing a file from the queue only removes it from the queue — the Drive audio file and any transcript stay as they are.",
+                 "Queue ထဲက ဖျက်တာက queue ထဲက ပဲ ဖျက်တာ — Drive audio ဖိုင် / transcript တွေ အတိုင်းကျန်တယ်။"))
+    if not _bq_items:
+        st.info(T("Queue is empty — add audio files above.", "Queue ဗလာဖြစ်နေတယ် — အပေါ်မှာ audio ထည့်ပါ။"))
+    else:
+        for _it in _bq_items:
+            _c1, _c2, _c3 = st.columns([4, 3, 1])
+            with _c1:
+                _tname = f" → {_it.get('transcript')}" if _it.get("transcript") else ""
+                st.write(f"- {_it.get('name', '?')}{_tname}")
+            with _c2:
+                st.write(batch_status_label(_it))
+            with _c3:
+                if _it.get("status") in ("waiting", "quota-wait", "failed"):
+                    if st.button(T("Remove", "ဖျက်မယ်"), key=f"batch_remove_{_it.get('name', '?')}"):
+                        _q2 = load_batch_queue()
+                        _q2["items"] = [x for x in _q2.get("items", []) if x.get("name") != _it.get("name")]
+                        save_batch_queue(_q2)
+                        st.rerun()
+        if _bq_done_n:
+            if st.button(T("Clear done items from the queue", "ပြီးသား file တွေ queue ထဲက ရှင်းမယ်"), key="batch_clear_done"):
+                _q3 = load_batch_queue()
+                _q3["items"] = [x for x in _q3.get("items", []) if x.get("status") != "done"]
+                save_batch_queue(_q3)
+                st.rerun()
+
+    # --- 3. Run the batch ---
+    st.subheader(T("3 · Run the batch", "၃ · Batch လုပ်မယ်"))
+    if not _bq_items:
+        st.caption(T("Add audio files first, then start the batch.",
+                     "အရင် audio ထည့်ပါ၊ ပြီးမှ batch စလုပ်ပါ။"))
+    elif not _bq_incomplete:
+        st.success(T("All queued files are transcribed — you can run analysis now.",
+                     "Queue ထဲက file အားလုံး transcript ပြီးပြီ — analysis လုပ်လို့ရပြီ။"))
+    else:
+        st.write(T(f"Still to transcribe ({len(_bq_missing)}): {', '.join(_bq_missing)}",
+                   f"Transcribe လုပ်ဖို့ ကျန်သေးတယ် ({len(_bq_missing)}): {', '.join(_bq_missing)}"))
+        _resume_label = T("Resume batch", "Batch ဆက်လုပ်မယ်") if _bq_done_n else T("Start batch", "Batch စလုပ်မယ်")
+        if st.button(_resume_label, key="batch_run"):
+            _box = st.empty()
+            _summary = batch_run_queue(load_batch_queue(), _box)
+            if _summary["quota_stopped"]:
+                _qitem = _summary["quota_stopped"]
+                st.warning(T(f"Quota is full — batch paused at '{_qitem.get('name')}'. {batch_status_label(_qitem)}",
+                             f"quota ပြည့်နေတယ် — '{_qitem.get('name')}' မှာ batch ရပ်လိုက်ပြီ။ {batch_status_label(_qitem)}"))
+            elif _summary["incomplete"]:
+                st.info(T(f"Batch stopped — still to transcribe: {', '.join(_summary['missing'])}",
+                          f"Batch ရပ်သွားပြီ — ကျန်သေးတယ်: {', '.join(_summary['missing'])}"))
             else:
-                pending.append(f.name)
-        st.write(T(f"Total: {len(audio_files)} | Done: {len(done)} | Remaining: {len(pending)}", f"စုစုပေါင်း: {len(audio_files)} | ပြီးပြီ: {len(done)} | ကျန်သေးတယ်: {len(pending)}"))
-        if pending:
-            st.write(T("Remaining files:", "ကျန်တဲ့ file တွေ:"))
-            for name in pending:
-                st.write(f"- {name}")
-        if pending and st.button(T("Transcribe next 5", "နောက် 5 ခု transcribe လုပ်မယ်")):
-            progress = st.progress(0)
-            batch = pending[:5]
-            for i, name in enumerate(batch):
-                audio_path = AUDIO_DIR / name
-                with st.spinner(f"Transcribing {name}... ({i+1}/{len(batch)})"):
-                    text, model = transcribe_audio(audio_path)
-                if text:
-                    store_write_text("transcripts", audio_path.stem + ".txt", text)
-                    st.success(f"Done — {name} ({model})")
-                else:
-                    st.error(f"Failed — {name}: {model}")
-                    if "429" in model:
-                        st.warning(T("429 — quota is full, batch stopped. Try again later.", "429 — quota ပြည့်နေတယ်, batch ရပ်လိုက်ပြီ။ နောက်မှ ပြန်လုပ်။"))
-                        break
-                progress.progress((i + 1) / len(batch))
-                if i < len(batch) - 1:
-                    time.sleep(60)
-            st.info(T("Batch done — to do the next 5, wait 15 minutes, then press the button again.", "Batch ပြီးပြီ — နောက် 5 ခု လုပ်ချင်ရင် 15 မိနစ် နားပြီးမှ ခလုတ် ပြန်နှိပ်ပါ။"))
-        elif not pending:
-            # v3.21: a done batch used to leave a near-empty page — show the
-            # processed files instead.
-            st.success(T("All audio transcribed.", "Audio အားလုံး transcript ပြီးပြီ။"))
-            st.write(T("Transcribed files:", "Transcript ပြီးတဲ့ file တွေ:"))
-            for name in done:
-                st.write(f"- {name} ✓")
+                st.success(T("Batch complete — all queued transcripts are done. You can run analysis now.",
+                             "Batch ပြီးပြီ — queue ထဲက transcript အားလုံး ပြီးပြီ။ Analysis လုပ်လို့ရပြီ။"))
+            st.rerun()
+        st.caption(T("Keep this page open while the batch runs — if it closes, reopen and press Resume; nothing already done is lost. Quota runs out → the batch pauses by itself; press Resume when the wait time has passed.",
+                     "Batch လုပ်နေတုန်း ဒီ page ကို ဖွင့်ထားပါ — ပိတ်သွားရင် ပြန်ဖွင့်ပြီး Resume နှိပ်ပါ, ပြီးသားတွေ မပျောက်ဘူး။ Quota ကုန်ရင် batch က အလိုအလျောက် ရပ်စောင့်မယ်; စောင့်ချိန် ပြည့်မှ Resume နှိပ်ပါ။"))
 elif page == "Upload & Split":
     st.title(T("Upload & Split", "Upload နဲ့ ခွဲခြင်း"))
     st.caption(T("Split a long audio (recorded on a device) into 15-minute chunks → then transcribe with Batch Processing.", "အရှည်ကြီး audio (device နဲ့ record လုပ်ထားတာ) ကို 15 မိနစ် အပိုင်းတွေ ခွဲ → ပြီးမှ Batch Processing နဲ့ transcribe လုပ်."))
@@ -9965,6 +10288,17 @@ elif page == "Market Analysis":
         st.session_state["page"] = "Data Cleansing"
         st.rerun()
     st.divider()
+    # v3.97: a batch queue that is not finished yet blocks analysis — the
+    # owner runs analysis only when every queued transcript is done.
+    # Projects with no batch queue are never blocked.
+    _batch_blocked, _batch_missing = batch_queue_status()
+    if _batch_blocked:
+        st.warning(T(
+            f"Batch transcription is not finished yet — analysis waits until every queued transcript is done. Still to transcribe: {', '.join(_batch_missing)}",
+            f"Batch transcription မပြီးသေးဘူး — queue ထဲက transcript အားလုံး ပြီးမှ analysis လုပ်မယ်။ ကျန်သေးတယ်: {', '.join(_batch_missing)}"))
+        if st.button(T("Open Batch Processing", "Batch Processing ဖွင့်မယ်"), key="analysis_open_batch"):
+            st.session_state["page"] = "Batch Processing"
+            st.rerun()
     if not full_files:
         st.warning(T("No full transcript yet — merge on the Transcripts page first.", "Full transcript မရှိသေးပါ — အရင် Transcripts page မှာ Merge လုပ်ပါ။"))
     else:
@@ -10087,7 +10421,7 @@ elif page == "Market Analysis":
         if mode == "single":
             default_idx = names.index("interview_01_full.txt") if "interview_01_full.txt" in names else 0
             selected = st.selectbox(T("Pick a transcript", "Transcript ရွေးပါ"), names, index=default_idx)
-            if st.button("Analyze"):
+            if st.button("Analyze", disabled=_batch_blocked):
                 text = file_map[selected].read_text(encoding="utf-8")
                 if use_plan and st.session_state.get("current_plan"):
                     prompt = plan_based_prompt(st.session_state["current_plan"], text, 1)
@@ -10107,7 +10441,7 @@ elif page == "Market Analysis":
                 T("Pick transcripts (about 6 at most — more takes longer)", "Transcript တွေ ရွေးပါ (အများဆုံး 6 ခု လောက်ရွေး — များလွန်းရင် ကြာမယ်)"),
                 names,
             )
-            if selected_multi and st.button("Analyze multi"):
+            if selected_multi and st.button("Analyze multi", disabled=_batch_blocked):
                 combined = ""
                 for name in selected_multi:
                     combined += f"\n\n=== {name} ===\n"
