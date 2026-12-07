@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.97"
+APP_VERSION = "3.98"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -400,7 +400,8 @@ def _drive_root_id():
 
 
 def list_drive_projects():
-    """Project folder names under the ResearchFlow root (Drive)."""
+    """Project folder names under the ResearchFlow root (Drive) that the
+    signed-in user may open (v3.98 per-user isolation)."""
     if not drive_available():
         return []
     try:
@@ -416,23 +417,26 @@ def list_drive_projects():
             token = res.get("nextPageToken")
             if not token:
                 break
-        return sorted(names)
+        return sorted(n for n in names if can_open_project(n))
     except Exception:
         return []
 
 
 def list_projects():
-    """All known projects: 'Default' first, then Drive folders + local project dirs.
-    v3.96: names in the local hidden list are left out (hide, not delete)."""
+    """Projects the signed-in user may open: 'Default' first (owner only,
+    v3.98), then Drive folders + local project dirs. v3.96: names in the
+    local hidden list are left out (hide, not delete). The personal
+    placeholder name (a user with no projects yet) is never listed."""
     _hidden = _load_hidden_projects()
-    names = ["Default"]
+    names = ["Default"] if can_open_project("Default") else []
     for n in list_drive_projects():
-        if n not in names and n not in _hidden:
+        if n not in names and n not in _hidden and not _is_placeholder_name(n):
             names.append(n)
     local_root = BASE_DIR / "projects"
     if local_root.exists():
         for d in sorted(local_root.iterdir()):
-            if d.is_dir() and d.name not in names and d.name not in _hidden:
+            if (d.is_dir() and d.name not in names and d.name not in _hidden
+                    and can_open_project(d.name) and not _is_placeholder_name(d.name)):
                 names.append(d.name)
     return names
 
@@ -483,11 +487,111 @@ def hide_project(name):
                    f"'{clean}' ကို app စာရင်းထဲက ဖျောက်ပြီးပြီ — Drive ထဲက ဖိုင်တွေ အတိုင်းပဲ ကျန်တယ်။")
 
 
+# --- v3.98: per-user project isolation (pilot scope) -------------------
+# Before this version list_drive_projects() returned EVERY project in the
+# owner's single shared Drive folder, so any allowed user saw all of his
+# client projects. Now ownership comes from the signed-in user's email
+# (Google sign-in; see current_user_email()):
+#   * folder "<tag> -- <name>" belongs to the user whose email local part
+#     sanitizes to <tag> (e.g. soemoe.consultant@gmail.com -> soemoe_consultant);
+#   * a folder with no " -- " prefix is legacy and belongs to the owner —
+#     only he sees it;
+#   * "Default" is the owner's legacy flat project — only he sees it.
+# PILOT SCOPE, stated plainly: this is prefix isolation, NOT full
+# user-owned data. Every project still lives in the owner's single shared
+# Drive folder; a user who guesses another user's folder name still cannot
+# open it (can_open_project is enforced at the selector), but the data is
+# not in the user's own Drive. The long-term answer is per-user Drive auth
+# (as in the new MVP app).
+ISOLATION_SEP = " -- "
+
+
+def _owner_tag(email):
+    """Sanitized tag from an email's local part, e.g. soemoe.consultant ->
+    soemoe_consultant. Same character set ensure_project() allows, so the
+    tag survives the project-name sanitizer. Falls back to a short hash
+    when the local part has no usable characters."""
+    local = (email or "").strip().lower().split("@", 1)[0]
+    tag = re.sub(r"[^A-Za-z0-9_]+", "_", local).strip("_")
+    if tag:
+        return tag
+    if email:
+        return "u_" + hashlib.sha1(email.strip().lower().encode("utf-8")).hexdigest()[:8]
+    return ""
+
+
+def _project_owner_tag(name):
+    """Owner tag of a folder name, or None for a legacy unprefixed name."""
+    if ISOLATION_SEP in (name or ""):
+        return name.split(ISOLATION_SEP, 1)[0].strip()
+    return None
+
+
+def _is_owner_email(email):
+    """True when this email is in secrets [access] owners."""
+    owners, _ = _allowed_emails()
+    return (email or "").strip().lower() in owners
+
+
+def _is_placeholder_name(name):
+    """True when this name is the signed-in user's personal placeholder —
+    their own tag followed by the separator with no project name yet
+    ("<tag> -- "). It is never listed as a project and never synced to
+    Drive. No real project can have this name: ensure_project() always
+    appends a non-empty name after the separator. For any other user the
+    name parses as a project owned by its tag, so it never leaks into
+    their list either."""
+    email = current_user_email()
+    return bool(email) and (name or "") == _owner_tag(email) + ISOLATION_SEP
+
+
+def _isolation_placeholder():
+    """Active-project name for a user with no projects yet: their own tag
+    plus the separator ("<tag> -- "). Only ever used when the filtered
+    project list is empty."""
+    return _owner_tag(current_user_email()) + ISOLATION_SEP
+
+
+def can_open_project(name, email=None):
+    """True when this user may open the project with this folder name.
+    Local open access (localhost, no signed-in user) is the owner running
+    locally, so it may open everything. Called with an explicit email in
+    tests; in the app it uses the signed-in user."""
+    email = (email if email is not None else current_user_email() or "").strip().lower()
+    if not email:
+        return True
+    if (name or "") == "Default":
+        return _is_owner_email(email)
+    tag = _project_owner_tag(name)
+    if tag is None:
+        return _is_owner_email(email)  # legacy unprefixed folder: owner only
+    return tag == _owner_tag(email)
+
+
+def _project_folder_exists(name):
+    """True when a Drive folder or a local dir with this exact name exists."""
+    try:
+        if drive_available() and _drive_find_folder(name, _drive_root_id()):
+            return True
+    except Exception:
+        pass
+    return (BASE_DIR / "projects" / name).is_dir()
+
+
 def ensure_project(name):
     """Create a project's folders (Drive + local). Returns the cleaned name, or None."""
     clean = re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 _\-\u1000-\u109F]+", "", (name or "").strip())).strip()
     if not clean or clean == "Default":
         return None
+    # v3.98: a genuinely new project belongs to its creator — the folder
+    # name gets the owner's tag prefix ("<tag> -- <name>"). A name that
+    # already exists as a folder is used as-is (re-create / un-hide path,
+    # v3.96), never re-prefixed; the New Project page refuses to open it
+    # when this user cannot open it (see can_open_project).
+    if not _project_folder_exists(clean):
+        _tag = _owner_tag(current_user_email())
+        if _tag and not clean.startswith(_tag + ISOLATION_SEP):
+            clean = f"{_tag}{ISOLATION_SEP}{clean}"
     if drive_available():
         try:
             root = _drive_root_id()
@@ -499,11 +603,14 @@ def ensure_project(name):
     base = BASE_DIR / "projects" / clean
     for sub in ("audio", "output", "output/merged", "analysis", "reports", "notes"):
         (base / sub).mkdir(parents=True, exist_ok=True)
-    # v3.96: re-creating a project with the same name un-hides it.
-    _hidden = _load_hidden_projects()
-    if clean in _hidden:
-        _hidden.discard(clean)
-        _save_hidden_projects(_hidden)
+    # v3.96: re-creating a project with the same name un-hides it — but
+    # only when this user can open it, so one user cannot un-hide
+    # another user's project.
+    if can_open_project(clean):
+        _hidden = _load_hidden_projects()
+        if clean in _hidden:
+            _hidden.discard(clean)
+            _save_hidden_projects(_hidden)
     return clean
 
 # --- Client Brief (v3.21, Stage 1; v3.59 Prompt 2 fields): one brief.json
@@ -1776,8 +1883,7 @@ def current_user_email():
 
 
 def current_user_is_owner():
-    owners, _ = _allowed_emails()
-    return current_user_email() in owners
+    return _is_owner_email(current_user_email())
 
 
 def _is_local_request():
@@ -7358,12 +7464,26 @@ if "project_list" not in st.session_state:
     st.session_state["project_list"] = list_projects()
 projects = st.session_state["project_list"]
 current = st.session_state.get("active_project", "Default")
-if current not in projects and st.session_state.pop("_active_from_prefs", None):
+if not can_open_project(current):
+    # v3.98: the persisted/selected project is not this user's — refuse it
+    # plainly (even when the name came from persisted prefs or a guessed
+    # link) and fall back to the first project they can open. With none
+    # yet, use their personal placeholder (never listed, never synced).
+    _denied = current
+    st.session_state.pop("_active_from_prefs", None)
+    current = projects[0] if projects else _isolation_placeholder()
+    st.session_state["active_project"] = current
+    st.session_state["drive_synced"] = False
+    _clear_project_editor_state()
+    _update_ui_prefs(active_project=current)
+    _flash(T(f"You do not have access to project '{_denied}'.",
+             f"Project '{_denied}' ကို အသုံးပြုခွင့် မရှိပါ။"), kind="warning")
+elif current not in projects and st.session_state.pop("_active_from_prefs", None):
     # v3.29: the persisted project no longer exists — fall back to Default
     # instead of opening a project with no folder.
-    current = "Default"
-    st.session_state["active_project"] = "Default"
-if current not in projects:
+    current = "Default" if can_open_project("Default") else (projects[0] if projects else _isolation_placeholder())
+    st.session_state["active_project"] = current
+if current not in projects and can_open_project(current):
     projects = [current] + projects
 # Design copy: the project picker sits in the top bar (rf.render_topbar) instead
 # of the sidebar. The switch itself (the block right below) is unchanged.
@@ -7833,7 +7953,8 @@ def recent_activity(limit=5):
 
 
 # Drive is the source of truth: sync once per session, then pages work on local files.
-if DRIVE_MODE and not st.session_state.get("drive_synced"):
+# v3.98: never sync the personal placeholder — it has no Drive folder.
+if DRIVE_MODE and not st.session_state.get("drive_synced") and not _is_placeholder_name(current_project()):
     with st.spinner(T("Syncing with Google Drive...", "Google Drive နဲ့ sync လုပ်နေပါတယ်...")):
         sync_from_drive()
         retry_sync_queue()
@@ -7852,6 +7973,15 @@ if st.session_state.get("_flash_msg"):
         st.info(_fm_text)
     else:
         st.success(_fm_text)
+
+# v3.98: a signed-in user with no projects yet — point them at New Project
+# once per session. The banner stays until they create their first project.
+if not st.session_state.get("project_list"):
+    st.info(T("You have no projects yet. Create your first project to begin — it will be visible only to you.",
+              "Project မရှိသေးပါ။ ပထမဆုံး Project တစ်ခု ဖွင့်ပါ — အဲဒါကို သင်တစ်ယောက်တည်းပဲ မြင်ရမယ်။"))
+    if not st.session_state.pop("_sent_to_new_project", None):
+        st.session_state["page"] = "New Project"
+        st.session_state["_sent_to_new_project"] = True
 
 # v3.60 fix F5: name any damaged data file of this project on every page.
 _dmg_files = _damaged_notes_files()
@@ -8390,7 +8520,12 @@ elif page == "New Project":
     _np_c1, _np_c2 = st.columns(2)
     if _np_c1.button(T("Create project", "Project ဖွင့်"), key="np_create", type="primary"):
         _created = ensure_project(_np_name)
-        if _created:
+        if _created and not can_open_project(_created):
+            # v3.98: the typed name already exists as someone else's project
+            # (legacy or another user's) — refuse plainly, do not open it.
+            st.warning(T(f"A project named '{_created}' already exists and belongs to someone else. Please choose a different name.",
+                         f"'{_created}' ဆိုတဲ့ Project က ရှိနှင့်ပြီးပြီး တခြားသူရဲ့ Project ဖြစ်နေပါတယ် — နာမည် အသစ် ရွေးပါ။"))
+        elif _created:
             st.session_state["active_project"] = _created
             if _created not in st.session_state["project_list"]:
                 st.session_state["project_list"].append(_created)
