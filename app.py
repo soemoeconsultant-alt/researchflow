@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "3.98"
+APP_VERSION = "3.99"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -2578,6 +2578,132 @@ def _delete_orphan_file(dir_key, name):
             return True
     except Exception:
         return False
+    return False
+
+
+# --- v3.99: per-file delete (REAL delete, one file at a time) ---
+# The owner's workshop rule: when the work is done it is saved to Drive or
+# downloaded first, then the working file can be removed from the app. This
+# is NOT the v3.96 hide (hide tucks a project away, Drive untouched). A
+# per-file delete removes the file from the project for real: local copy
+# AND its Drive project copy, so sync never brings it back. One file at a
+# time, only after the owner confirms that file — never bulk, never
+# automatic. Copies the owner saved outside the project folder (a
+# finished-work Drive folder, a download) are never touched.
+# The Drive copy is TRASHED (recoverable in Drive trash), never
+# permanently deleted — the Drive API trash call also works for files the
+# service account does not own, which a permanent delete does not. The
+# confirm warning says the file leaves the project; the trash safety net
+# is documented here, not hidden.
+_DELETE_FILE_TARGET_KEY = "del_file_target"
+
+
+def _drive_trash_file(folder_name, name):
+    """Move one file in a Drive project folder to Drive trash (recoverable).
+    Returns True when the Drive copy is gone (or was never there). Raises on
+    Drive errors so the caller can keep the local file and report failure."""
+    svc = _drive_service()
+    if svc is None:
+        raise RuntimeError("Drive is not available")
+    found = _drive_find_file(folder_name, name)
+    if not found:
+        return True
+    svc.files().update(fileId=found["id"], body={"trashed": True}, fields="id").execute()
+    return True
+
+
+def _drop_sync_queue_entry(dir_key, name):
+    """Remove pending upload retries for one file, so a deleted file is
+    never re-uploaded by the retry queue. (retry_sync_queue also drops
+    entries whose local file is gone; this is the explicit cleanup.)"""
+    items = _load_sync_queue()
+    project = st.session_state.get("active_project", "Default")
+    kept = [i for i in items
+            if not (i.get("project", "Default") == project
+                    and i.get("dir_key") == dir_key and i.get("name") == name)]
+    if len(kept) != len(items):
+        _save_sync_queue(kept)
+
+
+def _drop_batch_queue_items(name):
+    """Remove batch queue items for one audio file, so deleting its audio
+    never leaves the queue pointing at a file that is gone. The queue item
+    is dropped; the transcript (a separate file) is untouched."""
+    try:
+        queue = load_batch_queue()
+    except Exception:
+        return
+    items = queue.get("items", [])
+    kept = [it for it in items if it.get("name") != name]
+    if len(kept) != len(items):
+        queue["items"] = kept
+        try:
+            save_batch_queue(queue)
+        except Exception:
+            pass
+
+
+def _delete_project_file(dir_key, name):
+    """Delete ONE project file for real: local copy AND its Drive project
+    copy, so it stays deleted (sync never brings it back). Returns
+    (ok, message). Fail-safe: if the Drive copy cannot be trashed, the
+    local file is kept and the delete is reported as failed — nothing
+    half-deleted. With no Drive configured (local-only mode) the local
+    delete alone is complete."""
+    try:
+        path = _safe_storage_path(dir_key, name)
+    except Exception as e:
+        return False, T(f"Cannot delete {name}: {e}", f"{name} ကို ဖျက်လို့မရဘူး: {e}")
+    if drive_available():
+        try:
+            _drive_trash_file(DIR_TO_DRIVE[dir_key], name)
+        except Exception as e:
+            return False, T(f"Could not remove the Drive copy of {name} — nothing was deleted: {e}",
+                            f"{name} ရဲ့ Drive မိတ္တူကို ဖယ်လို့မရဘူး — ဘာမှ မဖျက်လိုက်ဘူး: {e}")
+    try:
+        if path.exists():
+            path.unlink()
+    except Exception as e:
+        return False, T(f"Could not remove the local copy of {name}: {e}",
+                        f"{name} ရဲ့ local မိတ္တူကို ဖယ်လို့မရဘူး: {e}")
+    try:
+        _drop_sync_queue_entry(dir_key, name)
+    except Exception:
+        pass
+    return True, T(f"Deleted {name} from this project.", f"{name} ကို ဒီ project ကနေ ဖျက်ပြီးပြီ။")
+
+
+def _render_delete_file_confirm(page_tag):
+    """Confirm area for a pending per-file delete on this page. Renders
+    nothing unless the pending target belongs to this page. The confirm
+    states the owner's rule: save to Drive / download first — otherwise
+    the file is gone everywhere. Delete happens only on the explicit
+    confirm click; Cancel writes nothing."""
+    _t = st.session_state.get(_DELETE_FILE_TARGET_KEY) or {}
+    if not isinstance(_t, dict) or _t.get("page") != page_tag:
+        return False
+    _dk, _name = _t.get("dir_key"), _t.get("name")
+    if not _dk or not _name:
+        st.session_state.pop(_DELETE_FILE_TARGET_KEY, None)
+        return False
+    st.warning(T(f"Delete **{_name}** from this project? If you have not saved it to Drive or downloaded it first, this file will be gone everywhere.",
+                 f"**{_name}** ကို ဒီ project ကနေ ဖျက်မလား — Drive မှာ သိမ်းပြီးပြီလား / download လုပ်ပြီးပြီလား — ဖျက်ရင် ဒီဖိုင် ဘယ်နေရာမှ မကျန်ဘူး။"))
+    _dc1, _dc2 = st.columns(2)
+    if _dc1.button(T("Yes, delete it", "သေချာ ဖျက်မယ်"), key=f"del_file_confirm_{page_tag}", type="primary"):
+        _ok, _msg = _delete_project_file(_dk, _name)
+        if _ok and _dk == "audio":
+            try:
+                _drop_batch_queue_items(_name)
+            except Exception:
+                pass
+        st.session_state.pop(_DELETE_FILE_TARGET_KEY, None)
+        _flash(_msg, kind="success" if _ok else "error")
+        st.rerun()
+        return True
+    if _dc2.button(T("Cancel", "မဖျက်တော့ဘူး"), key=f"del_file_cancel_{page_tag}"):
+        st.session_state.pop(_DELETE_FILE_TARGET_KEY, None)
+        st.rerun()
+        return True
     return False
 
 
@@ -9920,6 +10046,23 @@ elif page == "Upload & Transcribe":
             st.caption(T(f"Saved: {out_file.name} — you can reopen it on the Transcripts page.", f"Saved: {out_file.name} — Transcripts page မှာ ပြန်ဖွင့်လို့ရတယ်။"))
         else:
             st.error(f"Failed: {model}")
+
+    # v3.99: per-file delete for audio, one at a time — same rule as
+    # transcripts: confirm first, save to Drive / download first.
+    st.divider()
+    st.subheader(T("Audio files in this project", "ဒီ project ထဲက audio ဖိုင်များ"))
+    _del_audio_files = sorted(AUDIO_DIR.glob("*.mp3")) + sorted(AUDIO_DIR.glob("*.wav")) + sorted(AUDIO_DIR.glob("*.m4a"))
+    if not _del_audio_files:
+        st.caption(T("No audio files yet.", "Audio ဖိုင် မရှိသေးပါ။"))
+    for _af in _del_audio_files:
+        _ac1, _ac2 = st.columns([4, 1])
+        with _ac1:
+            st.write(_af.name)
+        with _ac2:
+            if st.button(T("Delete", "ဖျက်မယ်"), key=f"del_file_Upload_audio_{re.sub(r'[^\w]+', '_', _af.name)}"):
+                st.session_state[_DELETE_FILE_TARGET_KEY] = {"page": "Upload", "dir_key": "audio", "name": _af.name}
+                st.rerun()
+    _render_delete_file_confirm("Upload")
 elif page == "Batch Processing":
     # v3.97: Drive-pull batch queue. Old behaviour (button "Transcribe next
     # 5" on local files, stop on 429, press again) is replaced by a queue
@@ -9963,6 +10106,21 @@ elif page == "Batch Processing":
                     st.caption(T(f"Skipped (already queued or transcribed): {', '.join(_skipped)}",
                                  f"မထည့်ဘူး (queue ထဲရှိပြီးသား / transcribe ပြီးသား): {', '.join(_skipped)}"))
                 st.rerun()
+            # v3.99: per-file delete for Drive audio, one at a time — same
+            # rule as transcripts: confirm first, save to Drive / download
+            # first. Deleting an audio file also drops it from the queue.
+            st.divider()
+            st.caption(T("Drive audio files in this project — delete one at a time from here.",
+                         "ဒီ project ရဲ့ Drive audio ဖိုင်များ — ဒီမှာ တစ်ခု ချင်း ဖျက်လို့ရတယ်။"))
+            for _df in _drive_audio:
+                _dc1, _dc2 = st.columns([4, 1])
+                with _dc1:
+                    st.write(_df.get("name", "?"))
+                with _dc2:
+                    _dname = str(_df.get("name", ""))
+                    if st.button(T("Delete", "ဖျက်မယ်"), key=f"del_file_Batch_audio_{re.sub(r'[^\w]+', '_', _dname)}"):
+                        st.session_state[_DELETE_FILE_TARGET_KEY] = {"page": "Batch", "dir_key": "audio", "name": _dname}
+                        st.rerun()
     else:
         _local_audio = sorted(AUDIO_DIR.glob("*.mp3")) + sorted(AUDIO_DIR.glob("*.wav")) + sorted(AUDIO_DIR.glob("*.m4a"))
         _addable_local = [f.name for f in _local_audio
@@ -9981,6 +10139,8 @@ elif page == "Batch Processing":
                     st.caption(T(f"Skipped (already queued or transcribed): {', '.join(_skipped)}",
                                  f"မထည့်ဘူး (queue ထဲရှိပြီးသား / transcribe ပြီးသား): {', '.join(_skipped)}"))
                 st.rerun()
+
+    _render_delete_file_confirm("Batch")
 
     # --- 2. Queue status ---
     st.subheader(T("2 · Queue", "၂ · Queue"))
@@ -10127,6 +10287,9 @@ elif page == "Transcripts":
         for file in merged_files:
             with st.expander(file.name):
                 st.text(file.read_text(encoding="utf-8"))
+                if st.button(T("Delete this file", "ဒီဖိုင် ဖျက်မယ်"), key=f"del_file_Transcripts_merged_{re.sub(r'[^\w]+', '_', file.name)}"):
+                    st.session_state[_DELETE_FILE_TARGET_KEY] = {"page": "Transcripts", "dir_key": "merged", "name": file.name}
+                    st.rerun()
     else:
         # v3.21: the old text told the user to press a Merge button that does
         # not exist when there are no multi-chunk groups — say which case it is.
@@ -10143,8 +10306,13 @@ elif page == "Transcripts":
         for file in files:
             with st.expander(file.name):
                 st.text(file.read_text(encoding="utf-8"))
+                if st.button(T("Delete this file", "ဒီဖိုင် ဖျက်မယ်"), key=f"del_file_Transcripts_transcripts_{re.sub(r'[^\w]+', '_', file.name)}"):
+                    st.session_state[_DELETE_FILE_TARGET_KEY] = {"page": "Transcripts", "dir_key": "transcripts", "name": file.name}
+                    st.rerun()
     else:
         st.warning(T("No transcript file found yet.", "Transcript ဖိုင် မတွေ့ရှိသေးပါ။"))
+
+    _render_delete_file_confirm("Transcripts")
 
 elif page == "Data Cleansing":
     st.title(T("Data Cleansing", "ဒေတာ သန့်စင်ခြင်း"))
