@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.01"
+APP_VERSION = "4.02"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -8126,10 +8126,13 @@ if st.session_state.get("_flash_msg"):
 
 # v3.98: a signed-in user with no projects yet — point them at New Project
 # once per session. The banner stays until they create their first project.
+# v4.02: read the flag with .get(), never .pop() — pop consumed it on the
+# next rerun, so the redirect fired again on every other run and bounced
+# a new user back to New Project whenever they navigated away.
 if not st.session_state.get("project_list"):
     st.info(T("You have no projects yet. Create your first project to begin — it will be visible only to you.",
               "Project မရှိသေးပါ။ ပထမဆုံး Project တစ်ခု ဖွင့်ပါ — အဲဒါကို သင်တစ်ယောက်တည်းပဲ မြင်ရမယ်။"))
-    if not st.session_state.pop("_sent_to_new_project", None):
+    if not st.session_state.get("_sent_to_new_project"):
         st.session_state["page"] = "New Project"
         st.session_state["_sent_to_new_project"] = True
 
