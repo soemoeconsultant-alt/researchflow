@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.07"
+APP_VERSION = "4.08"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -8071,14 +8071,17 @@ STAGES = [
     ("4 · Transcripts & Cleansing", "Data Cleansing"),
     ("5 · Analysis & Reports", "Market Analysis"),
 ]
+# v4.08 (Phase 1 of the 3-stage redesign): 5 stages -> 3. Page ids are
+# UNCHANGED (saved data + navigation use them); only the grouping changed.
+# "Presentation" keeps its id (old links still resolve) but is out of the
+# menu — its route redirects to Reports (3.5).
 PAGE_STAGE = {
     "Client Brief": 1, "Proposal & Quotation": 1,
-    "Research Design": 2,
-    "Fieldworks": 3,
-    "Upload & Transcribe": 4, "Batch Processing": 4, "Upload & Split": 4,
-    "Transcripts": 4, "Data Cleansing": 4,
-    "Market Analysis": 5, "Quantitative Analysis": 5, "Reports": 5, "Report Editor": 5,
-    "Presentation": 5, "Insights": 5,
+    "Research Design": 2, "Fieldworks": 2,
+    "Upload & Transcribe": 3, "Batch Processing": 3, "Upload & Split": 3,
+    "Transcripts": 3, "Data Cleansing": 3,
+    "Market Analysis": 3, "Quantitative Analysis": 3, "Reports": 3, "Report Editor": 3,
+    "Presentation": 3, "Insights": 3,
 }
 
 if "page" not in st.session_state:
@@ -8186,7 +8189,7 @@ _PAGE_ORDER = [
     "Upload & Transcribe", "Batch Processing", "Upload & Split",
     "Transcripts", "Data Cleansing",
     "Market Analysis", "Quantitative Analysis", "Reports", "Report Editor",
-    "Presentation", "Insights", "Prompt Library",
+    "Insights", "Prompt Library",
 ]
 
 _PAGE_MM = {
@@ -8209,6 +8212,8 @@ _STAGE_MM = {
     # v3.63 dashboard mockup stage names (display only; page ids unchanged).
     "Brief & Proposal": "Brief နဲ့ Proposal", "Fieldwork": "ကွင်းဆင်းလုပ်ငန်း",
     "Transcripts & Cleansing": "Transcript နဲ့ ဒေတာ သန့်စင်ခြင်း",
+    # v4.08: the 3 new stage names (display only; page ids unchanged).
+    "Brief": "Brief", "Analysis + Report": "ခွဲခြမ်းစိတ်ဖြာမှုနဲ့ Report",
 }
 
 
@@ -8227,17 +8232,19 @@ def _sl(label):
     return f"{num} · {T(nm, _STAGE_MM.get(nm))}"
 
 
-# v3.23 nav: the sidebar is Dashboard + 5 stage entries + Prompt Library.
+# v3.23 nav: the sidebar is Dashboard + 3 stage entries + Prompt Library.
 # The old pages are kept (same internal page ids, same code); each stage groups
 # them into sections / steps shown at the top of the stage page.
-_STAGE_NAME_EN = {1: "Brief & Proposal", 2: "Research Design", 3: "Fieldwork",
-                  4: "Transcripts & Cleansing", 5: "Analysis & Reports"}
+# v4.08 (Phase 1): 5 stages -> 3. Names match the owner's 3-stage mockup.
+_STAGE_NAME_EN = {1: "Brief", 2: "Fieldwork", 3: "Analysis + Report"}
 # v3.66: sidebar-only short labels — the icon + number already say which stage
 # it is, so one short word is enough (same word in EN and MM; the app already
 # shows English words in MM mode). Full names stay on page headers, the
 # tracker and the Dashboard. Long stage/page names wrapped and got cut in the
 # 224px sidebar, e.g. "Transcripts & Cleansing" and "Transcript နဲ့ ဒေတာ သန့်စင်ခြင်း".
-_STAGE_SHORT = {1: "Brief", 2: "Design", 3: "Fieldwork", 4: "Transcripts", 5: "Reports"}
+# v4.08: stage 3 keeps its full mockup name "Analysis + Report" (not one
+# word) — the name must match the owner's mockup; the button wraps if needed.
+_STAGE_SHORT = {1: "Brief", 2: "Fieldwork", 3: "Analysis + Report"}
 _PAGE_SHORT = {
     "Proposal & Quotation": "Proposal", "Upload & Transcribe": "Upload",
     "Batch Processing": "Batch", "Upload & Split": "Split",
@@ -8245,50 +8252,67 @@ _PAGE_SHORT = {
     "Market Analysis": "Qualitative", "Report Editor": "Editor",
 }
 # v3.63: short "Go to ..." destination per stage for the Dashboard next-step
-# button (mockup: "Go to Transcripts" at Stage 4). Page ids in _STAGE_HOME
-# below are unchanged — only these display labels changed.
-_NEXT_STEP_GO = {1: "Client Brief", 2: "Research Design", 3: "Fieldwork",
-                4: "Transcripts", 5: "Market Analysis"}
+# button. Page ids in _STAGE_HOME below are unchanged — only these display
+# labels changed. v4.08: destinations are the stage home pages.
+_NEXT_STEP_GO = {1: "Client Brief", 2: "Research Design", 3: "Upload & Transcribe"}
 # v3.86: the same destinations in Myanmar, through the existing name maps.
 _NEXT_STEP_GO_MM = {_n: _PAGE_MM.get(_d) or _STAGE_MM.get(_d) or _d for _n, _d in _NEXT_STEP_GO.items()}
 # v3.86: sidebar stage labels in the Myanmar view — one short word each so the
 # row still fits the 224px sidebar on one line; Brief / Transcript / Report
-# stay English, as everywhere else in the MM view.
-_STAGE_SHORT_MM = {1: "Brief", 2: "ဒီဇိုင်း", 3: "ကွင်းဆင်း", 4: "Transcript", 5: "Report"}
-_STAGE_HOME = {1: "Client Brief", 2: "Research Design", 3: "Fieldworks",
-               4: "Upload & Transcribe", 5: "Market Analysis"}
-# stage -> [(section EN, section MM, [(page id, step EN, step MM), ...]), ...]
-# A stage that is not listed here has one page and no section bar.
+# stay English, as everywhere else in the MM view. v4.08: 3 stages; stage 3
+# keeps the full mockup name "Analysis + Report".
+_STAGE_SHORT_MM = {1: "Brief", 2: "ကွင်းဆင်း", 3: "Analysis + Report"}
+_STAGE_HOME = {1: "Client Brief", 2: "Research Design", 3: "Upload & Transcribe"}
+# stage -> [(sub-step EN, sub-step MM, [(page id, step EN, step MM), ...]), ...]
+# v4.08 (Phase 1): the 10 sub-steps of the 3-stage redesign (script §2).
+# Order correction (review of the script): Coding (3.3) comes BEFORE Analysis
+# (3.4) — the script listed them the other way round; code first, then analyse
+# (persona methodology + the owner's own mockup: Coding 3, Analysis 4).
+# Two sub-steps share a page until tab deep-linking lands (Phase 3/4):
+# 2.3 shares Research Design (DG tab) + Fieldworks (Survey tab); 3.3 shares
+# Data Cleansing (tab 5 · Codebook). _rf_stage_pages lists each page once.
 _STAGE_SECTIONS = {
     1: [
-        ("Project setup", "Project ပြင်ဆင်ခြင်း", [
+        ("1.1 Client Brief", "1.1 Client Brief", [
             ("Client Brief", "Client Brief", "Client Brief"),
+        ]),
+        ("1.2 Proposal", "1.2 Proposal", [
             ("Proposal & Quotation", "Proposal & Quotation", "Proposal နဲ့ Quotation"),
         ]),
     ],
-    4: [
-        ("Data Preparation", "ဒေတာ ပြင်ဆင်ခြင်း", [
+    2: [
+        ("2.1 Screener", "2.1 Screener", [
+            ("Research Design", "Screener", "Screener"),
+        ]),
+        ("2.2 Recruitment Form", "2.2 Recruitment Form", [
+            ("Fieldworks", "Recruitment Form", "Recruitment Form"),
+        ]),
+        ("2.3 Survey / Discussion Guide", "2.3 Survey / Discussion Guide", [
+            ("Research Design", "Discussion Guide", "Discussion Guide"),
+            ("Fieldworks", "Survey data", "Survey ဒေတာ"),
+        ]),
+    ],
+    3: [
+        ("3.1 Transcript", "3.1 Transcript", [
             ("Upload & Transcribe", "Upload & Transcribe", "Upload နဲ့ Transcript"),
             ("Batch Processing", "Batch", "Batch"),
             ("Upload & Split", "Split", "ခွဲခြင်း"),
             ("Transcripts", "Transcripts & Merge", "Transcript နဲ့ Merge"),
         ]),
-        ("Quality Control", "Quality Control", [
-            ("Data Cleansing", "Quality Control", "Quality Control"),
+        ("3.2 Data cleansing", "3.2 Data cleansing", [
+            ("Data Cleansing", "Data cleansing", "ဒေတာ သန့်စင်ခြင်း"),
         ]),
-    ],
-    5: [
-        ("Analysis", "ခွဲခြမ်းစိတ်ဖြာမှု", [
+        ("3.3 Coding", "3.3 Coding", [
+            ("Data Cleansing", "Codebook", "Codebook"),
+        ]),
+        ("3.4 Analysis", "3.4 Analysis", [
             ("Market Analysis", "Qualitative", "Qualitative"),
             ("Quantitative Analysis", "Quantitative", "Quantitative"),
-        ]),
-        ("Insights", "Insights", [
             ("Insights", "Insights", "Insights"),
         ]),
-        ("Report & Presentation", "Report နဲ့ တင်ပြမှု", [
+        ("3.5 Report", "3.5 Report", [
             ("Reports", "Reports", "Report များ"),
             ("Report Editor", "Editor", "ပြင်ဆင်ရန်"),
-            ("Presentation", "Presentation", "တင်ပြမှု"),
         ]),
     ],
 }
@@ -8338,21 +8362,29 @@ _RF_ICONS = {
     "Reports": "report", "Report Editor": "edit", "Presentation": "slides",
     "Profile": "people",
 }
-_RF_STAGE_ICONS = {1: "brief", 2: "checklist", 3: "mic", 4: "folder", 5: "magnifier-chart"}
+_RF_STAGE_ICONS = {1: "brief", 2: "mic", 3: "magnifier-chart"}
 
 
 def _rf_stage_pages(stage_no):
-    """Pages of a stage in menu order (from _STAGE_SECTIONS; one-page stages: their home)."""
+    """Pages of a stage in menu order (from _STAGE_SECTIONS; one-page stages: their home).
+    v4.08: a page can back two sub-steps (Research Design: Screener + DG;
+    Fieldworks: Recruitment + Survey; Data Cleansing: cleansing + Codebook),
+    so each page is listed once, in first-appearance order."""
     _secs = _STAGE_SECTIONS.get(stage_no)
     if not _secs:
         return [_STAGE_HOME[stage_no]]
-    return [p for _sec in _secs for p, _a, _b in _sec[2]]
+    _seen = []
+    for _sec in _secs:
+        for p, _a, _b in _sec[2]:
+            if p not in _seen:
+                _seen.append(p)
+    return _seen
 
 
 _cur_stage = PAGE_STAGE.get(st.session_state["page"])
 st.session_state["page"] = rf.render_sidebar(
     [{"label": T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]),
-      "pages": _rf_stage_pages(_n), "icon": _RF_STAGE_ICONS[_n]} for _n in range(1, 6)],
+      "pages": _rf_stage_pages(_n), "icon": _RF_STAGE_ICONS[_n]} for _n in range(1, 4)],
     st.session_state["page"],
     page_labels={_p: _PAGE_SHORT.get(_p, page_label(_p)) for _p in PAGE_STAGE},
     page_icons=_RF_ICONS,
@@ -8362,7 +8394,7 @@ st.session_state["page"] = rf.render_sidebar(
                   ("Prompt Library", page_label("Prompt Library"), "book"),
                   ("Profile", page_label("Profile"), "people")],
     # a stage button reopens the last page used in that stage (as before)
-    stage_targets=[st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n]) for _n in range(1, 6)],
+    stage_targets=[st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n]) for _n in range(1, 4)],
 )
 
 _storage_label = (
@@ -8473,10 +8505,9 @@ def _stage_item(en, mm, state):
 
 def stage_status():
     """(label, description, done, sub_items) per stage, from real files only.
-    v3.21: each stage lists its own sub-items with per-item status, so
-    Fieldworks (Stage 3) and Data Cleansing (Stage 4) no longer look alike —
-    Stage 3 is collecting data, Stage 4 is preparing it. A stage counts as
-    done when its output files exist in this project."""
+    v4.08: 3 stages (Brief / Fieldwork / Analysis + Report). Each stage
+    lists its own sub-items with per-item status. A stage counts as done
+    when its output files exist in this project."""
     audio_n, tr_n, merged_n, chunk_n, pending_n = _data_prep_counts()
     an_n = len(list(ANALYSIS_DIR.glob("*_analysis.txt")))
     rep_n = len(list(REPORTS_DIR.glob("*.pptx"))) + len(list(REPORTS_DIR.glob("*.docx")))
@@ -8490,11 +8521,12 @@ def stage_status():
     any_files = audio_n + tr_n + an_n + rep_n > 0
     brief = load_brief()
     design = load_design()
-    # v3.46: workflow gate (display only) — Research Design (Stage 2) and
-    # Fieldworks (Stage 3) must not show as started until client approval
-    # recorded in the Stage 1 Proposal & Quotation step is "Approved". Read-only: no data is
-    # written here; the Stage 2/3 sub-items below are forced to "todo"
-    # (Not started) until then, even if design/fieldwork files exist.
+    # v3.46: workflow gate (display only) — Research Design and Fieldworks
+    # (both Stage 2 since v4.08) must not show as started until client
+    # approval recorded in the Stage 1 Proposal & Quotation step is
+    # "Approved". Read-only: no data is written here; the Stage 2 sub-items
+    # below are forced to "todo" (Not started) until then, even if
+    # design/fieldwork files exist.
     _approved = brief.get("approval") == "Approved"
     _d_methods = design.get("methods") or []
     _d_q = design.get("questionnaire") or {}
@@ -8525,7 +8557,7 @@ def stage_status():
     if not _approved:
         _fw_items = [(_e, _m, "todo") for _e, _m, _s in _fw_items]
     return [
-        (_sl("1 · Brief & Proposal"),
+        (_sl("1 · Brief"),
          T("Define objectives & scope", "ရည်ရွယ်ချက်နဲ့ scope သတ်မှတ်ခြင်း"),
          brief.get("approval") == "Approved",
          [
@@ -8540,17 +8572,13 @@ def stage_status():
               _stage_item("Quotation", "Quotation", "done" if quotation_n else "todo"),
              _stage_item("Approval", "အတည်ပြုချက်", "done" if brief.get("approval") == "Approved" else "todo"),
          ]),
-        (_sl("2 · Research Design"),
-         T("Build and review research instruments", "နည်းလမ်း၊ sampling နဲ့ tool တွေ ဒီဇိုင်းဆွဲခြင်း"),
-         all(_s == "done" for _e, _m, _s in _d2_items),
-         _d2_items),
-        (_sl("3 · Fieldwork"),
-         T("Collect data in the field", "ကွင်းဆင်းပြီး ဒေတာ ကောက်ယူခြင်း"),
-         (_fw_counts["responses"] > 0 or _fw_counts["participants"] > 0 or audio_n > 0) and _approved,
-         _fw_items),
-        (_sl("4 · Transcripts & Cleansing"),
-         T("Add files or confirm with your fieldwork team.", "ဖိုင်တွေ ထည့်ပါ၊ ဒါမှမဟုတ် ကွင်းဆင်းအဖွဲ့နဲ့ အတည်ပြုပါ။"),
-         tr_n > 0,
+        (_sl("2 · Fieldwork"),
+         T("Design instruments & collect data", "ဒီဇိုင်းဆွဲပြီး ကွင်းဆင်း ဒေတာ ကောက်ယူခြင်း"),
+         all(_s == "done" for _e, _m, _s in _d2_items + _fw_items),
+         _d2_items + _fw_items),
+        (_sl("3 · Analysis + Report"),
+         T("Generate insights & reports", "Insight နဲ့ report ထုတ်လုပ်ခြင်း"),
+         an_n > 0 or rep_n > 0,
          [
              _stage_item("Upload", "Upload", "done" if audio_n > 0 else "todo"),
              _stage_item("Batch", "Batch", "done" if audio_n > 0 and pending_n == 0 else "todo"),
@@ -8561,11 +8589,6 @@ def stage_status():
              _stage_item("QC: correct", "QC: ပြင်ဆင်ခြင်း", "done" if _qc_corrected > 0 else "todo"),
              _stage_item("QC: status", "QC: အခြေအနေ", "done" if _qc_checked > 0 else "todo"),
              _stage_item("QC: audit trail", "QC: audit trail", "done" if _qc_audited > 0 else "todo"),
-         ]),
-        (_sl("5 · Analysis & Reports"),
-         T("Generate insights & reports", "Insight နဲ့ report ထုတ်လုပ်ခြင်း"),
-         an_n > 0 or rep_n > 0,
-         [
              _stage_item("Qual analysis", "Qual ခွဲခြမ်းစိတ်ဖြာမှု", "done" if an_n > 0 else "todo"),
              _stage_item("Quant analysis", "Quant ခွဲခြမ်းစိတ်ဖြာမှု", "done" if quant_n > 0 else "todo"),
              _stage_item("Insights (Qual + Quant)", "Insights (Qual + Quant)", "done" if _ins_saved_n > 0 else "todo"),
@@ -8770,7 +8793,7 @@ if _stage_no:
     _stg = stage_status()[_stage_no - 1]
     _sh_txt, _sh_cls = _stage_badge(_stg)
     _sh_nm = _STAGE_NAME_EN[_stage_no]
-    # Design copy: 5-step tracker (real status) + one quiet line; the page's own
+    # Design copy: 3-step tracker (real status) + one quiet line; the page's own
     # title follows. The section / step radio rows are gone — the sidebar lists the
     # pages of the open stage instead.
     with st.container(key="rf_stagebar"):
@@ -8782,7 +8805,7 @@ if _stage_no:
             for _i, _s in enumerate(stage_status())
         ])
     st.markdown(
-        '<div class="rf-stage-line"><span>' + T("Stage", "အဆင့်") + f" {_stage_no} / 5</span><b>"
+        '<div class="rf-stage-line"><span>' + T("Stage", "အဆင့်") + f" {_stage_no} / 3</span><b>"
         + html.escape(T(_sh_nm, _STAGE_MM.get(_sh_nm))) + "</b>"
         '<span class="rf-pill ' + _sh_cls + '">' + html.escape(_sh_txt.split(" ", 1)[-1]) + "</span>"
         "<span>" + html.escape(current_project()) + "</span></div>",
@@ -9426,7 +9449,7 @@ if page == "Dashboard":
          "done" if _stage_badge(_s)[1] == "done" else ("current" if _i + 1 == _cur_step else "todo"))
         for _i, _s in enumerate(_stages)
     ])
-    st.caption(T(f"{_pct}% complete · {_done} of 5 stages", f"{_pct}% ပြီးပြီ · အဆင့် ၅ ဆင့်အနက် {_done} ဆင့်"))
+    st.caption(T(f"{_pct}% complete · {_done} of 3 stages", f"{_pct}% ပြီးပြီ · အဆင့် ၃ ဆင့်အနက် {_done} ဆင့်"))
     if _cur_step:
         _cur_label, _cur_desc, _cur_started, _cur_subs = _stages[_cur_step - 1]
         _cur_name = _cur_label.split(" · ", 1)[1]
@@ -9441,7 +9464,7 @@ if page == "Dashboard":
             st.session_state["page"] = _STAGE_HOME[_cur_step]
             st.rerun()
     else:
-        st.success(T("All 5 stages complete.", "၅ ဆင့်လုံး ပြီးပြီ။"))
+        st.success(T("All 3 stages complete.", "၃ ဆင့်လုံး ပြီးပြီ။"))
 
     # v4.03: FGD guided path — the 5-step FGD workflow in one place.
     if st.button(T("FGD Path — audio to report in 5 steps",
@@ -9466,7 +9489,7 @@ if page == "Dashboard":
             '<style>[class*="st-key-home_stage_' + str(_cur_step) + '"] button { border-color: var(--rfd-ink) !important; box-shadow: 0 0 0 1px var(--rfd-ink) !important; }</style>',
             unsafe_allow_html=True,
         )
-        _stage_cols = st.columns(5)
+        _stage_cols = st.columns(3)
         for _i, (_stage, _col) in enumerate(zip(_stages, _stage_cols)):
             _label, _desc, _started, _subs = _stage
             _status_text, _status_class = _stage_badge(_stage)
@@ -12225,16 +12248,11 @@ elif page == "Insights":
                 save_insights(_data)
                 st.rerun()
 elif page == "Presentation":
-    # v3.60 fix F4: page body restored from v3.47 (bda6fc7e); it was dropped in 127000c8.
-    # Stage 5 shell page: presentation is part of Stage 5 — the PPTX comes
-    # from the report on the Reports page.
-    st.title(T("Presentation", "တင်ပြမှု"))
-    st.info(
-        T("Presentation is part of Stage 5 — export the PPTX from the report "
-          "on the Reports page.",
-          "Presentation က Stage 5 ထဲမှာ ပါတယ် — Reports စာမျက်နှာမှာ report ကနေ "
-          "PPTX ထုတ်လို့ရတယ်။")
-    )
+    # v4.08 (Phase 1): Presentation is out of the menu — the page id is
+    # kept (old links still resolve) but every visit redirects to Reports
+    # (3.5), where the PPTX is exported from the report.
+    st.session_state["page"] = "Reports"
+    st.rerun()
 elif page == "Reports":
     st.title(T("Reports", "Report များ"))
     # Reports use the saved brief and research design as export context.
@@ -12735,7 +12753,7 @@ elif page == "Prompt Library":
                 st.code(_vtext, language="text")
 
 # v3.23: move on to the next stage from the bottom of any stage page.
-if _stage_no and _stage_no < 5:
+if _stage_no and _stage_no < 3:
     st.divider()
     _nx = _stage_no + 1
     _nx_nm = _STAGE_NAME_EN[_nx]
