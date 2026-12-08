@@ -9770,7 +9770,12 @@ if _stage_no:
     with st.container(key="rf_stagebar"):
         # v4.09 (Phase 2): clickable 3-box stage bar + real % (script §3(ခ)).
         # Current = the open stage; done / todo from the 10 sub-steps.
-        _render_stage_bar(current_stage=_stage_no)
+        # office-ui start — ribbon tabs instead of the 3-box stage bar (APPLY step 11)
+        def _rfo_open_stage(_n):
+            st.session_state["page"] = st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n])
+        rfo.ribbon_tabs([(_n, f"{_n} · " + T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n])) for _n in (1, 2, 3)],
+                        current=_stage_no, on_select=_rfo_open_stage)
+        # office-ui end
     st.markdown(
         '<div class="rf-stage-line"><span>' + T("Stage", "အဆင့်") + f" {_stage_no} / 3</span><b>"
         + html.escape(T(_sh_nm, _STAGE_MM.get(_sh_nm))) + "</b>"
