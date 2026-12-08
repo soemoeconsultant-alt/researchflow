@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.04"
+APP_VERSION = "4.05"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -11871,6 +11871,26 @@ elif page == "Reports":
     _pbrief = load_brief()
     _pdesign = load_design()
 
+    # v4.05: report theme selector lives at the TOP of the Reports page,
+    # before the analysis gate — it was invisible when no analysis existed
+    # (the page ended at the "No analysis yet" notice). Per project,
+    # stored in .ui_prefs.json under report_themes {project: theme};
+    # default is Cyan. The export controls below stay gated behind the
+    # analysis check exactly as before.
+    _proj = st.session_state.get("active_project", "Default")
+    _stored_themes = _load_ui_prefs().get("report_themes", {})
+    if not isinstance(_stored_themes, dict):
+        _stored_themes = {}
+    _theme_default = _stored_themes.get(_proj, "Cyan")
+    if _theme_default not in REPORT_THEMES:
+        _theme_default = "Cyan"
+    theme = st.selectbox(T("Pick a theme", "Theme ရွေးပါ"),
+                         list(REPORT_THEMES.keys()),
+                         index=list(REPORT_THEMES.keys()).index(_theme_default))
+    if theme != _theme_default:
+        _stored_themes[_proj] = theme
+        _update_ui_prefs(report_themes=_stored_themes)
+
     saved = sorted(ANALYSIS_DIR.glob("*_analysis.txt"), key=lambda f: f.name)
     if not saved:
         st.info(T("No analysis yet — Analyze on the Market Analysis page first.", "Analysis မရှိသေးပါ — အရင် Market Analysis မှာ Analyze လုပ်ပါ။"))
@@ -11878,23 +11898,6 @@ elif page == "Reports":
         saved_names = [f.name for f in saved]
         selected = st.selectbox(T("Pick an analysis", "Analysis ရွေးပါ"), saved_names)
         template = st.selectbox(T("Pick a template", "Template ရွေးပါ"), list(TEMPLATES.keys()))
-        # v4.04: report theme (PowerPoint Theme Colors standard) — per
-        # project, so each client can have its own colors. Stored in
-        # .ui_prefs.json under report_themes {project: theme}; default
-        # is Cyan (Dark Navy template -> Dark Navy theme).
-        _proj = st.session_state.get("active_project", "Default")
-        _stored_themes = _load_ui_prefs().get("report_themes", {})
-        if not isinstance(_stored_themes, dict):
-            _stored_themes = {}
-        _theme_default = _stored_themes.get(_proj, "Dark Navy" if template == "Dark Navy" else "Cyan")
-        if _theme_default not in REPORT_THEMES:
-            _theme_default = "Cyan"
-        theme = st.selectbox(T("Pick a theme", "Theme ရွေးပါ"),
-                             list(REPORT_THEMES.keys()),
-                             index=list(REPORT_THEMES.keys()).index(_theme_default))
-        if theme != _theme_default:
-            _stored_themes[_proj] = theme
-            _update_ui_prefs(report_themes=_stored_themes)
         # v3.39: report types are built one at a time, in REPORT_TYPES
         # order — Summary first, Topline report second (v3.40),
         # Full report third (v3.41), Presentation fourth (v3.42),
