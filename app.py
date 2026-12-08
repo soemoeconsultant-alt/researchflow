@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.05"
+APP_VERSION = "4.06"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -272,7 +272,10 @@ def chunk_group_key(name):
 
 
 def chunk_order(name):
-    m = re.search(r"\((\d+)\)\.txt$", name)
+    # v4.06: any extension, not just .txt — split_audio sorts audio chunks
+    # with this too, and the old .txt-only pattern gave every audio chunk
+    # order 1, so chunk 10 could land before chunk 2 on a 12-chunk file.
+    m = re.search(r"\((\d+)\)\.[^.]+$", name)
     return int(m.group(1)) if m else 1
 
 
@@ -3193,6 +3196,221 @@ def split_audio(src_path, chunk_min):
                 idx += 1
         return chunks, None
     return None, "ffmpeg မရှိသေးဘူး — mp3/m4a ခွဲဖို့ ffmpeg လိုတယ်"
+
+
+# --- Parallel chunk transcription (v4.06) ---
+# A 2-hour FGD sent to Gemini as one whole-file call takes 12–36 min.
+# Splitting it into 10-min chunks and transcribing the chunks in parallel
+# cuts the wall clock to roughly one chunk's latency plus the stagger
+# (~4–6 min for a 2 h file). Free tier is the binding constraint: 12
+# chunks started in the same minute ≈ 230k audio tokens vs a ~250k TPM
+# cap (Dec 2025 snapshot; Google no longer publishes per-model limits),
+# so chunk starts are staggered and concurrency is capped — 4 in flight
+# at most, ~77k tokens in the busiest minute (~31% of the cap), leaving
+# headroom for prompt text, retries, and other calls in the same minute.
+# Paid Gemini 3.5 Transcribe is NOT used (owner is free-only, no spend).
+# Speaker labels are per-chunk: Gemini may label the same voice
+# differently in different chunks, so cross-chunk speaker mapping still
+# needs the owner's human check against the intro / moderator name
+# call-outs — the merge never renumbers speakers silently.
+_PARALLEL_CHUNK_MIN = 10            # minutes per chunk (12 chunks for a 2 h FGD)
+_PARALLEL_MAX_WORKERS = 4           # concurrent Gemini calls
+_PARALLEL_STAGGER_S = 15            # seconds between chunk starts
+_PARALLEL_MIN_DURATION_S = 15 * 60  # only parallelise files longer than this
+_PARALLEL_QUOTA_RETRY_SLEEP_S = 60  # one quick retry per chunk on 429 (v3.97 rule)
+
+
+def _parallel_state_name(stem):
+    safe = re.sub(r"[^\w\-]+", "_", stem)
+    return f"parallel_{safe}.json"
+
+
+def _parallel_state_path(stem):
+    return _safe_storage_path("notes", _parallel_state_name(stem))
+
+
+def _load_parallel_state(stem, expect_n, expect_size):
+    """Finished chunk transcripts for this file: {chunk_no: text}.
+    Lives in notes/ (Drive, like batch_queue.json), so a closed tab or a
+    redeploy loses nothing already done — Resume skips finished chunks.
+    A state file from a different chunk count or file size is ignored."""
+    try:
+        data = json.loads(_parallel_state_path(stem).read_text(encoding="utf-8"))
+        if (isinstance(data, dict) and data.get("n") == expect_n
+                and data.get("size") == expect_size
+                and isinstance(data.get("texts"), dict)):
+            return {int(k): v for k, v in data["texts"].items()
+                    if isinstance(v, str) and v.strip()}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_parallel_state(stem, total_n, size, texts):
+    try:
+        store_write_text("notes", _parallel_state_name(stem),
+                         json.dumps({"n": total_n, "size": size,
+                                     "texts": {str(k): v for k, v in sorted(texts.items())}},
+                                    ensure_ascii=False, indent=1))
+    except Exception:
+        pass
+
+
+def _clear_parallel_state(stem):
+    try:
+        _parallel_state_path(stem).unlink(missing_ok=True)
+    except Exception:
+        pass
+    if drive_available():
+        try:
+            _drive_trash_file(DIR_TO_DRIVE["notes"], _parallel_state_name(stem))
+        except Exception:
+            pass
+
+
+_TS_RE = re.compile(r"\[(\d{1,3}):(\d{2})\]")
+
+
+def _offset_timestamps(text, offset_s):
+    """Shift every [MM:SS] timestamp by offset_s seconds (this chunk's
+    start in the original audio). Minutes may grow past 59 in the merged
+    file (e.g. [113:25]) — the [MM:SS] shape is kept, with a larger
+    minute count. Chunk 1 (offset 0) is unchanged."""
+    if not offset_s:
+        return text
+
+    def _shift(m):
+        total = int(m.group(1)) * 60 + int(m.group(2)) + int(offset_s)
+        return f"[{total // 60:02d}:{total % 60:02d}]"
+
+    return _TS_RE.sub(_shift, text)
+
+
+def _merge_chunk_texts(chunk_texts, chunk_min=_PARALLEL_CHUNK_MIN, offsets_s=None):
+    """chunk_texts: {chunk_no (1-based): text}. Concatenate in chunk
+    order, shifting each chunk's [MM:SS] timestamps by its start offset
+    in the original audio. `offsets_s` (optional) maps chunk_no to its
+    measured start in seconds — used when available, because ffmpeg cuts
+    mp3 chunks at frame boundaries, so a chunk can be a few ms off the
+    nominal grid (and a 12-min mp3 can yield a 13th sliver chunk). Without
+    it, offsets fall back to the nominal (n-1) * chunk_min grid."""
+    parts = []
+    for n in sorted(chunk_texts):
+        if offsets_s is not None and n in offsets_s:
+            offset = offsets_s[n]
+        else:
+            offset = (n - 1) * chunk_min * 60
+        parts.append(_offset_timestamps(chunk_texts[n].strip(), offset))
+    return "\n\n".join(p for p in parts if p)
+
+
+def _chunk_no_from_name(name):
+    """Chunk number from a split file name like base(3).mp3 / base(3).txt."""
+    m = re.search(r"\((\d+)\)\.[^.]+$", name)
+    return int(m.group(1)) if m else 0
+
+
+def _transcribe_one_chunk(chunk_path, mode):
+    """One chunk, with the v3.97 rule: one quick retry after 60 s on 429.
+    Returns (text, model, is_quota_error)."""
+    text, model = transcribe_audio(chunk_path, mode=mode)
+    if not text and "429" in str(model):
+        time.sleep(_PARALLEL_QUOTA_RETRY_SLEEP_S)
+        text, model = transcribe_audio(chunk_path, mode=mode)
+    return text, model, (not text and "429" in str(model))
+
+
+def transcribe_audio_fast(audio_path, mode="idi", status_fn=None):
+    """Transcribe, using parallel chunks for long audio. Returns
+    (text, model, retried_429): `retried_429` is True when a 429 retry
+    already happened inside, so the caller must not retry again.
+    Short files, unknown duration, or a split failure fall back to the
+    existing whole-file transcribe_audio — the file is never failed
+    for that. `status_fn` (optional) gets one short progress line at a
+    time, e.g. 'chunk 3/12 done'."""
+    import concurrent.futures
+    audio_path = Path(audio_path)
+    dur = audio_duration(audio_path)
+    if dur is None or dur <= _PARALLEL_MIN_DURATION_S:
+        text, model = transcribe_audio(audio_path, mode=mode)
+        return text, model, False
+    chunks, err = split_audio(audio_path, _PARALLEL_CHUNK_MIN)
+    if not chunks:
+        if status_fn is not None:
+            status_fn(T(f"Split failed ({err}) — transcribing whole file instead.",
+                        f"ခွဲမရဘူး ({err}) — တစ်ဖိုင်လုံး တစ်ခါတည်း transcribe လုပ်မယ်။"))
+        text, model = transcribe_audio(audio_path, mode=mode)
+        return text, model, False
+    # split_audio's sort key only understands .txt names (chunk_order) —
+    # re-sort audio chunks by their (N) number so chunk 10 never lands
+    # before chunk 2.
+    by_no = {}
+    for cp in chunks:
+        by_no.setdefault(_chunk_no_from_name(cp.name), cp)
+    ordered = [by_no[n] for n in sorted(by_no)]
+    total = len(ordered)
+    # Measured chunk starts (ffprobe) beat the nominal grid: ffmpeg cuts
+    # mp3 at frame boundaries, so a chunk can be a few ms off — and a
+    # 12-min mp3 can yield a 13th sliver chunk whose nominal offset would
+    # be a whole chunk too far. Fall back to the nominal grid when any
+    # duration cannot be read.
+    _durs = [audio_duration(cp) for cp in ordered]
+    if all(d is not None and d > 0 for d in _durs):
+        _offsets = {}
+        _run = 0.0
+        for _i, _d in enumerate(_durs, start=1):
+            _offsets[_i] = int(round(_run))
+            _run += _d
+    else:
+        _offsets = None
+    stem = audio_path.stem
+    try:
+        size = audio_path.stat().st_size
+    except Exception:
+        size = -1
+    results = _load_parallel_state(stem, total, size)
+    model_used = ""
+    quota_hit = False
+    first_error = ""
+    retried_429 = False
+    pending = [(i + 1, cp) for i, cp in enumerate(ordered) if (i + 1) not in results]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=_PARALLEL_MAX_WORKERS) as pool:
+        futures = {}
+        for idx, (n, cp) in enumerate(pending):
+            if idx:
+                time.sleep(_PARALLEL_STAGGER_S)
+            futures[pool.submit(_transcribe_one_chunk, cp, mode)] = n
+        for fut in concurrent.futures.as_completed(futures):
+            n = futures[fut]
+            try:
+                text, model, is_quota = fut.result()
+            except Exception as e:
+                text, model, is_quota = None, str(e), False
+            if text:
+                results[n] = text
+                model_used = model or model_used
+                _save_parallel_state(stem, total, size, results)
+                if status_fn is not None:
+                    status_fn(T(f"Transcribing {audio_path.name}… chunk {len(results)}/{total} done",
+                                f"{audio_path.name} ကို transcribe လုပ်နေတယ်… chunk {len(results)}/{total} ပြီးပြီ"))
+            elif is_quota:
+                quota_hit = True
+                retried_429 = True
+                if not first_error:
+                    first_error = str(model)
+            else:
+                if not first_error:
+                    first_error = str(model)
+    if quota_hit:
+        # Finished chunks are already saved in notes/; Resume skips them.
+        return None, "429 — quota ပြည့်နေတယ်, နောက်မှ ပြန်လုပ်", True
+    if len(results) < total:
+        return None, first_error or "Some chunks failed", retried_429
+    merged = _merge_chunk_texts(results, offsets_s=_offsets)
+    if not merged.strip():
+        return None, "Empty merged transcript", retried_429
+    _clear_parallel_state(stem)
+    return merged, model_used or "gemini-3.5-flash", retried_429
 
 
 # --- ResearchFlow AI Prompt Library (v3.11) ---
@@ -9060,10 +9278,16 @@ def batch_run_queue(queue, status_box=None, mode="fgd"):
         if status_box is not None:
             status_box.info(T(f"Transcribing {name}… (long audio can take a few minutes)",
                               f"{name} ကို transcribe လုပ်နေတယ်… (audio ကြာရင် မိနစ်အနည်းငယ် ကြာနိုင်တယ်)"))
-        text, model = transcribe_audio(local_path, mode=mode)
-        if not text and "429" in str(model):
+        # v4.06: long files go through parallel chunks (faster); short
+        # files and split failures fall back to the whole-file call.
+        # transcribe_audio_fast already retried once on 429 when it used
+        # the parallel path — do not retry a second time in that case.
+        text, model, _fast_retried = transcribe_audio_fast(
+            local_path, mode=mode,
+            status_fn=(lambda msg: status_box.info(msg)) if status_box is not None else None)
+        if not text and "429" in str(model) and not _fast_retried:
             time.sleep(_BATCH_QUOTA_SHORT_RETRY_SLEEP_S)
-            text, model = transcribe_audio(local_path, mode=mode)
+            text, model, _fast_retried = transcribe_audio_fast(local_path, mode=mode)
         if text:
             out = store_write_text("transcripts", local_path.stem + ".txt", text)
             item["status"] = "done"
@@ -10718,7 +10942,8 @@ elif page == "Upload & Transcribe":
                                 horizontal=True, key="transcribe_mode")
     if audio_path is not None and st.button("Transcribe"):
         with st.spinner(T("Transcribing... (long audio can take a few minutes)", "Transcribing... (audio ကြာရင် မိနစ်အနည်းငယ် ကြာနိုင်တယ်)")):
-            text, model = transcribe_audio(audio_path, mode=_transcribe_mode)
+            # v4.06: long files go through parallel chunks (faster).
+            text, model, _ = transcribe_audio_fast(audio_path, mode=_transcribe_mode)
         if text:
             out_file = store_write_text("transcripts", audio_path.stem + ".txt", text)
             st.success(f"Done — model: {model}")
