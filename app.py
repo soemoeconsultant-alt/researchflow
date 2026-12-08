@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.12"
+APP_VERSION = "4.13"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -8144,6 +8144,16 @@ def _clear_project_editor_state():
         st.session_state.pop(_k, None)
     for _k in [k for k in list(st.session_state.keys()) if k.startswith("q_editor_v")]:
         st.session_state.pop(_k, None)
+    # v4.13: customization state is per-project — never show another
+    # project's layout, view-mode widget value, open custom step, or
+    # pending delete/reset confirm after a switch. The cache itself is
+    # keyed by project name, but the widget keys below are not.
+    for _k in [k for k in list(st.session_state.keys())
+               if k.startswith(("uic_", "ui_view_mode_seg", "ui_del_",
+                                "ui_custom_reset_ask", "rf_customize",
+                                "s2_open_custom", "s3_open_custom"))
+               or k == "_ui_custom_cache"]:
+        st.session_state.pop(_k, None)
 
 
 # Project selector: list once per session (Drive call), refresh after creating one.
@@ -8349,6 +8359,539 @@ assert all(PAGE_STAGE[p] == _n for _n, _secs in _STAGE_SECTIONS.items()
            for _sec in _secs for p, _a, _b in _sec[2])
 
 
+# --- Per-project customization (v4.13, Phase 6 of the 3-stage redesign) ---
+# The guided flow felt constraining, so each project can now change how its
+# steps LOOK — reorder, rename, hide/show sub-steps, add its own note steps,
+# rename stages, and switch between three view modes — without touching
+# the work itself. TRUTHFULNESS (decided for this phase, not negotiable):
+#   (a) the "X of 10" % and the stage-bar counts ALWAYS come from the 10
+#       real sub-steps (substep_status(), script §6) — hiding, reordering,
+#       renaming, or adding custom steps never changes the count, so the %
+#       never lies; custom steps do NOT count in the 10;
+#   (b) hiding only hides from view — a hidden sub-step's pages stay
+#       directly reachable (sidebar, stage bar, direct navigation), no locks;
+#   (c) renaming changes display names ONLY — page ids, stage numbers and
+#       sub-step ids never change;
+#   (d) deleting a custom sub-step deletes only its own notes entry in
+#       ui_custom.json — never project data;
+#   (e) a project with NO customization file behaves exactly as v4.12
+#       (standard order/names, everything shown, guided view);
+#   (f) a corrupt customization file falls back to the default layout with
+#       no error banner — it is display prefs only, regenerable, and the
+#       next save overwrites it with clean data (the damaged-file guard is
+#       for research data, not for prefs).
+# Storage: notes/ui_custom.json, written by store_write_text so it is
+# uploaded to the project's Drive notes folder and pulled back by
+# sync_from_drive — it survives a redeploy/reboot, like codebook.json.
+# Never writes into any existing data file; saved-data formats unchanged.
+_UI_CUSTOM_FILE = "ui_custom.json"
+_UI_CUSTOM_VIEW_MODES = ("guided", "all", "board")
+_UI_CUSTOM_MAX_NAME = 120
+_UI_CUSTOM_MAX_NOTES = 20000
+_UI_CUSTOM_MAX_CUSTOM = 20
+_UI_CUSTOM_SUBSTEP_IDS = {
+    _sec[0].split(" ", 1)[0]
+    for _secs in _STAGE_SECTIONS.values() for _sec in _secs
+}
+_UI_CUSTOM_SUBSTEP_STAGE = {
+    _sec[0].split(" ", 1)[0]: _n
+    for _n, _secs in _STAGE_SECTIONS.items() for _sec in _secs
+}
+
+
+def _ui_custom_default():
+    """Standard layout: canonical order, no renames, nothing hidden,
+    guided view — exactly what v4.12 shows."""
+    return {"version": 1, "view_mode": "guided",
+            "stage_names": {}, "substep_names": {},
+            "order": {str(_n): [_sec[0].split(" ", 1)[0] for _sec in _secs]
+                      for _n, _secs in _STAGE_SECTIONS.items()},
+            "hidden": [], "custom": []}
+
+
+def _ui_custom_clean(data):
+    """Cleaned copy of a customization dict, or None when it is not a
+    dict at all. Unknown ids are dropped, missing real sub-steps are
+    appended in canonical order, and every field is clamped — so a
+    hand-edited or half-written file can never break the layout."""
+    if not isinstance(data, dict):
+        return None
+    _out = _ui_custom_default()
+    _mode = data.get("view_mode")
+    if _mode in _UI_CUSTOM_VIEW_MODES:
+        _out["view_mode"] = _mode
+    _sn = data.get("stage_names")
+    if isinstance(_sn, dict):
+        for _k, _v in _sn.items():
+            if str(_k) in ("1", "2", "3") and isinstance(_v, str) and _v.strip():
+                _out["stage_names"][str(_k)] = _v.strip()[:_UI_CUSTOM_MAX_NAME]
+    _ssn = data.get("substep_names")
+    if isinstance(_ssn, dict):
+        for _k, _v in _ssn.items():
+            if str(_k) in _UI_CUSTOM_SUBSTEP_IDS and isinstance(_v, str) and _v.strip():
+                _out["substep_names"][str(_k)] = _v.strip()[:_UI_CUSTOM_MAX_NAME]
+    _customs = []
+    _raw_custom = data.get("custom")
+    if isinstance(_raw_custom, list):
+        _seen_ids = set()
+        for _c in _raw_custom[:_UI_CUSTOM_MAX_CUSTOM]:
+            if not isinstance(_c, dict):
+                continue
+            _cid = str(_c.get("id") or "")
+            _stage = _c.get("stage")
+            if isinstance(_stage, str) and _stage.isdigit():
+                _stage = int(_stage)
+            _name = str(_c.get("name") or "").strip()
+            if (not re.fullmatch(r"c\d+", _cid) or _cid in _seen_ids
+                    or _stage not in (1, 2, 3) or not _name):
+                continue
+            _seen_ids.add(_cid)
+            _customs.append({"id": _cid, "stage": _stage,
+                             "name": _name[:_UI_CUSTOM_MAX_NAME],
+                             "notes": str(_c.get("notes") or "")[:_UI_CUSTOM_MAX_NOTES]})
+    _out["custom"] = _customs
+    _custom_ids = {_c["id"] for _c in _customs}
+    _hidden = data.get("hidden")
+    if isinstance(_hidden, list):
+        for _h in _hidden:
+            if str(_h) in _UI_CUSTOM_SUBSTEP_IDS or str(_h) in _custom_ids:
+                if str(_h) not in _out["hidden"]:
+                    _out["hidden"].append(str(_h))
+    _raw_order = data.get("order") if isinstance(data.get("order"), dict) else {}
+    for _n in (1, 2, 3):
+        _kept = []
+        _ord_n = _raw_order.get(str(_n))
+        if not isinstance(_ord_n, list):
+            _ord_n = []
+        for _rid in _ord_n:
+            _rid = str(_rid)
+            if ((_rid in _UI_CUSTOM_SUBSTEP_IDS
+                 and _UI_CUSTOM_SUBSTEP_STAGE[_rid] == _n)
+                    or any(_c["id"] == _rid and _c["stage"] == _n for _c in _customs)):
+                if _rid not in _kept:
+                    _kept.append(_rid)
+        for _sec in _STAGE_SECTIONS[_n]:
+            _sid = _sec[0].split(" ", 1)[0]
+            if _sid not in _kept:
+                _kept.append(_sid)
+        for _c in _customs:
+            if _c["stage"] == _n and _c["id"] not in _kept:
+                _kept.append(_c["id"])
+        _out["order"][str(_n)] = _kept
+    return _out
+
+
+def _ui_custom_path():
+    return _safe_storage_path("notes", _UI_CUSTOM_FILE)
+
+
+def load_ui_custom():
+    """This project's customization: local file first; if it is missing
+    and Drive is on, try the Drive copy (so it survives a redeploy).
+    Missing or corrupt -> the default layout (exactly v4.12). Cached
+    per project in session state; the cache key is the project name, so
+    switching projects never shows another project's layout."""
+    _proj = current_project()
+    _cached = st.session_state.get("_ui_custom_cache")
+    if (isinstance(_cached, dict) and _cached.get("project") == _proj
+            and isinstance(_cached.get("data"), dict)):
+        return _cached["data"]
+    _data = None
+    try:
+        _data = _ui_custom_clean(json.loads(_ui_custom_path().read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        pass
+    except Exception:
+        _data = None
+    if _data is None and drive_available():
+        try:
+            _found = _drive_find_file("notes", _UI_CUSTOM_FILE)
+            if _found:
+                _tmp = _ui_custom_path().with_name(f".{_UI_CUSTOM_FILE}.dl")
+                drive_download(_found["id"], _tmp)
+                _data = _ui_custom_clean(json.loads(_tmp.read_text(encoding="utf-8")))
+                _tmp.unlink()
+                if _data is not None:
+                    _atomic_write_text(_ui_custom_path(),
+                                       json.dumps(_data, ensure_ascii=False, indent=1))
+        except Exception:
+            _data = None
+    if _data is None:
+        _data = _ui_custom_default()
+    st.session_state["_ui_custom_cache"] = {"project": _proj, "data": _data}
+    return _data
+
+
+def save_ui_custom(data):
+    """Save customization locally AND to Drive (project notes folder) via
+    store_write_text. A failed Drive upload goes into the app's retry
+    queue; the local file is the working copy either way. Never touches
+    transcripts, audio, or any other project data."""
+    _cleaned = _ui_custom_clean(data)
+    if _cleaned is None:
+        raise ValueError("Invalid customization data")
+    st.session_state["_ui_custom_cache"] = {"project": current_project(), "data": _cleaned}
+    return store_write_text("notes", _UI_CUSTOM_FILE,
+                            json.dumps(_cleaned, ensure_ascii=False, indent=1))
+
+
+def _ui_custom():
+    return load_ui_custom()
+
+
+def _ui_stage_display(n, short=False):
+    """Display name of stage n: the rename override when set (same text
+    in EN and MM — the user typed it), else the standard name. `short`
+    is the sidebar / stage-bar form; the long form is the page header."""
+    _ov = (_ui_custom().get("stage_names") or {}).get(str(n))
+    if _ov:
+        return _ov
+    if short:
+        return T(_STAGE_SHORT[n], _STAGE_SHORT_MM[n])
+    return T(_STAGE_NAME_EN[n], _STAGE_MM.get(_STAGE_NAME_EN[n]))
+
+
+def _ui_stage_label(n, default_en):
+    """Stage label for stage_status() ('1 · Brief'): the rename override
+    when set, else the standard translated label. The % behind it never
+    changes — this is display only."""
+    _ov = (_ui_custom().get("stage_names") or {}).get(str(n))
+    if _ov:
+        return f"{n} · {_ov}"
+    return _sl(f"{n} · {default_en}")
+
+
+def _ui_apply_order(custom, stage_no):
+    """Display rows for one stage, in the saved order: real sub-steps
+    (with rename overrides applied, hidden flag kept) plus this stage's
+    custom steps. Rows missing from the saved order are appended in
+    canonical order, so a stale order can never lose a step. Pure given
+    (custom, stage_no) — no file or session reads, so it is unit-testable."""
+    _secs = _STAGE_SECTIONS.get(stage_no, [])
+    _canon = {}
+    for _ci, (_sec_en, _sec_mm, _pages) in enumerate(_secs):
+        _sid = _sec_en.split(" ", 1)[0]
+        _num, _name = _sec_en.split(" ", 1)
+        _mm_name = _sec_mm.split(" ", 1)[1] if " " in _sec_mm else _sec_mm
+        _ov = (custom.get("substep_names") or {}).get(_sid)
+        _canon[_sid] = {"id": _sid, "num": _num,
+                        "name_en": _ov or _name, "name_mm": _ov or _mm_name,
+                        "pages": [p for p, _a, _b in _pages],
+                        "custom": False, "hidden": _sid in (custom.get("hidden") or []),
+                        "canon": _ci, "notes": ""}
+    _customs = {}
+    for _c in (custom.get("custom") or []):
+        if _c.get("stage") == stage_no:
+            _customs[_c["id"]] = {"id": _c["id"], "num": "",
+                                  "name_en": _c["name"], "name_mm": _c["name"],
+                                  "pages": [], "custom": True,
+                                  "hidden": _c["id"] in (custom.get("hidden") or []),
+                                  "canon": None, "notes": _c.get("notes") or ""}
+    _order = (custom.get("order") or {}).get(str(stage_no)) or []
+    _rows, _seen = [], set()
+    for _rid in _order:
+        _row = _canon.get(_rid) or _customs.get(_rid)
+        if _row is not None and _rid not in _seen:
+            _rows.append(_row)
+            _seen.add(_rid)
+    for _sid in _canon:
+        if _sid not in _seen:
+            _rows.append(_canon[_sid])
+            _seen.add(_sid)
+    for _cid in _customs:
+        if _cid not in _seen:
+            _rows.append(_customs[_cid])
+            _seen.add(_cid)
+    return _rows
+
+
+def _ui_display_rows(stage_no):
+    return _ui_apply_order(_ui_custom(), stage_no)
+
+
+def _ui_view_mode():
+    _m = _ui_custom().get("view_mode") or "guided"
+    return _m if _m in _UI_CUSTOM_VIEW_MODES else "guided"
+
+
+def _ui_view_mode_changed():
+    """Segmented-control callback: persist the picked view mode for this
+    project. Switching modes never loses work — it only changes how the
+    steps are shown."""
+    _v = st.session_state.get("ui_view_mode_seg")
+    if _v in _UI_CUSTOM_VIEW_MODES:
+        _c = _ui_custom()
+        _c["view_mode"] = _v
+        save_ui_custom(_c)
+
+
+def _ui_next_visible(stage_no, canon_i):
+    """Canonical index of the next VISIBLE real sub-step after canon_i in
+    display order, or None when canon_i is the last visible one. Custom
+    steps are notes, not steps — the guided next-button skips them.
+    A canon_i that is hidden (or -1) yields the first visible step."""
+    _vis = [r["canon"] for r in _ui_display_rows(stage_no)
+            if not r["custom"] and not r["hidden"]]
+    if canon_i not in _vis:
+        return _vis[0] if _vis else None
+    _pos = _vis.index(canon_i)
+    return _vis[_pos + 1] if _pos + 1 < len(_vis) else None
+
+
+# --- Customization mutators: load, change one thing, save. ---
+def _ui_move(stage_no, rid, delta):
+    _c = _ui_custom()
+    _order = list((_c.get("order") or {}).get(str(stage_no)) or [])
+    if rid not in _order:
+        return False
+    _i = _order.index(rid)
+    _j = _i + delta
+    if _j < 0 or _j >= len(_order):
+        return False
+    _order[_i], _order[_j] = _order[_j], _order[_i]
+    _c.setdefault("order", {})[str(stage_no)] = _order
+    save_ui_custom(_c)
+    return True
+
+
+def _ui_rename_substep(rid, name):
+    if rid not in _UI_CUSTOM_SUBSTEP_IDS:
+        return False
+    _c = _ui_custom()
+    _name = str(name or "").strip()
+    if _name:
+        _c.setdefault("substep_names", {})[rid] = _name[:_UI_CUSTOM_MAX_NAME]
+    else:
+        _c.get("substep_names", {}).pop(rid, None)
+    save_ui_custom(_c)
+    return True
+
+
+def _ui_rename_stage(n, name):
+    _c = _ui_custom()
+    _name = str(name or "").strip()
+    if _name:
+        _c.setdefault("stage_names", {})[str(n)] = _name[:_UI_CUSTOM_MAX_NAME]
+    else:
+        _c.get("stage_names", {}).pop(str(n), None)
+    save_ui_custom(_c)
+    return True
+
+
+def _ui_toggle_hidden(rid):
+    _c = _ui_custom()
+    _hidden = list(_c.get("hidden") or [])
+    if rid in _hidden:
+        _hidden.remove(rid)
+    else:
+        _hidden.append(rid)
+    _c["hidden"] = _hidden
+    save_ui_custom(_c)
+    return rid not in _hidden
+
+
+def _ui_add_custom(stage_no, name):
+    _c = _ui_custom()
+    _name = str(name or "").strip()
+    if not _name or len(_c.get("custom") or []) >= _UI_CUSTOM_MAX_CUSTOM:
+        return None
+    _nums = [int(_cc["id"][1:]) for _cc in _c["custom"]
+             if re.fullmatch(r"c\d+", str(_cc.get("id") or ""))]
+    _cid = f"c{(max(_nums) + 1) if _nums else 1}"
+    _c.setdefault("custom", []).append({"id": _cid, "stage": stage_no,
+                                        "name": _name[:_UI_CUSTOM_MAX_NAME], "notes": ""})
+    _c.setdefault("order", {}).setdefault(str(stage_no), []).append(_cid)
+    save_ui_custom(_c)
+    return _cid
+
+
+def _ui_delete_custom(cid):
+    """Delete a custom step: only its own entry (name + notes) in
+    ui_custom.json goes — project data is never touched."""
+    _c = _ui_custom()
+    _c["custom"] = [_cc for _cc in (_c.get("custom") or []) if _cc.get("id") != cid]
+    for _n in ("1", "2", "3"):
+        _c.setdefault("order", {}).setdefault(_n, [])
+        if cid in _c["order"][_n]:
+            _c["order"][_n].remove(cid)
+    if cid in (_c.get("hidden") or []):
+        _c["hidden"].remove(cid)
+    save_ui_custom(_c)
+    return True
+
+
+def _ui_reset():
+    """Back to the standard layout: canonical order, standard names,
+    everything shown, custom steps (and their notes) removed. Project
+    data is never touched."""
+    save_ui_custom(_ui_custom_default())
+
+
+def _render_ui_custom_notes(row, prefix):
+    """Notes editor for one custom sub-step. Labelled plainly: this is
+    the user's own notes/tasks — not a research page, and nothing here
+    counts toward progress."""
+    _cid = row["id"]
+    st.caption(T("Your own notes — a place for your own notes and tasks. Not a research page; nothing here counts toward progress.",
+                 "ကိုယ့်မှတ်စု — ကိုယ့်မှတ်စု / လုပ်စရာတွေ ထားတဲ့နေရာ။ သုတေသန စာမျက်နှာ မဟုတ်ဘူး — တိုးတက်မှု ရာခိုင်နှုန်းမှာ ဘာမှ မပါဘူး။"))
+    _key = f"{prefix}_notes_{_cid}"
+    st.text_area(T("Notes", "မှတ်စု"), value=row["notes"], key=_key, height=150)
+    if st.button(T("Save notes", "မှတ်စု သိမ်းမယ်"), key=f"{prefix}_notes_save_{_cid}"):
+        _c = _ui_custom()
+        for _cc in _c.get("custom") or []:
+            if _cc.get("id") == _cid:
+                _cc["notes"] = str(st.session_state.get(_key) or "")[:_UI_CUSTOM_MAX_NOTES]
+        save_ui_custom(_c)
+        _flash(T("Notes saved.", "မှတ်စု သိမ်းပြီးပြီ။"))
+        st.rerun()
+
+
+def _render_ui_row_controls(stage_no, row, prefix):
+    """Move ↑↓ / rename / hide-show for one display row (and delete for a
+    custom row). Shown only while Customize is on. Display only: renaming
+    never changes a page id, hiding never changes the X-of-10 count."""
+    _rid = row["id"]
+    _c1, _c2, _c3 = st.columns(3)
+    with _c1:
+        if st.button("↑", key=f"{prefix}_mvup_{_rid}", use_container_width=True):
+            _ui_move(stage_no, _rid, -1)
+            st.rerun()
+    with _c2:
+        if st.button("↓", key=f"{prefix}_mvdn_{_rid}", use_container_width=True):
+            _ui_move(stage_no, _rid, 1)
+            st.rerun()
+    with _c3:
+        if st.button(T("Show", "ပြမယ်") if row["hidden"] else T("Hide", "ဖျောက်မယ်"),
+                     key=f"{prefix}_hide_{_rid}", use_container_width=True):
+            _ui_toggle_hidden(_rid)
+            st.rerun()
+    _rc1, _rc2 = st.columns([4, 1])
+    with _rc1:
+        st.text_input(T("Name", "နာမည်"), value=T(row["name_en"], row["name_mm"]),
+                      key=f"{prefix}_rename_{_rid}", label_visibility="collapsed")
+    with _rc2:
+        if st.button("✓", key=f"{prefix}_rename_go_{_rid}", use_container_width=True):
+            _v = str(st.session_state.get(f"{prefix}_rename_{_rid}") or "").strip()
+            if row["custom"]:
+                if _v:
+                    _c = _ui_custom()
+                    for _cc in _c.get("custom") or []:
+                        if _cc.get("id") == _rid:
+                            _cc["name"] = _v[:_UI_CUSTOM_MAX_NAME]
+                    save_ui_custom(_c)
+            else:
+                _ui_rename_substep(_rid, _v)
+            st.rerun()
+    if row["custom"]:
+        if st.session_state.get(f"uic_del_{_rid}"):
+            st.warning(T("Delete this note? Only its own notes are deleted — project data is never touched.",
+                         "ဒီမှတ်စု ဖျက်မလား — သူ့မှတ်စုပဲ ပျက်မယ်၊ project data ဘာမှ မထိဘူး။"))
+            _dc1, _dc2 = st.columns(2)
+            if _dc1.button(T("Yes, delete", "သေချာ ဖျက်မယ်"), key=f"{prefix}_del_yes_{_rid}", type="primary"):
+                _ui_delete_custom(_rid)
+                st.session_state.pop(f"uic_del_{_rid}", None)
+                st.session_state.pop("s2_open_custom", None)
+                st.session_state.pop("s3_open_custom", None)
+                st.rerun()
+            if _dc2.button(T("Cancel", "မဖျက်တော့ဘူး"), key=f"{prefix}_del_no_{_rid}"):
+                st.session_state.pop(f"uic_del_{_rid}", None)
+                st.rerun()
+        elif st.button(T("Delete this note", "ဒီမှတ်စု ဖျက်မယ်"), key=f"{prefix}_del_{_rid}"):
+            st.session_state[f"uic_del_{_rid}"] = True
+            st.rerun()
+
+
+def _render_customize_bar(stage_no):
+    """'✎ Customize' toggle + view-mode switcher. Always visible, on the
+    Dashboard (stage_no None) and on every stage page; the editing
+    controls below appear only while Customize is on. The view mode is
+    per-project and persisted; the Customize toggle itself is session-only
+    (an editing mode, not a project setting)."""
+    _customizing = bool(st.session_state.get("rf_customize"))
+    _tc1, _tc2 = st.columns([1, 2])
+    with _tc1:
+        if st.button(T("✎ Customize", "✎ စိတ်ကြိုက် ပြင်မယ်") if not _customizing
+                     else T("✓ Done", "✓ ပြီးပြီ"),
+                     key=f"uic_toggle_{stage_no or 'dash'}", use_container_width=True):
+            st.session_state["rf_customize"] = not _customizing
+            st.rerun()
+    with _tc2:
+        st.segmented_control(
+            T("View", "ပုံစံ"),
+            options=list(_UI_CUSTOM_VIEW_MODES), selection_mode="single",
+            format_func=lambda _v: {"guided": T("One at a time", "တစ်ဆင့်ချင်း"),
+                                    "all": T("All open", "အကုန်ဖွင့်"),
+                                    "board": T("Board", "Board")}[_v],
+            default=_ui_view_mode(), key="ui_view_mode_seg",
+            on_change=_ui_view_mode_changed)
+    if not _customizing:
+        return
+    st.caption(T("Custom layout for this project only. Order, names and hiding change how the steps look — never the work, the pages, or the progress count.",
+                 "ဒီ project အတွက်ပဲ စိတ်ကြိုက် ပြင်တာပါ။ အစဉ်၊ နာမည်၊ ဖျောက်တာတွေက အဆင့်တွေ ပြပုံပဲ ပြောင်းတယ် — အလုပ်၊ စာမျက်နှာ၊ တိုးတက်မှု ရာခိုင်နှုန်းကို ဘာမှ မထိဘူး။"))
+    _stages = (1, 2, 3) if stage_no is None else (stage_no,)
+    for _n in _stages:
+        _sc1, _sc2 = st.columns([4, 1])
+        with _sc1:
+            st.text_input(T(f"Stage {_n} name", f"အဆင့် {_n} နာမည်"),
+                          value=_ui_stage_display(_n),
+                          key=f"uic_stage_{stage_no or 'dash'}_{_n}")
+        with _sc2:
+            if st.button("✓", key=f"uic_stage_go_{stage_no or 'dash'}_{_n}", use_container_width=True):
+                _ui_rename_stage(_n, st.session_state.get(f"uic_stage_{stage_no or 'dash'}_{_n}"))
+                st.rerun()
+    _add_stage = stage_no
+    if stage_no is None:
+        _add_stage = int(st.selectbox(T("Add to stage", "ဘယ်အဆင့်မှာ ထည့်မလဲ"),
+                                      options=[1, 2, 3],
+                                      format_func=lambda _n: f"{_n} · {_ui_stage_display(_n)}",
+                                      key="uic_add_stage"))
+    _ac1, _ac2 = st.columns([4, 1])
+    with _ac1:
+        st.text_input(T("New step name", "အဆင့်သစ် နာမည်"), value="",
+                      key=f"uic_add_name_{stage_no or 'dash'}", label_visibility="collapsed",
+                      placeholder=T("e.g. My checklist", "ဥပမာ — ကိုယ့် checklist"))
+    with _ac2:
+        if st.button(T("Add", "ထည့်မယ်"), key=f"uic_add_go_{stage_no or 'dash'}", use_container_width=True):
+            _nm = str(st.session_state.get(f"uic_add_name_{stage_no or 'dash'}") or "").strip()
+            if _nm and _ui_add_custom(_add_stage, _nm):
+                _flash(T("Step added — it is your own notes space; it never counts toward progress.",
+                         "အဆင့်သစ် ထည့်ပြီးပြီ — ကိုယ့်မှတ်စု ထားတဲ့နေရာပါ၊ တိုးတက်မှု ရာခိုင်နှုန်းမှာ ဘာမှ မပါဘူး။"))
+            elif not _nm:
+                _flash(T("Type a name first.", "နာမည် အရင် ရိုက်ပါ။"), kind="warning")
+            st.rerun()
+    if st.session_state.get("ui_custom_reset_ask"):
+        st.warning(T("Reset to the standard layout? Your custom order, names, hidden steps and custom notes are removed. Project data is never touched.",
+                     "ပုံမှန် ပုံစံကို ပြန်ထားမလား — စိတ်ကြိုက် အစဉ်၊ နာမည်၊ ဖျောက်ထားတာနဲ့ ကိုယ့်မှတ်စုတွေ ပျက်မယ်။ Project data ဘာမှ မထိဘူး။"))
+        _rc1, _rc2 = st.columns(2)
+        if _rc1.button(T("Yes, reset", "သေချာ ပြန်ထားမယ်"), key="uic_reset_yes", type="primary"):
+            _ui_reset()
+            st.session_state.pop("ui_custom_reset_ask", None)
+            st.session_state.pop("rf_customize", None)
+            _flash(T("Standard layout restored.", "ပုံမှန် ပုံစံအတိုင်း ပြန်ဖြစ်ပြီ။"))
+            st.rerun()
+        if _rc2.button(T("Cancel", "မလုပ်တော့ဘူး"), key="uic_reset_no"):
+            st.session_state.pop("ui_custom_reset_ask", None)
+            st.rerun()
+    elif st.button(T("Reset to default", "ပုံမှန်အတိုင်း ပြန်ထားမယ်"), key="uic_reset"):
+        st.session_state["ui_custom_reset_ask"] = True
+        st.rerun()
+
+
+def _render_ui_custom_row_list(stage_no, prefix):
+    """Compact list of one stage's rows with their controls — used on the
+    Dashboard (all 3 stages) and on Stage 1 pages (no accordion there).
+    Stages 2/3 show the same controls inside their accordion rows."""
+    for _row in _ui_display_rows(stage_no):
+        _nm = T(_row["name_en"], _row["name_mm"])
+        _tag = T(" · hidden", " · ဖျောက်ထားတယ်") if _row["hidden"] else ""
+        _tag += T(" · your notes", " · ကိုယ့်မှတ်စု") if _row["custom"] else ""
+        st.markdown(f"**{(_row['num'] + ' · ') if _row['num'] else ''}{_nm}**{_tag}")
+        _render_ui_row_controls(stage_no, _row, f"{prefix}_{stage_no}")
+        if _row["custom"]:
+            _render_ui_custom_notes(_row, f"{prefix}_{stage_no}")
+        st.divider()
+
+
 def _section_index(stage_no, page_id):
     for _i, _sec in enumerate(_STAGE_SECTIONS.get(stage_no, [])):
         if any(p == page_id for p, _a, _b in _sec[2]):
@@ -8411,7 +8954,7 @@ def _rf_stage_pages(stage_no):
 
 _cur_stage = PAGE_STAGE.get(st.session_state["page"])
 st.session_state["page"] = rf.render_sidebar(
-    [{"label": T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]),
+    [{"label": _ui_stage_display(_n, short=True),
       "pages": _rf_stage_pages(_n), "icon": _RF_STAGE_ICONS[_n]} for _n in range(1, 4)],
     st.session_state["page"],
     page_labels={_p: _PAGE_SHORT.get(_p, page_label(_p)) for _p in PAGE_STAGE},
@@ -8932,17 +9475,17 @@ def stage_status():
     count as 0%."""
     _subs = substep_status()
     return [
-        (_sl("1 · Brief"),
+        (_ui_stage_label(1, "Brief"),
          T("Define objectives & scope", "ရည်ရွယ်ချက်နဲ့ scope သတ်မှတ်ခြင်း"),
          all(_d for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[1][0]:_SUBSTEP_STAGE[1][1]]),
          [_stage_item(_e, _m, "done" if _d else "todo")
           for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[1][0]:_SUBSTEP_STAGE[1][1]]]),
-        (_sl("2 · Fieldwork"),
+        (_ui_stage_label(2, "Fieldwork"),
          T("Design instruments & collect data", "ဒီဇိုင်းဆွဲပြီး ကွင်းဆင်း ဒေတာ ကောက်ယူခြင်း"),
          all(_d for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[2][0]:_SUBSTEP_STAGE[2][1]]),
          [_stage_item(_e, _m, "done" if _d else "todo")
           for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[2][0]:_SUBSTEP_STAGE[2][1]]]),
-        (_sl("3 · Analysis + Report"),
+        (_ui_stage_label(3, "Analysis + Report"),
          T("Generate insights & reports", "Insight နဲ့ report ထုတ်လုပ်ခြင်း"),
          all(_d for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[3][0]:_SUBSTEP_STAGE[3][1]]),
          [_stage_item(_e, _m, "done" if _d else "todo")
@@ -8965,8 +9508,10 @@ def _stage_badge(stage):
 
 def _mobile_stage_label(n):
     """'အဆင့် X / 3 · <stage name>' (MM) / 'Stage X / 3 · <name>' (EN) —
-    v4.12 (Phase 5, script §4): the narrow-screen stage-lines text."""
-    return T(f"Stage {n} / 3 · {_STAGE_SHORT[n]}", f"အဆင့် {n} / 3 · {_STAGE_SHORT_MM[n]}")
+    v4.12 (Phase 5, script §4): the narrow-screen stage-lines text.
+    v4.13: the stage name follows the rename override (display only)."""
+    return T(f"Stage {n} / 3 · {_ui_stage_display(n, short=True)}",
+             f"အဆင့် {n} / 3 · {_ui_stage_display(n, short=True)}")
 
 
 def _render_stage_bar(current_stage=None):
@@ -9004,7 +9549,10 @@ def _render_stage_bar(current_stage=None):
         _state = "done" if _stage_done else ("current" if _n == current_stage else "todo")
         _d_n = sum(1 for _s in _stage_subs if _s[3])
         _t_n = len(_stage_subs)
-        _nm = T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n])
+        # v4.13: the stage name follows the rename override (display only).
+        # The counts above still come from substep_status() — the 10 real
+        # sub-steps — so hiding/renaming/reordering never changes them.
+        _nm = _ui_stage_display(_n, short=True)
         _labels[_n] = (("✓ " if _state == "done" else "") + f"{_n} · {_nm}  \n"
                        f"{_d_n}/{_t_n}" + (f" {T('done', 'ပြီးပြီ')}" if _state == "done" else ""))
         if _state == "done":
@@ -9214,63 +9762,144 @@ def _s3_open_index():
     return _open
 
 
+def _s3_row_body(_i, _state, _row):
+    """Expanded body of one real Stage 3 sub-step: title, one line 'what
+    to do here', one-line summary, a yellow warning when a requirement is
+    unmet, and — where the sub-step has several pages — buttons to pick
+    among them. `_row` is the display row (its name may be a rename
+    override); the canonical index `_i` drives everything, so a rename
+    or reorder can never send the user to the wrong page."""
+    _done, _started, _sum_en, _sum_mm = _state[_i]
+    _status = (T("✅ Done", "✅ ပြီးပြီ") if _done
+               else (T("● In progress", "● လုပ်နေဆဲ") if _started
+                     else T("○ Not started", "○ မစရသေးဘူး")))
+    st.markdown(f"**{_row['num']} · {T(_row['name_en'], _row['name_mm'])}**  {_status}")
+    st.caption(T(_S3_WHAT_EN[_i], _S3_WHAT_MM[_i]))
+    st.caption(T(_sum_en, _sum_mm))
+    _warn = _s3_warning(_i)
+    if _warn:
+        _w_en, _w_mm, _w_target = _warn
+        st.warning(T(_w_en, _w_mm))
+        if st.button(T(f"Go to {_STAGE_SECTIONS[3][_w_target][0]}",
+                       f"{_STAGE_SECTIONS[3][_w_target][0]} ကိုသွားမယ်"),
+                     key=f"s3_warn_go_{_i}"):
+            _s3_go_substep(_w_target)
+            st.rerun()
+    _ids = list(_row["pages"])
+    if _i == 3:
+        # v4.11 (Phase 4): per-type display (script §9) — a qual
+        # project shows no Quantitative, a Survey project no
+        # Qualitative, mixed shows both. Hidden from the accordion
+        # only; the page itself stays in the sidebar.
+        _ids = _s34_visible_pages(_ids)
+    if len(_ids) > 1:
+        _cols = st.columns(len(_ids))
+        for _c, _pid in zip(_cols, _ids):
+            with _c:
+                if st.button(_PAGE_SHORT.get(_pid, page_label(_pid)),
+                             key=f"s3_way_{_i}_{re.sub(r'[^\w]+', '_', _pid)}",
+                             use_container_width=True,
+                             type="primary" if st.session_state.get("page") == _pid else "secondary"):
+                    st.session_state["page"] = _pid
+                    st.rerun()
+
+
+def _s3_status_line(_i, _state):
+    _done, _started, _sum_en, _sum_mm = _state[_i]
+    _status = (T("✅ Done", "✅ ပြီးပြီ") if _done
+               else (T("● In progress", "● လုပ်နေဆဲ") if _started
+                     else T("○ Not started", "○ မစရသေးဘူး")))
+    return _status, _sum_en, _sum_mm
+
+
 def _render_s3_accordion():
     """Stage 3's 5 sub-steps as an accordion: one open at a time, the rest
     one line each (number · name · status · one-line summary). The open
     sub-step shows its title, one line 'what to do here', its work area
     (the page below), a yellow warning when a requirement is unmet, and —
     where the sub-step has several pages — buttons to pick among them.
-    No locks: every row opens directly."""
+    No locks: every row opens directly.
+    v4.13 (Phase 6): the rows come from _ui_display_rows() — the saved
+    order, rename overrides, and hidden steps of THIS project. View modes:
+    guided (default, one open at a time), all (every row expanded),
+    board (all rows as cards). A hidden step is hidden from the list
+    only — its pages stay reachable. Custom steps show their notes
+    editor; they never count toward progress."""
     _state = _s3_substep_state()
     _open = _s3_open_index()
-    _secs = _STAGE_SECTIONS[3]
+    _render_customize_bar(3)
+    _mode = _ui_view_mode()
+    _customizing = bool(st.session_state.get("rf_customize"))
+    _rows = [r for r in _ui_display_rows(3) if not r["hidden"] or _customizing]
+    _open_custom = st.session_state.get("s3_open_custom")
     st.markdown(
         "<style>"
         '[class*="st-key-s3_row_"] button { white-space: normal !important; text-align: left; min-height: 2.75rem; }'
         '[class*="st-key-s3_way_"] button { white-space: normal !important; }'
+        '[class*="st-key-s3_board_"] button { white-space: normal !important; text-align: left; min-height: 3rem; }'
+        '[class*="st-key-uic_"] button { white-space: normal !important; }'
         "</style>", unsafe_allow_html=True)
-    for _i, (_sec_en, _sec_mm, _pages) in enumerate(_secs):
-        _num, _name = _sec_en.split(" ", 1)
-        _mm_name = _sec_mm.split(" ", 1)[1]
-        _done, _started, _sum_en, _sum_mm = _state[_i]
-        _status = (T("✅ Done", "✅ ပြီးပြီ") if _done
-                   else (T("● In progress", "● လုပ်နေဆဲ") if _started
-                         else T("○ Not started", "○ မစရသေးဘူး")))
-        if _i == _open:
-            st.markdown(f"**{_num} · {T(_name, _mm_name)}**  {_status}")
-            st.caption(T(_S3_WHAT_EN[_i], _S3_WHAT_MM[_i]))
-            st.caption(T(_sum_en, _sum_mm))
-            _warn = _s3_warning(_i)
-            if _warn:
-                _w_en, _w_mm, _w_target = _warn
-                st.warning(T(_w_en, _w_mm))
-                if st.button(T(f"Go to {_STAGE_SECTIONS[3][_w_target][0]}",
-                               f"{_STAGE_SECTIONS[3][_w_target][0]} ကိုသွားမယ်"),
-                             key=f"s3_warn_go_{_i}"):
-                    _s3_go_substep(_w_target)
+    if _mode == "board":
+        _cols = st.columns(2)
+        for _k, _row in enumerate(_rows):
+            with _cols[_k % 2]:
+                if _row["custom"]:
+                    _lbl = f"{T(_row['name_en'], _row['name_mm'])} · {T('✎ Your notes', '✎ ကိုယ့်မှတ်စု')}"
+                    if st.button(_lbl, key=f"s3_board_{_row['id']}", use_container_width=True,
+                                 type="primary" if _open_custom == _row["id"] else "secondary"):
+                        st.session_state["s3_open_custom"] = _row["id"]
+                        st.rerun()
+                else:
+                    _status, _sum_en, _sum_mm = _s3_status_line(_row["canon"], _state)
+                    _lbl = (f"{_row['num']} · {T(_row['name_en'], _row['name_mm'])} · {_status} · "
+                            f"{T(_sum_en, _sum_mm)}")
+                    if st.button(_lbl, key=f"s3_board_{_row['canon']}", use_container_width=True,
+                                 type="primary" if _row["canon"] == _open and not _open_custom else "secondary"):
+                        st.session_state.pop("s3_open_custom", None)
+                        _s3_go_substep(_row["canon"])
+                        st.rerun()
+        if _customizing:
+            # Board + Customize: the row list below the grid carries every
+            # row's controls (the grid itself stays clean cards).
+            _render_ui_custom_row_list(3, "uic_s3acc")
+        elif _open_custom:
+            _crow = next((r for r in _rows if r["custom"] and r["id"] == _open_custom), None)
+            if _crow is not None:
+                st.markdown(f"**{T(_crow['name_en'], _crow['name_mm'])}**")
+                _render_ui_custom_notes(_crow, "uic_s3acc")
+        st.divider()
+        return
+    for _row in _rows:
+        if _row["custom"]:
+            _is_open = _open_custom == _row["id"]
+            if _mode == "all" or _is_open:
+                st.markdown(f"**{T(_row['name_en'], _row['name_mm'])}**  {T('✎ Your notes', '✎ ကိုယ့်မှတ်စု')}")
+                if _customizing:
+                    _render_ui_row_controls(3, _row, "uic_s3acc")
+                _render_ui_custom_notes(_row, "uic_s3acc")
+            else:
+                _label = f"{T(_row['name_en'], _row['name_mm'])} · {T('✎ Your notes', '✎ ကိုယ့်မှတ်စု')}"
+                if st.button(_label, key=f"s3_row_{_row['id']}", use_container_width=True):
+                    st.session_state["s3_open_custom"] = _row["id"]
                     st.rerun()
-            _ids = [p for p, _a, _b in _pages]
-            if _i == 3:
-                # v4.11 (Phase 4): per-type display (script §9) — a qual
-                # project shows no Quantitative, a Survey project no
-                # Qualitative, mixed shows both. Hidden from the accordion
-                # only; the page itself stays in the sidebar.
-                _ids = _s34_visible_pages(_ids)
-            if len(_ids) > 1:
-                _cols = st.columns(len(_ids))
-                for _c, _pid in zip(_cols, _ids):
-                    with _c:
-                        if st.button(_PAGE_SHORT.get(_pid, page_label(_pid)),
-                                     key=f"s3_way_{_i}_{re.sub(r'[^\w]+', '_', _pid)}",
-                                     use_container_width=True,
-                                     type="primary" if st.session_state.get("page") == _pid else "secondary"):
-                            st.session_state["page"] = _pid
-                            st.rerun()
+                if _customizing:
+                    _render_ui_row_controls(3, _row, "uic_s3acc")
+            continue
+        _i = _row["canon"]
+        _status, _sum_en, _sum_mm = _s3_status_line(_i, _state)
+        _is_open = (_i == _open and not _open_custom)
+        if _mode == "all" or _is_open:
+            _s3_row_body(_i, _state, _row)
+            if _customizing:
+                _render_ui_row_controls(3, _row, "uic_s3acc")
         else:
-            _label = f"{_num} · {T(_name, _mm_name)} · {_status} · {T(_sum_en, _sum_mm)}"
+            _label = f"{_row['num']} · {T(_row['name_en'], _row['name_mm'])} · {_status} · {T(_sum_en, _sum_mm)}"
             if st.button(_label, key=f"s3_row_{_i}", use_container_width=True):
+                st.session_state.pop("s3_open_custom", None)
                 _s3_go_substep(_i)
                 st.rerun()
+            if _customizing:
+                _render_ui_row_controls(3, _row, "uic_s3acc")
     st.divider()
 
 
@@ -9290,7 +9919,11 @@ def _render_s3_nav_buttons():
     _state = _s3_substep_state()
     _done, _started, _sum_en, _sum_mm = _state[_open]
     _sec_en = _STAGE_SECTIONS[3][_open][0]
-    _is_last = _open == 4
+    # v4.13: "next" is the next VISIBLE sub-step in display order — a
+    # hidden step is skipped by the button (its page stays reachable
+    # directly). Custom steps are notes, never a next destination.
+    _next = _ui_next_visible(3, _open)
+    _is_last = _next is None
     _main_en = "Generate the report" if _is_last else "Save and go to next step →"
     _main_mm = "Report ထုတ်မယ်" if _is_last else "သိမ်းပြီး နောက်တစ်ဆင့် →"
     st.markdown(
@@ -9314,7 +9947,7 @@ def _render_s3_nav_buttons():
                                  "အပေါ်မှာ analysis နဲ့ report type ရွေးပြီး export လုပ်ပါ — ဖိုင်တွေ deliverable စာရင်းမှာ ပေါ်မယ်။"), kind="info")
                     st.rerun()
                 else:
-                    _s3_go_substep(_open + 1)
+                    _s3_go_substep(_next)
                     st.rerun()
         with _c2:
             if st.button(T("Save only", "သိမ်းရုံပဲ"), key="rf_s3_save_only", use_container_width=True):
@@ -9567,66 +10200,146 @@ def _s2_open_index():
     return _open
 
 
+def _s2_row_body(_i, _state, _row):
+    """Expanded body of one real Stage 2 sub-step: title, one line 'what
+    to do here', one-line summary, a yellow warning when a requirement is
+    unmet, and — where the sub-step has several ways — buttons to pick
+    among them. `_row` is the display row (its name may be a rename
+    override); the canonical index `_i` drives everything."""
+    _done, _started, _sum_en, _sum_mm = _state[_i]
+    _status = (T("✅ Done", "✅ ပြီးပြီ") if _done
+               else (T("● In progress", "● လုပ်နေဆဲ") if _started
+                     else T("○ Not started", "○ မစရသေးဘူး")))
+    st.markdown(f"**{_row['num']} · {T(_row['name_en'], _row['name_mm'])}**  {_status}")
+    _what_en, _what_mm = _s2_what(_i)
+    st.caption(T(_what_en, _what_mm))
+    st.caption(T(_sum_en, _sum_mm))
+    _warn = _s2_warning(_i)
+    if _warn:
+        _w_en, _w_mm, _w_page, _w_target = _warn
+        st.warning(T(_w_en, _w_mm))
+        if st.button(T(f"Go to {_w_page or _STAGE_SECTIONS[2][_w_target][0]}",
+                       f"{_w_page or _STAGE_SECTIONS[2][_w_target][0]} ကိုသွားမယ်"),
+                     key=f"s2_warn_go_{_i}"):
+            if _w_page is not None:
+                st.session_state["page"] = _w_page
+            else:
+                _s2_go_substep(_w_target)
+            st.rerun()
+    _ways = _s2_ways(_i)
+    if len(_ways) > 1:
+        _cols = st.columns(len(_ways))
+        for _c, (_pid, _tab, _wlen, _wlmm) in zip(_cols, _ways):
+            with _c:
+                if _pid == "Research Design":
+                    _cur_tab = st.session_state.get("rd_tab_request", st.session_state.get("rd_tab_radio", 0))
+                else:
+                    _cur_tab = st.session_state.get("fw_tab_request", st.session_state.get("fw_tab_radio", 0))
+                if st.button(T(_wlen, _wlmm),
+                             key=f"s2_way_{_i}_{re.sub(r'[^\w]+', '_', _pid)}_{_tab}",
+                             use_container_width=True,
+                             type="primary" if st.session_state.get("page") == _pid and _cur_tab == _tab else "secondary"):
+                    st.session_state["s2_open"] = _i
+                    _s2_go_way(_pid, _tab)
+                    st.rerun()
+
+
+def _s2_status_line(_i, _state):
+    _done, _started, _sum_en, _sum_mm = _state[_i]
+    _status = (T("✅ Done", "✅ ပြီးပြီ") if _done
+               else (T("● In progress", "● လုပ်နေဆဲ") if _started
+                     else T("○ Not started", "○ မစရသေးဘူး")))
+    return _status, _sum_en, _sum_mm
+
+
 def _render_s2_accordion():
     """Stage 2's 3 sub-steps as an accordion: one open at a time, the rest
     one line each (number · name · status · one-line summary). The open
     sub-step shows its title, one line 'what to do here', its work area
     (the page below), a yellow warning when a requirement is unmet, and —
     where the sub-step has several ways — buttons to pick among them.
-    No locks: every row opens directly."""
+    No locks: every row opens directly.
+    v4.13 (Phase 6): the rows come from _ui_display_rows() — the saved
+    order, rename overrides, and hidden steps of THIS project. View modes:
+    guided (default, one open at a time), all (every row expanded),
+    board (all rows as cards). A hidden step is hidden from the list
+    only — its pages stay reachable. Custom steps show their notes
+    editor; they never count toward progress."""
     _state = _s2_substep_state()
     _open = _s2_open_index()
-    _secs = _STAGE_SECTIONS[2]
+    _render_customize_bar(2)
+    _mode = _ui_view_mode()
+    _customizing = bool(st.session_state.get("rf_customize"))
+    _rows = [r for r in _ui_display_rows(2) if not r["hidden"] or _customizing]
+    _open_custom = st.session_state.get("s2_open_custom")
     st.markdown(
         "<style>"
         '[class*="st-key-s2_row_"] button { white-space: normal !important; text-align: left; min-height: 2.75rem; }'
         '[class*="st-key-s2_way_"] button { white-space: normal !important; }'
+        '[class*="st-key-s2_board_"] button { white-space: normal !important; text-align: left; min-height: 3rem; }'
+        '[class*="st-key-uic_"] button { white-space: normal !important; }'
         "</style>", unsafe_allow_html=True)
-    for _i, (_sec_en, _sec_mm, _pages) in enumerate(_secs):
-        _num, _name = _sec_en.split(" ", 1)
-        _mm_name = _sec_mm.split(" ", 1)[1]
-        _done, _started, _sum_en, _sum_mm = _state[_i]
-        _status = (T("✅ Done", "✅ ပြီးပြီ") if _done
-                   else (T("● In progress", "● လုပ်နေဆဲ") if _started
-                         else T("○ Not started", "○ မစရသေးဘူး")))
-        if _i == _open:
-            st.markdown(f"**{_num} · {T(_name, _mm_name)}**  {_status}")
-            _what_en, _what_mm = _s2_what(_i)
-            st.caption(T(_what_en, _what_mm))
-            st.caption(T(_sum_en, _sum_mm))
-            _warn = _s2_warning(_i)
-            if _warn:
-                _w_en, _w_mm, _w_page, _w_target = _warn
-                st.warning(T(_w_en, _w_mm))
-                if st.button(T(f"Go to {_w_page or _STAGE_SECTIONS[2][_w_target][0]}",
-                               f"{_w_page or _STAGE_SECTIONS[2][_w_target][0]} ကိုသွားမယ်"),
-                             key=f"s2_warn_go_{_i}"):
-                    if _w_page is not None:
-                        st.session_state["page"] = _w_page
-                    else:
-                        _s2_go_substep(_w_target)
+    if _mode == "board":
+        _cols = st.columns(2)
+        for _k, _row in enumerate(_rows):
+            with _cols[_k % 2]:
+                if _row["custom"]:
+                    _lbl = f"{T(_row['name_en'], _row['name_mm'])} · {T('✎ Your notes', '✎ ကိုယ့်မှတ်စု')}"
+                    if st.button(_lbl, key=f"s2_board_{_row['id']}", use_container_width=True,
+                                 type="primary" if _open_custom == _row["id"] else "secondary"):
+                        st.session_state["s2_open_custom"] = _row["id"]
+                        st.rerun()
+                else:
+                    _status, _sum_en, _sum_mm = _s2_status_line(_row["canon"], _state)
+                    _lbl = (f"{_row['num']} · {T(_row['name_en'], _row['name_mm'])} · {_status} · "
+                            f"{T(_sum_en, _sum_mm)}")
+                    if st.button(_lbl, key=f"s2_board_{_row['canon']}", use_container_width=True,
+                                 type="primary" if _row["canon"] == _open and not _open_custom else "secondary"):
+                        st.session_state.pop("s2_open_custom", None)
+                        _s2_go_substep(_row["canon"])
+                        st.rerun()
+        if _customizing:
+            # Board + Customize: the row list below the grid carries every
+            # row's controls (the grid itself stays clean cards).
+            _render_ui_custom_row_list(2, "uic_s2acc")
+        elif _open_custom:
+            _crow = next((r for r in _rows if r["custom"] and r["id"] == _open_custom), None)
+            if _crow is not None:
+                st.markdown(f"**{T(_crow['name_en'], _crow['name_mm'])}**")
+                _render_ui_custom_notes(_crow, "uic_s2acc")
+        st.divider()
+        return
+    for _row in _rows:
+        if _row["custom"]:
+            _is_open = _open_custom == _row["id"]
+            if _mode == "all" or _is_open:
+                st.markdown(f"**{T(_row['name_en'], _row['name_mm'])}**  {T('✎ Your notes', '✎ ကိုယ့်မှတ်စု')}")
+                if _customizing:
+                    _render_ui_row_controls(2, _row, "uic_s2acc")
+                _render_ui_custom_notes(_row, "uic_s2acc")
+            else:
+                _label = f"{T(_row['name_en'], _row['name_mm'])} · {T('✎ Your notes', '✎ ကိုယ့်မှတ်စု')}"
+                if st.button(_label, key=f"s2_row_{_row['id']}", use_container_width=True):
+                    st.session_state["s2_open_custom"] = _row["id"]
                     st.rerun()
-            _ways = _s2_ways(_i)
-            if len(_ways) > 1:
-                _cols = st.columns(len(_ways))
-                for _c, (_pid, _tab, _wlen, _wlmm) in zip(_cols, _ways):
-                    with _c:
-                        if _pid == "Research Design":
-                            _cur_tab = st.session_state.get("rd_tab_request", st.session_state.get("rd_tab_radio", 0))
-                        else:
-                            _cur_tab = st.session_state.get("fw_tab_request", st.session_state.get("fw_tab_radio", 0))
-                        if st.button(T(_wlen, _wlmm),
-                                     key=f"s2_way_{_i}_{re.sub(r'[^\w]+', '_', _pid)}_{_tab}",
-                                     use_container_width=True,
-                                     type="primary" if st.session_state.get("page") == _pid and _cur_tab == _tab else "secondary"):
-                            st.session_state["s2_open"] = _i
-                            _s2_go_way(_pid, _tab)
-                            st.rerun()
+                if _customizing:
+                    _render_ui_row_controls(2, _row, "uic_s2acc")
+            continue
+        _i = _row["canon"]
+        _status, _sum_en, _sum_mm = _s2_status_line(_i, _state)
+        _is_open = (_i == _open and not _open_custom)
+        if _mode == "all" or _is_open:
+            _s2_row_body(_i, _state, _row)
+            if _customizing:
+                _render_ui_row_controls(2, _row, "uic_s2acc")
         else:
-            _label = f"{_num} · {T(_name, _mm_name)} · {_status} · {T(_sum_en, _sum_mm)}"
+            _label = f"{_row['num']} · {T(_row['name_en'], _row['name_mm'])} · {_status} · {T(_sum_en, _sum_mm)}"
             if st.button(_label, key=f"s2_row_{_i}", use_container_width=True):
+                st.session_state.pop("s2_open_custom", None)
                 _s2_go_substep(_i)
                 st.rerun()
+            if _customizing:
+                _render_ui_row_controls(2, _row, "uic_s2acc")
     st.divider()
 
 
@@ -9645,7 +10358,12 @@ def _render_s2_nav_buttons():
     _state = _s2_substep_state()
     _done, _started, _sum_en, _sum_mm = _state[_open]
     _sec_en = _STAGE_SECTIONS[2][_open][0]
-    _is_last = _open == 2
+    # v4.13: "next" is the next VISIBLE sub-step in display order — a
+    # hidden step is skipped by the button (its page stays reachable
+    # directly). From the last visible step of Stage 2 it goes to the
+    # first visible step of Stage 3 (3.1 unless hidden).
+    _next = _ui_next_visible(2, _open)
+    _is_last = _next is None
     st.markdown(
         "<style>"
         '[class*="st-key-rf_s2_nav"] { position: sticky; bottom: 0; z-index: 999; '
@@ -9660,9 +10378,10 @@ def _render_s2_nav_buttons():
         with _c1:
             if st.button(T("Save and go to next step →", "သိမ်းပြီး နောက်တစ်ဆင့် →"), key="rf_s2_next", use_container_width=True, type="primary"):
                 if _is_last:
-                    _s3_go_substep(0)
+                    _first3 = _ui_next_visible(3, -1)
+                    _s3_go_substep(_first3 if _first3 is not None else 0)
                 else:
-                    _s2_go_substep(_open + 1)
+                    _s2_go_substep(_next)
                 st.rerun()
         with _c2:
             if st.button(T("Save only", "သိမ်းရုံပဲ"), key="rf_s2_save_only", use_container_width=True):
@@ -9750,7 +10469,9 @@ if _stage_no:
     st.session_state[f"stage_last_{_stage_no}"] = page
     _stg = stage_status()[_stage_no - 1]
     _sh_txt, _sh_cls = _stage_badge(_stg)
-    _sh_nm = _STAGE_NAME_EN[_stage_no]
+    # v4.13: the stage name follows the rename override (display only);
+    # _ui_stage_display already returns the current language's text.
+    _sh_nm = _ui_stage_display(_stage_no)
     # Design copy: 3-step tracker (real status) + one quiet line; the page's own
     # title follows. The section / step radio rows are gone — the sidebar lists the
     # pages of the open stage instead.
@@ -9760,7 +10481,7 @@ if _stage_no:
         _render_stage_bar(current_stage=_stage_no)
     st.markdown(
         '<div class="rf-stage-line"><span>' + T("Stage", "အဆင့်") + f" {_stage_no} / 3</span><b>"
-        + html.escape(T(_sh_nm, _STAGE_MM.get(_sh_nm))) + "</b>"
+        + html.escape(_sh_nm) + "</b>"
         '<span class="rf-pill ' + _sh_cls + '">' + html.escape(_sh_txt.split(" ", 1)[-1]) + "</span>"
         "<span>" + html.escape(current_project()) + "</span></div>",
         unsafe_allow_html=True,
@@ -10063,6 +10784,13 @@ def batch_run_queue(queue, status_box=None, mode="fgd"):
             "quota_stopped": stopped_quota}
 
 
+if _stage_no == 1:
+    # v4.13 (Phase 6): Stage 1 has no accordion — the customize bar
+    # renders here, with this stage's row list while Customize is on.
+    _render_customize_bar(1)
+    if st.session_state.get("rf_customize"):
+        _render_ui_custom_row_list(1, "uic_s1")
+
 if _stage_no == 2:
     # v4.11 (Phase 4): Stage 2 is a 3-sub-step accordion (script §3(ဂ)).
     # Rendered here, next to the Stage 3 one above.
@@ -10094,6 +10822,14 @@ if page == "Dashboard":
     # so "X% · 0 of 5" with the Brief complete cannot happen again.
     # Current = first stage not fully done (None when all 3 are done).
     _render_stage_bar(current_stage=_cur_step)
+    # v4.13 (Phase 6): per-project customization for this project —
+    # toggle + view modes here, and the full row list while Customize
+    # is on (move / rename / hide-show / add custom / reset).
+    _render_customize_bar(None)
+    if st.session_state.get("rf_customize"):
+        for _n in (1, 2, 3):
+            st.markdown(f"**{_n} · {_ui_stage_display(_n)}**")
+            _render_ui_custom_row_list(_n, "uic_dash")
     if _cur_step:
         _cur_label, _cur_desc, _cur_started, _cur_subs = _stages[_cur_step - 1]
         _cur_name = _cur_label.split(" · ", 1)[1]
