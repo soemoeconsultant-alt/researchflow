@@ -55,12 +55,16 @@ def _rf_page_icon():
 st.set_page_config(
     page_title="ResearchFlow Master | AI Market Research",
     page_icon=_rf_page_icon(),
-    layout="wide"
+    layout="wide",
+    # v4.14 (script §3(င)): sidebar closed by default — the stage bar on
+    # top is the navigation; the user opens the sidebar (☰/arrow) only
+    # when they want Dashboard / New project / Prompt Library / Profile.
+    initial_sidebar_state="collapsed",
 )
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.13"
+APP_VERSION = "4.14"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -8308,7 +8312,6 @@ _STAGE_HOME = {1: "Client Brief", 2: "Research Design", 3: "Upload & Transcribe"
 # Fieldworks (Survey tab); 3.2/3.3 share Data Cleansing — 3.3 opens
 # straight on the Codebook tab via dc_tab_request (Phase 3 tab deep-link;
 # st.tabs cannot be set programmatically, so Data Cleansing uses a radio).
-# _rf_stage_pages lists each page once.
 _STAGE_SECTIONS = {
     1: [
         ("1.1 Client Brief", "1.1 Client Brief", [
@@ -8936,37 +8939,21 @@ _RF_ICONS = {
 _RF_STAGE_ICONS = {1: "brief", 2: "mic", 3: "magnifier-chart"}
 
 
-def _rf_stage_pages(stage_no):
-    """Pages of a stage in menu order (from _STAGE_SECTIONS; one-page stages: their home).
-    v4.08: a page can back two sub-steps (Research Design: Screener + DG;
-    Fieldworks: Recruitment + Survey; Data Cleansing: cleansing + Codebook),
-    so each page is listed once, in first-appearance order."""
-    _secs = _STAGE_SECTIONS.get(stage_no)
-    if not _secs:
-        return [_STAGE_HOME[stage_no]]
-    _seen = []
-    for _sec in _secs:
-        for p, _a, _b in _sec[2]:
-            if p not in _seen:
-                _seen.append(p)
-    return _seen
-
-
 _cur_stage = PAGE_STAGE.get(st.session_state["page"])
+# v4.14 (script §3(င)): the sidebar holds NO stage entries — stages are
+# reached only via the clickable top stage bar (v4.09) and the Dashboard.
+# render_sidebar([]) is safe: _norm_stages([]) is [], all_pages is just the
+# top/bottom items, and no stage button is drawn. Page ids unchanged;
+# _rf_stage_pages (v4.08 helper, sidebar-only) is deleted with this change.
 st.session_state["page"] = rf.render_sidebar(
-    [{"label": _ui_stage_display(_n, short=True),
-      "pages": _rf_stage_pages(_n), "icon": _RF_STAGE_ICONS[_n]} for _n in range(1, 4)],
+    [],
     st.session_state["page"],
-    page_labels={_p: _PAGE_SHORT.get(_p, page_label(_p)) for _p in PAGE_STAGE},
-    page_icons=_RF_ICONS,
     # v4.10 (Phase 3): FGD Path is out of the menu — its guided pattern is
     # now Stage 3's accordion; the page id still redirects (see below).
     top_items=[("Dashboard", page_label("Dashboard"), "home")],
     bottom_items=[("New Project", T("New project", "Project အသစ်"), "plus"),
                   ("Prompt Library", page_label("Prompt Library"), "book"),
                   ("Profile", page_label("Profile"), "people")],
-    # a stage button reopens the last page used in that stage (as before)
-    stage_targets=[st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n]) for _n in range(1, 4)],
 )
 
 _storage_label = (
@@ -10473,8 +10460,9 @@ if _stage_no:
     # _ui_stage_display already returns the current language's text.
     _sh_nm = _ui_stage_display(_stage_no)
     # Design copy: 3-step tracker (real status) + one quiet line; the page's own
-    # title follows. The section / step radio rows are gone — the sidebar lists the
-    # pages of the open stage instead.
+    # title follows. The section / step radio rows are gone — the stage bar
+    # above is the only stage navigation; the sidebar holds no stage entries
+    # (v4.14, script §3(င)), sub-steps open from this page's accordion.
     with st.container(key="rf_stagebar"):
         # v4.09 (Phase 2): clickable 3-box stage bar + real % (script §3(ခ)).
         # Current = the open stage; done / todo from the 10 sub-steps.
