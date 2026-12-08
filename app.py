@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.08"
+APP_VERSION = "4.09"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -8503,438 +8503,10 @@ def _stage_item(en, mm, state):
     return (en, mm, state)
 
 
-def stage_status():
-    """(label, description, done, sub_items) per stage, from real files only.
-    v4.08: 3 stages (Brief / Fieldwork / Analysis + Report). Each stage
-    lists its own sub-items with per-item status. A stage counts as done
-    when its output files exist in this project."""
-    audio_n, tr_n, merged_n, chunk_n, pending_n = _data_prep_counts()
-    an_n = len(list(ANALYSIS_DIR.glob("*_analysis.txt")))
-    rep_n = len(list(REPORTS_DIR.glob("*.pptx"))) + len(list(REPORTS_DIR.glob("*.docx")))
-    pptx_n = len(list(REPORTS_DIR.glob("*.pptx")))
-    proposal_n = 1 if (NOTES_DIR / "proposal.docx").exists() else 0
-    quotation_n = len(_quotation_versions())
-    quant_n = len(list(ANALYSIS_DIR.glob("quant_*.txt")))
-    multi_n = len(list(ANALYSIS_DIR.glob("multi_*_analysis.txt")))
-    note_n = len([f for f in NOTES_DIR.glob("*")
-                  if f.is_file() and f.name not in {"brief.json", "project.json"}])
-    any_files = audio_n + tr_n + an_n + rep_n > 0
-    brief = load_brief()
-    design = load_design()
-    # v3.46: workflow gate (display only) — Research Design and Fieldworks
-    # (both Stage 2 since v4.08) must not show as started until client
-    # approval recorded in the Stage 1 Proposal & Quotation step is
-    # "Approved". Read-only: no data is written here; the Stage 2 sub-items
-    # below are forced to "todo" (Not started) until then, even if
-    # design/fieldwork files exist.
-    _approved = brief.get("approval") == "Approved"
-    _d_methods = design.get("methods") or []
-    _d_q = design.get("questionnaire") or {}
-    _d_qs = (_d_q.get("questions") or []) if isinstance(_d_q, dict) else (_d_q if isinstance(_d_q, list) else [])
-    _d2_items = [
-        _stage_item("Screener", "Screener",
-                    "done" if _d_qs else "todo"),
-        _stage_item("Discussion Guide", "Discussion Guide",
-                    "done" if design.get("dg_text") or _d_methods == ["Survey"] else "todo"),
-    ]
-    if not _approved:
-        _d2_items = [(_e, _m, "todo") for _e, _m, _s in _d2_items]
-    _fw_counts = fieldwork_counts(design, load_fieldwork())
-    _fw_q = design.get("questionnaire") or {}
-    _fw_qs = _fw_q.get("questions") if isinstance(_fw_q, dict) else []
-    _qc_checked, _qc_corrected, _qc_needs, _qc_total, _qc_audited = _qc_summary()
-    _ins_saved_n = len(load_insights().get("insights", []))
-    _fw_items = [
-        _stage_item("Form", "Form", "done" if _fw_qs else "todo"),
-        _stage_item("F2F discussion", "F2F discussion", "done" if audio_n > 0 else "todo"),
-        _stage_item("Submit data", "ဒေတာ တင်ခြင်း", "done" if _fw_counts["responses"] > 0 else "todo"),
-        _stage_item("Record", "အသံသွင်းခြင်း", "done" if audio_n > 0 else "todo"),
-        _stage_item("Interview management", "Interview စီမံခန့်ခွဲခြင်း", "done" if _fw_counts["participants"] > 0 else "todo"),
-        _stage_item("Survey data", "Survey ဒေတာ", "done" if quant_n > 0 or _fw_counts["survey_files"] > 0 else "todo"),
-        _stage_item("Field notes", "ကွင်းဆင်းမှတ်စု", "done" if _fw_counts["notes"] > 0 else "todo"),
-        _stage_item("Tracking", "ခြေရာခံခြင်း", "done" if _fw_counts["sessions_confirmed"] > 0 or _fw_counts["responses"] > 0 else "todo"),
-    ]
-    if not _approved:
-        _fw_items = [(_e, _m, "todo") for _e, _m, _s in _fw_items]
-    return [
-        (_sl("1 · Brief"),
-         T("Define objectives & scope", "ရည်ရွယ်ချက်နဲ့ scope သတ်မှတ်ခြင်း"),
-         brief.get("approval") == "Approved",
-         [
-             _stage_item("Client info", "Client info", "done" if brief.get("client_name") else "todo"),
-             _stage_item("Project info", "Project info", "done" if brief.get("project_code") or brief.get("background") else "todo"),
-             _stage_item("Objectives", "ရည်ရွယ်ချက်များ", "done" if brief.get("objectives") else "todo"),
-             _stage_item("Target audience", "ပစ်မှတ်အုပ်စု", "done" if brief.get("target_audience") else "todo"),
-             _stage_item("Scope", "Scope", "done" if brief.get("scope") else "todo"),
-             _stage_item("Timeline", "အချိန်ဇယား", "done" if brief.get("timeline_start") and brief.get("timeline_end") else "todo"),
-             _stage_item("Deliverables", "ထုတ်ပေးမည့်အရာများ", "done" if brief.get("deliverables") else "todo"),
-              _stage_item("Proposal draft", "Proposal draft", "done" if proposal_n else "todo"),
-              _stage_item("Quotation", "Quotation", "done" if quotation_n else "todo"),
-             _stage_item("Approval", "အတည်ပြုချက်", "done" if brief.get("approval") == "Approved" else "todo"),
-         ]),
-        (_sl("2 · Fieldwork"),
-         T("Design instruments & collect data", "ဒီဇိုင်းဆွဲပြီး ကွင်းဆင်း ဒေတာ ကောက်ယူခြင်း"),
-         all(_s == "done" for _e, _m, _s in _d2_items + _fw_items),
-         _d2_items + _fw_items),
-        (_sl("3 · Analysis + Report"),
-         T("Generate insights & reports", "Insight နဲ့ report ထုတ်လုပ်ခြင်း"),
-         an_n > 0 or rep_n > 0,
-         [
-             _stage_item("Upload", "Upload", "done" if audio_n > 0 else "todo"),
-             _stage_item("Batch", "Batch", "done" if audio_n > 0 and pending_n == 0 else "todo"),
-             _stage_item("Split", "ခွဲခြင်း", "done" if chunk_n > 0 else "todo"),
-             _stage_item("Transcribe", "Transcript လုပ်ခြင်း", "done" if tr_n > 0 else "todo"),
-             _stage_item("Merge", "ပေါင်းခြင်း", "done" if merged_n > 0 else "todo"),
-             _stage_item("QC: check", "QC: စစ်ဆေးခြင်း", "done" if _qc_checked > 0 else "todo"),
-             _stage_item("QC: correct", "QC: ပြင်ဆင်ခြင်း", "done" if _qc_corrected > 0 else "todo"),
-             _stage_item("QC: status", "QC: အခြေအနေ", "done" if _qc_checked > 0 else "todo"),
-             _stage_item("QC: audit trail", "QC: audit trail", "done" if _qc_audited > 0 else "todo"),
-             _stage_item("Qual analysis", "Qual ခွဲခြမ်းစိတ်ဖြာမှု", "done" if an_n > 0 else "todo"),
-             _stage_item("Quant analysis", "Quant ခွဲခြမ်းစိတ်ဖြာမှု", "done" if quant_n > 0 else "todo"),
-             _stage_item("Insights (Qual + Quant)", "Insights (Qual + Quant)", "done" if _ins_saved_n > 0 else "todo"),
-             _stage_item("Report (PPTX / DOCX)", "Report (PPTX / DOCX)", "done" if rep_n > 0 else "todo"),
-             _stage_item("Presentation (PPTX export)", "တင်ပြမှု (PPTX export)", "done" if pptx_n > 0 else "todo"),
-         ]),
-    ]
-
-
-def _stage_badge(stage):
-    """Honest badge from a stage_status() tuple: Done ONLY when every
-    sub-item is done (no 'todo' and no 'coming'); In progress when at least
-    one sub-item is done; otherwise Not started. (v3.24 fix: stages 3/4/5
-    used to show Done from file counts while sub-items were still coming.)"""
-    _label, _desc, _done_flag, _subs = stage
-    if _subs and all(_s == "done" for _en, _mm, _s in _subs):
-        return (T("✅ Done", "✅ ပြီးပြီ"), "done")
-    if any(_s == "done" for _en, _mm, _s in _subs):
-        return (T("● In progress", "● လုပ်နေဆဲ"), "wip")
-    return (T("○ Not started", "○ မစရသေးဘူး"), "todo")
-
-
-# --- FGD guided path (v4.03, Option A of the simplification plan) ---
-# One page, 5 steps in order: audio -> transcribe -> codebook -> analysis ->
-# report. A view on top of the existing pages only: nothing is deleted,
-# moved, hidden, or renamed. Every step's status comes from real project
-# files — a step is never shown as done without file evidence.
-_FGD_AUDIO_EXTS = {".mp3", ".wav", ".m4a"}
-
-
-def _fgd_audio_files():
-    """Audio files in this project (local audio folder)."""
-    return [f for f in AUDIO_DIR.glob("*")
-            if f.is_file() and f.suffix.lower() in _FGD_AUDIO_EXTS]
-
-
-def _fgd_path_steps():
-    """The 5 FGD steps: (number, title EN, title MM, description EN,
-    description MM, done, detail EN, detail MM, target page).
-    Status rules (real files only):
-      1 Audio: an audio file in the project, or a Drive audio file added to
-         the batch queue (load_batch_queue reads the queue file).
-      2 Transcribe: at least one transcript exists AND every audio file has
-         its transcript (no pending audio). Detail shows X of Y transcribed.
-      3 Codebook: notes/codebook.json exists, loads cleanly, and has >= 1 code.
-      4 Analysis: at least one saved *_analysis.txt in the analysis folder.
-      5 Report: at least one .pptx/.docx in the reports folder."""
-    _audio = _fgd_audio_files()
-    _queue_n = len((load_batch_queue() or {}).get("items") or [])
-    _trs = get_transcript_files()
-    _pending = [f for f in _audio if not (OUTPUT_DIR / (f.stem + ".txt")).exists()]
-    _cb_data, _cb_corrupt = load_codebook()
-    _cb_n = len(_cb_data.get("codes") or []) if isinstance(_cb_data, dict) else 0
-    _an_n = len(list(ANALYSIS_DIR.glob("*_analysis.txt")))
-    _rep_n = len(list(REPORTS_DIR.glob("*.pptx"))) + len(list(REPORTS_DIR.glob("*.docx")))
-    _done_audio = len(_audio) > 0 or _queue_n > 0
-    _done_tr = len(_trs) > 0 and not _pending
-    _done_cb = _codebook_path().exists() and not _cb_corrupt and _cb_n > 0
-    _done_an = _an_n > 0
-    _done_rep = _rep_n > 0
-    return [
-        (1, "Audio", "အသံ",
-         "Add the FGD audio — upload it, or add Drive audio to the batch queue.",
-         "FGD အသံကို ထည့်မယ် — တင်မယ်, ဒါမှမဟုတ် Drive အသံကို batch queue ထဲ ထည့်မယ်။",
-         _done_audio,
-         f"{len(_audio)} audio file(s)" + (f" · {_queue_n} in batch queue" if _queue_n else "")
-         if _done_audio else "No audio yet",
-         f"အသံ {len(_audio)} ဖိုင်" + (f" · batch queue ထဲ {_queue_n} ဖိုင်" if _queue_n else "")
-         if _done_audio else "အသံ မရှိသေးဘူး",
-         "Upload & Transcribe"),
-        (2, "Transcribe", "Transcript လုပ်ခြင်း",
-         "Transcribe in FGD mode (Speakers 1–8 + timestamps). Single file: Upload & Transcribe; many files: Batch Processing.",
-         "FGD mode နဲ့ transcribe လုပ်မယ် (Speaker 1–8 + timestamps)။ တစ်ဖိုင်တည်း: Upload & Transcribe; အများကြီး: Batch Processing။",
-         _done_tr,
-         f"{len(_audio) - len(_pending)} of {len(_audio)} transcribed"
-         if _audio else (f"{len(_trs)} transcript(s)" if _trs else "No audio yet"),
-         f"{len(_audio)} ဖိုင်အနက် {len(_audio) - len(_pending)} ဖိုင် ပြီးပြီ"
-         if _audio else (f"Transcript {len(_trs)} ဖိုင်" if _trs else "အသံ မရှိသေးဘူး"),
-         "Batch Processing"),
-        (3, "Codebook", "Codebook",
-         "Check the codes before coding. Data Cleansing → tab 5 · Codebook.",
-         "Coding မလုပ်ခင် code တွေ စစ်မယ်။ Data Cleansing → tab ၅ · Codebook။",
-         _done_cb,
-         f"{_cb_n} codes · 5 dimensions" if _done_cb else "No codebook yet",
-         f"Code {_cb_n} ခု · 5 dimensions" if _done_cb else "Codebook မရှိသေးဘူး",
-         "Data Cleansing"),
-        (4, "Analysis", "ခွဲခြမ်းစိတ်ဖြာမှု",
-         "Run the analysis on the Market Analysis page (Analyze / Analyze multi).",
-         "Market Analysis စာမျက်နှာမှာ Analyze / Analyze multi နဲ့ ခွဲခြမ်းစိတ်ဖြာမယ်။",
-         _done_an,
-         f"{_an_n} analysis/analyses saved" if _done_an else "No analysis yet",
-         f"Analysis {_an_n} ခု သိမ်းပြီးပြီ" if _done_an else "Analysis မရှိသေးဘူး",
-         "Market Analysis"),
-        (5, "Report", "Report",
-         "Export the report (PPTX / DOCX) on the Reports page.",
-         "Reports စာမျက်နှာမှာ report ထုတ်မယ် (PPTX / DOCX)။",
-         _done_rep,
-         f"{_rep_n} report(s) ready" if _done_rep else "No report yet",
-         f"Report {_rep_n} ခု အဆင်သင့်ဖြစ်ပြီ" if _done_rep else "Report မရှိသေးဘူး",
-         "Reports"),
-    ]
-
-
-def _render_fgd_path():
-    """The FGD guided path page: 5 steps, each with its real status and a
-    button to the existing page that does the work. The first step that is
-    not done yet gets the primary button."""
-    st.header(T("FGD Path — audio to report in 5 steps",
-                "FGD လမ်းကြောင်း — အသံကနေ report အထိ ၅ ဆင့်"))
-    st.caption(T(f"Project: {current_project()} — only these 5 steps, in order. "
-                 "Nothing is hidden or deleted; the other pages are still there.",
-                 f"Project: {current_project()} — ဒီ ၅ ဆင့်ပဲ, အစဉ်လိုက်။ "
-                 "ဘာမှ ဖျောက်တာ/ဖျက်တာ မရှိဘူး — တခြား စာမျက်နှာတွေ အတိုင်းပဲ ရှိတယ်။"))
-    _steps = _fgd_path_steps()
-    _next_i = next((i for i, _s in enumerate(_steps) if not _s[5]), None)
-    for _i, (_n, _en, _mm, _den, _dmm, _done, _det_en, _det_mm, _target) in enumerate(_steps):
-        _c1, _c2 = st.columns([4, 1])
-        with _c1:
-            st.markdown(f"**{_n} · {T(_en, _mm)}**  {T('✅ Done', '✅ ပြီးပြီ') if _done else T('○ To do', '○ လုပ်ရန်')}")
-            st.caption(T(_den, _dmm))
-            st.caption(T(_det_en, _det_mm))
-        with _c2:
-            if st.button(T("Go", "သွားမယ်"), key=f"fgd_go_{_n}", use_container_width=True,
-                         type="primary" if _i == _next_i else "secondary"):
-                st.session_state["page"] = _target
-                st.rerun()
-        st.divider()
-
-
-def recent_activity(limit=5):
-    """Most recent files across the project folders: (time, file, activity, status)."""
-    rows = []
-    for folder, kind in ((AUDIO_DIR, "audio"), (OUTPUT_DIR, "transcript"),
-                         (ANALYSIS_DIR, "analysis"), (REPORTS_DIR, "report")):
-        for f in folder.glob("*"):
-            if not f.is_file() or f.name == "failed_files.txt":
-                continue
-            rows.append((f.stat().st_mtime, f.name, kind))
-    rows.sort(key=lambda r: r[0], reverse=True)
-    out = []
-    for mtime, name, kind in rows[:limit]:
-        dt = datetime.datetime.fromtimestamp(mtime, tz=ZoneInfo("Asia/Rangoon"))
-        label = {
-            "audio": T("Audio file added", "Audio ဖိုင် ထည့်ပြီး"),
-            "transcript": T("Transcription completed", "Transcription ပြီးပြီ"),
-            "analysis": T("Analysis saved", "Analysis သိမ်းပြီး"),
-            "report": T("Report exported", "Report ထုတ်ပြီး"),
-        }[kind]
-        out.append((dt.strftime("%b %d, %Y %I:%M %p"), name, label, T("Completed", "ပြီးပြီ")))
-    return out
-
-
-# Drive is the source of truth: sync once per session, then pages work on local files.
-# v3.98: never sync the personal placeholder — it has no Drive folder.
-if DRIVE_MODE and not st.session_state.get("drive_synced") and not _is_placeholder_name(current_project()):
-    with st.spinner(T("Syncing with Google Drive...", "Google Drive နဲ့ sync လုပ်နေပါတယ်...")):
-        sync_from_drive()
-        retry_sync_queue()
-    st.session_state["drive_synced"] = True
-
-# v3.29 one-shot confirmation (see _flash): a save handler queues its
-# message here and it is shown once on the run after the rerun, then
-# cleared. Rendered here, above every page's content.
-if st.session_state.get("_flash_msg"):
-    _fm_kind, _fm_text = st.session_state.pop("_flash_msg")
-    if _fm_kind == "error":
-        st.error(_fm_text)
-    elif _fm_kind == "warning":
-        st.warning(_fm_text)
-    elif _fm_kind == "info":
-        st.info(_fm_text)
-    else:
-        st.success(_fm_text)
-
-# v3.98: a signed-in user with no projects yet — point them at New Project
-# once per session. The banner stays until they create their first project.
-# v4.02: read the flag with .get(), never .pop() — pop consumed it on the
-# next rerun, so the redirect fired again on every other run and bounced
-# a new user back to New Project whenever they navigated away.
-if not st.session_state.get("project_list"):
-    st.info(T("You have no projects yet. Create your first project to begin — it will be visible only to you.",
-              "Project မရှိသေးပါ။ ပထမဆုံး Project တစ်ခု ဖွင့်ပါ — အဲဒါကို သင်တစ်ယောက်တည်းပဲ မြင်ရမယ်။"))
-    if not st.session_state.get("_sent_to_new_project"):
-        st.session_state["page"] = "New Project"
-        st.session_state["_sent_to_new_project"] = True
-
-# v3.60 fix F5: name any damaged data file of this project on every page.
-_dmg_files = _damaged_notes_files()
-if _dmg_files:
-    st.error(T(
-        "Damaged data file(s) in this project: " + ", ".join(_dmg_files)
-        + ". They cannot be read, so the page shows them as empty. Saving over them is blocked. "
-        + _damaged_repair_hint(_dmg_files[0])[0],
-        "ဒီ project ထဲမှာ ပျက်နေတဲ့ data ဖိုင်: " + ", ".join(_dmg_files)
-        + "။ ဖတ်လို့မရလို့ စာမျက်နှာမှာ အလွတ်အဖြစ် ပြနေတာပါ။ အပေါ်ကနေ ထပ်သိမ်းတာကို ပိတ်ထားတယ်။ "
-        + _damaged_repair_hint(_dmg_files[0])[1]))
-
-# v3.23 stage header + section / step bars (shown on stage pages only).
-_stage_no = PAGE_STAGE.get(page)
-if _stage_no:
-    st.session_state[f"stage_last_{_stage_no}"] = page
-    _stg = stage_status()[_stage_no - 1]
-    _sh_txt, _sh_cls = _stage_badge(_stg)
-    _sh_nm = _STAGE_NAME_EN[_stage_no]
-    # Design copy: 3-step tracker (real status) + one quiet line; the page's own
-    # title follows. The section / step radio rows are gone — the sidebar lists the
-    # pages of the open stage instead.
-    with st.container(key="rf_stagebar"):
-        # v3.73: tracker uses the short stage map (same as the sidebar, v3.66)
-        # — the full names wrapped in the 5-across tracker.
-        rf.render_progress([
-            (_STAGE_SHORT[_i + 1],
-             "current" if _i + 1 == _stage_no else ("done" if _stage_badge(_s)[1] == "done" else "todo"))
-            for _i, _s in enumerate(stage_status())
-        ])
-    st.markdown(
-        '<div class="rf-stage-line"><span>' + T("Stage", "အဆင့်") + f" {_stage_no} / 3</span><b>"
-        + html.escape(T(_sh_nm, _STAGE_MM.get(_sh_nm))) + "</b>"
-        '<span class="rf-pill ' + _sh_cls + '">' + html.escape(_sh_txt.split(" ", 1)[-1]) + "</span>"
-        "<span>" + html.escape(current_project()) + "</span></div>",
-        unsafe_allow_html=True,
-    )
-    _secs = _STAGE_SECTIONS.get(_stage_no)
-    if _secs:
-        st.session_state[f"sec_last_{_stage_no}_{_section_index(_stage_no, page)}"] = page
-
-# v3.24.4 (#3): scroll the main pane to the top when the page CHANGES.
-# Streamlit preserves main's scroll position across reruns, so a page opened
-# from a scrolled position used to open half-scrolled (Data Cleansing's
-# "Upload & Transcribe" heading below the fold; the Dashboard search box and
-# hero heading half-cut under the toolbar on navigation). CSS cannot force a
-# scroll-to-top. The v3.24.3 note claimed st.html strips <script> — that is
-# WRONG for 1.67: the Python API exposes st.html(body,
-# unsafe_allow_javascript=True) (html.py:52) and the frontend Html chunk
-# re-creates <script> elements so they execute in the main document (not
-# iframed). The script is emitted ONLY on a real page change (tracked in
-# session state), never on widget reruns, so interacting with a widget on a
-# long page never yanks the user to the top. The 60 ms delay lets Streamlit
-# finish committing the new page (and any scroll restoration) first.
-# LIMIT: free manual scrolling under the fixed header is normal behaviour —
-# content slides behind the opaque toolbar and the user scrolls it back into
-# view; that cannot (and should not) be prevented with CSS.
-if st.session_state.get("_last_scrolled_page") != page:
-    st.session_state["_last_scrolled_page"] = page
-    # v3.24.5 (#1): second attempt at 300ms — cheap insurance in case
-    # Streamlit restores the old scroll position after the 60ms attempt on a
-    # slow rerun. Gated on a real page change only, and it runs within 300ms
-    # of the page-change render, so the user cannot have scrolled yet.
-    st.html(
-        """<script>(function(){function t(){var m=document.querySelector('[data-testid="stMain"]');if(m){m.scrollTop=0;}window.scrollTo(0,0);}setTimeout(t,60);setTimeout(t,300);})();</script>""",
-        unsafe_allow_javascript=True,
-    )
-
-# --- Report types (v3.39): built one at a time, in this order. ---
-# The Reports page offers each type; only the built ones export. NO
-# SAMPLE CONTENT: the type names are generic report kinds, not sample
-# content — every value in an export comes from the project's OWN brief
-# and saved analysis.
-REPORT_TYPES = ["Summary", "Topline report", "Full report", "Presentation",
-                "Data only", "Tabulation", "Transcripts"]
-REPORT_TYPES_BUILT = {"Summary", "Topline report", "Full report", "Presentation", "Data only", "Tabulation", "Transcripts"}
-
-# --- Batch transcription from Drive (v3.97) ---
-# Queue of audio files (from the project's Drive audio folder, or local
-# files when Drive is off) that transcribe one at a time, automatically.
-# Owner's rule: transcribe as much as quota allows, wait when quota runs
-# out, resume when quota returns, run analysis ONLY when every queued
-# transcript is done. Audio files are never moved, never deleted, never
-# renamed — Drive stays exactly as it is; only transcripts are written.
-# Queue state lives WITH the project: notes/batch_queue.json, written by
-# store_write_text so it is uploaded to the project's Drive notes folder
-# and pulled back by sync_from_drive — it survives a redeploy/reboot.
-# A Streamlit run cannot outlive the open page, so a long batch only
-# advances while this page stays open; closing the tab stops the run, but
-# every finished file is already saved and Resume picks up where it left
-# off. Quota waits are real waits (minutes), not rapid retries: on 429 the
-# file gets ONE quick retry after 60s, then a quota-wait with a growing
-# wait (15 → 30 → 60 min). The real 429 wait time is unmeasured (owner
-# saw 429 after ~5 quick calls, still 429 after 70s) — this ladder is a
-# starting point; the live check should record the actual wait.
-_BATCH_QUEUE_FILE = "batch_queue.json"
-_BATCH_AUDIO_EXTS = (".mp3", ".wav", ".m4a")
-_BATCH_QUOTA_WAITS_MIN = (15, 30, 60)  # minutes to wait, by quota-hit count
-_BATCH_BETWEEN_FILES_SLEEP_S = 60  # gentle pause between files (old batch)
-_BATCH_QUOTA_SHORT_RETRY_SLEEP_S = 60  # one quick retry before pausing
-_BATCH_MAX_FAILED_ATTEMPTS = 3
-_BATCH_INCOMPLETE_STATUSES = ("waiting", "downloading", "transcribing", "quota-wait", "failed")
-
-
-def _batch_now():
-    """Timezone-aware now (UTC); stored as ISO, shown in Asia/Rangoon."""
-    return datetime.datetime.now(datetime.timezone.utc)
-
-
-def _batch_queue_path():
-    return _safe_storage_path("notes", _BATCH_QUEUE_FILE)
-
-
-def _batch_new_item(drive_id, name):
-    now = _batch_now().isoformat(timespec="seconds")
-    return {"drive_id": drive_id or "", "name": name, "status": "waiting",
-            "attempts": 0, "quota_hits": 0, "quota_until": None,
-            "transcript": None, "error": "", "updated_at": now}
-
-
-def load_batch_queue():
-    """Queue state for this project. Local file first; if it is missing and
-    Drive is on, try the Drive copy (so the queue survives a redeploy)."""
-    try:
-        data = json.loads(_batch_queue_path().read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("items"), list):
-            return data
-    except Exception:
-        pass
-    if drive_available():
-        try:
-            found = _drive_find_file("notes", _BATCH_QUEUE_FILE)
-            if found:
-                tmp = _batch_queue_path().with_name(f".{_BATCH_QUEUE_FILE}.dl")
-                drive_download(found["id"], tmp)
-                data = json.loads(tmp.read_text(encoding="utf-8"))
-                tmp.unlink()
-                if isinstance(data, dict) and isinstance(data.get("items"), list):
-                    _atomic_write_text(_batch_queue_path(), json.dumps(data, ensure_ascii=False, indent=1))
-                    return data
-        except Exception:
-            pass
-    return {"version": 1, "items": []}
-
-
-def save_batch_queue(queue):
-    """Save queue state locally AND to Drive (project notes folder) via
-    store_write_text, so it survives a redeploy/reboot. A failed Drive
-    upload goes into the app's retry queue; the local file is the working
-    copy either way. Never touches audio or transcript files."""
-    queue = dict(queue or {})
-    queue["version"] = 1
-    queue["updated_at"] = _batch_now().isoformat(timespec="seconds")
-    text = json.dumps(queue, ensure_ascii=False, indent=1)
-    try:
-        store_write_text("notes", _BATCH_QUEUE_FILE, text)
-    except Exception:
-        _atomic_write_text(_batch_queue_path(), text)
-    return True
-
-
+# v4.09: this whole codebook block moved up here from below the batch
+# section — no logic changed. The stage-page header calls stage_status()
+# (and its 3.3 codebook check) before the old location in the file, so
+# load_codebook() / _codebook_path() must already be defined by then.
 # --- Persona codebook (v4.01, Step 1 of the persona analysis pipeline) ---
 # The codebook is the list of codes used to tag transcript quotes in the
 # coding step (a later version). It lives WITH the project:
@@ -9252,6 +8824,507 @@ def _codebook_new_id(dimension, name_en, existing_ids):
     return _cid
 
 
+# v4.09 (Phase 2 of the 3-stage redesign): the 10 sub-steps (script §6).
+# One source of truth for the stage bar AND the Dashboard %: every "done"
+# below comes from a saved file, never from a guess. Order: Coding (3.3)
+# BEFORE Analysis (3.4) — v4.08 correction, kept.
+_SUBSTEP_LABELS = [
+    ("1.1", "Client Brief", "Client Brief"),
+    ("1.2", "Proposal", "Proposal"),
+    ("2.1", "Screener", "Screener"),
+    ("2.2", "Recruitment Form", "Recruitment Form"),
+    ("2.3", "Survey / Discussion Guide", "Survey / Discussion Guide"),
+    ("3.1", "Transcript", "Transcript"),
+    ("3.2", "Data cleansing", "Data cleansing"),
+    ("3.3", "Coding", "Coding"),
+    ("3.4", "Analysis", "Analysis"),
+    ("3.5", "Report", "Report"),
+]
+# Stage -> slice of _SUBSTEP_LABELS (sub-step order above).
+_SUBSTEP_STAGE = {1: (0, 2), 2: (2, 5), 3: (5, 10)}
+
+
+def substep_status():
+    """[(sub-step id, EN, MM, done), ...] — 10 items, from real files only.
+    Done rules (script §6):
+      1.1 Brief saved (at least one brief field filled — an all-empty save
+          does not count); 1.2 Proposal saved (notes/proposal.docx exists;
+          client approval is shown only, never blocking); 2.1 Screener
+          saved (design questionnaire has >= 1 question); 2.2 >= 1
+          participant, or a session plan exists; 2.3 Discussion Guide saved
+          (dg_text) — for a Survey project the saved questionnaire counts
+          instead; 3.1 >= 1 transcript (pasted/uploaded counts — v4.07
+          saves it as a normal transcript file); 3.2 QC run once (>= 1 file
+          checked); 3.3 Codebook saved (the saved file exists, reads
+          cleanly, and has >= 1 code — skipping Coding only means the later
+          steps are never blocked; it never counts as done); 3.4 >= 1 saved
+          analysis; 3.5 >= 1 saved report (PPTX/DOCX).
+    Nothing here writes data and nothing blocks navigation."""
+    _brief = load_brief()
+    _design = load_design()
+    _fw = load_fieldwork()
+    _q = _design.get("questionnaire") or {}
+    if isinstance(_q, list):
+        _q = {"questions": _q}
+    _qs = _q.get("questions") or [] if isinstance(_q, dict) else []
+    if not isinstance(_qs, list):
+        _qs = []
+    _fw_counts = fieldwork_counts(_design, _fw)
+    _cb_data, _cb_corrupt = load_codebook()
+    _cb_n = len(_cb_data.get("codes") or []) if isinstance(_cb_data, dict) else 0
+    _qc_checked = _qc_summary()[0]
+    _an_n = len(list(ANALYSIS_DIR.glob("*_analysis.txt")))
+    _rep_n = len(list(REPORTS_DIR.glob("*.pptx"))) + len(list(REPORTS_DIR.glob("*.docx")))
+    _done = {
+        "1.1": any(_brief_value_filled(_brief.get(_f))
+                   for _f in BRIEF_REQUIRED_FIELDS + BRIEF_OPTIONAL_FIELDS),
+        "1.2": (NOTES_DIR / "proposal.docx").exists(),
+        "2.1": len(_qs) > 0,
+        "2.2": _fw_counts["participants"] >= 1 or _fw_counts["sessions"] >= 1,
+        "2.3": bool(str(_design.get("dg_text") or "").strip())
+               or (list(_design.get("methods") or []) == ["Survey"] and len(_qs) > 0),
+        "3.1": len(get_transcript_files()) > 0,
+        "3.2": _qc_checked > 0,
+        "3.3": _codebook_path().exists() and not _cb_corrupt and _cb_n > 0,
+        "3.4": _an_n > 0,
+        "3.5": _rep_n > 0,
+    }
+    return [(_sid, _en, _mm, bool(_done[_sid])) for _sid, _en, _mm in _SUBSTEP_LABELS]
+
+
+def stage_status():
+    """(label, description, done, sub_items) per stage, from real files only.
+    v4.09: the 10 sub-steps (script §6) — the stage bar and the Dashboard %
+    both read this, so they can never disagree. A stage counts as done
+    when ALL its sub-steps are done (same rule _stage_badge already used).
+    Client approval is NOT a gate here: it is shown on the Proposal page
+    only and never blocks a stage or the % — the v3.46 gate (Stage 2 forced
+    to "todo" until approval) is removed, because it made a saved screener
+    count as 0%."""
+    _subs = substep_status()
+    return [
+        (_sl("1 · Brief"),
+         T("Define objectives & scope", "ရည်ရွယ်ချက်နဲ့ scope သတ်မှတ်ခြင်း"),
+         all(_d for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[1][0]:_SUBSTEP_STAGE[1][1]]),
+         [_stage_item(_e, _m, "done" if _d else "todo")
+          for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[1][0]:_SUBSTEP_STAGE[1][1]]]),
+        (_sl("2 · Fieldwork"),
+         T("Design instruments & collect data", "ဒီဇိုင်းဆွဲပြီး ကွင်းဆင်း ဒေတာ ကောက်ယူခြင်း"),
+         all(_d for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[2][0]:_SUBSTEP_STAGE[2][1]]),
+         [_stage_item(_e, _m, "done" if _d else "todo")
+          for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[2][0]:_SUBSTEP_STAGE[2][1]]]),
+        (_sl("3 · Analysis + Report"),
+         T("Generate insights & reports", "Insight နဲ့ report ထုတ်လုပ်ခြင်း"),
+         all(_d for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[3][0]:_SUBSTEP_STAGE[3][1]]),
+         [_stage_item(_e, _m, "done" if _d else "todo")
+          for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[3][0]:_SUBSTEP_STAGE[3][1]]]),
+    ]
+
+
+def _stage_badge(stage):
+    """Honest badge from a stage_status() tuple: Done ONLY when every
+    sub-item is done (no 'todo' and no 'coming'); In progress when at least
+    one sub-item is done; otherwise Not started. (v3.24 fix: stages 3/4/5
+    used to show Done from file counts while sub-items were still coming.)"""
+    _label, _desc, _done_flag, _subs = stage
+    if _subs and all(_s == "done" for _en, _mm, _s in _subs):
+        return (T("✅ Done", "✅ ပြီးပြီ"), "done")
+    if any(_s == "done" for _en, _mm, _s in _subs):
+        return (T("● In progress", "● လုပ်နေဆဲ"), "wip")
+    return (T("○ Not started", "○ မစရသေးဘူး"), "todo")
+
+
+def _render_stage_bar(current_stage=None):
+    """Clickable 3-box stage bar + real progress (v4.09, Phase 2, script §3(ခ)).
+    Each box navigates to its stage — no locks: the last page used in that
+    stage, else its home page. States: done = dark green + ✓; current =
+    gold border + bold text; not started = grey. Each box also shows its own
+    done sub-steps (e.g. "1/2"). The line on the right is the ONLY % in the
+    app: done sub-steps ÷ 10, computed here from the same substep_status()
+    pass — the Dashboard and this bar can never disagree again (old bug:
+    "10% · 0 of 5" while the Brief was complete — the % came from a
+    different count than the stages shown).
+    `current_stage`: the open stage on a stage page; on the Dashboard the
+    first stage that is not fully done (None when all 3 are done).
+    Colours use the theme variables (--rfd-ink2 dark green, --rfd-warn gold,
+    --rfd-soft grey), so Light / Dark both work. Labels stay short
+    (_STAGE_SHORT) so nothing clips at 390px — the box grows taller
+    instead of cutting text."""
+    _subs = substep_status()
+    _done_n = sum(1 for _s in _subs if _s[3])
+    _total = len(_subs)
+    _pct = round(_done_n / _total * 100) if _total else 0
+    if current_stage is None:
+        current_stage = next(
+            (_n for _n in (1, 2, 3)
+             if not all(_d for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[_n][0]:_SUBSTEP_STAGE[_n][1]])),
+            None)
+    # Base button shape first (same specificity as the state rules below,
+    # so the state rules — written after — win).
+    _css = ['[class*="st-key-rf_stagebar_"] button { border-radius: 12px !important; min-height: 3.2rem; line-height: 1.35; white-space: normal; }']
+    _labels = {}
+    for _n in (1, 2, 3):
+        _stage_subs = _subs[_SUBSTEP_STAGE[_n][0]:_SUBSTEP_STAGE[_n][1]]
+        _stage_done = all(_d for _i, _e, _m, _d in _stage_subs)
+        _state = "done" if _stage_done else ("current" if _n == current_stage else "todo")
+        _d_n = sum(1 for _s in _stage_subs if _s[3])
+        _t_n = len(_stage_subs)
+        _nm = T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n])
+        _labels[_n] = (("✓ " if _state == "done" else "") + f"{_n} · {_nm}  \n"
+                       f"{_d_n}/{_t_n}" + (f" {T('done', 'ပြီးပြီ')}" if _state == "done" else ""))
+        if _state == "done":
+            _css.append(
+                f'[class*="st-key-rf_stagebar_{_n}"] button {{ background: var(--rfd-ink2) !important; border: 2px solid var(--rfd-ink2) !important; color: var(--rfd-on-ink) !important; }}'
+                f'[class*="st-key-rf_stagebar_{_n}"] button p {{ color: var(--rfd-on-ink) !important; }}'
+                f'[class*="st-key-rf_stagebar_{_n}"] button:hover {{ background: var(--rfd-ink2) !important; border-color: var(--rfd-ink2) !important; }}')
+        elif _state == "current":
+            _css.append(
+                f'[class*="st-key-rf_stagebar_{_n}"] button {{ background: var(--rfd-card) !important; border: 2px solid var(--rfd-warn) !important; color: var(--rfd-text) !important; font-weight: 700 !important; }}'
+                f'[class*="st-key-rf_stagebar_{_n}"] button p {{ color: var(--rfd-text) !important; font-weight: 700 !important; }}'
+                f'[class*="st-key-rf_stagebar_{_n}"] button:hover {{ border-color: var(--rfd-warn) !important; }}')
+        else:
+            _css.append(
+                f'[class*="st-key-rf_stagebar_{_n}"] button {{ background: var(--rfd-soft) !important; border: 2px solid var(--rfd-line2) !important; color: var(--rfd-text2) !important; }}'
+                f'[class*="st-key-rf_stagebar_{_n}"] button p {{ color: var(--rfd-text2) !important; }}'
+                f'[class*="st-key-rf_stagebar_{_n}"] button:hover {{ border-color: var(--rfd-line2) !important; }}')
+    st.markdown("<style>" + "".join(_css) + "</style>", unsafe_allow_html=True)
+    _cols = st.columns(3)
+    for _i, _col in enumerate(_cols):
+        _n = _i + 1
+        with _col:
+            if st.button(_labels[_n], key=f"rf_stagebar_{_n}", use_container_width=True):
+                _target = st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n])
+                if st.session_state.get("page") != _target:
+                    st.session_state["page"] = _target
+                    st.rerun()
+    st.markdown(
+        '<div style="text-align: right;">' + html.escape(
+            T(f"{_done_n} of {_total} sub-steps done · {_pct}%",
+              f"အဆင့်ငယ် {_total} ခုအနက် {_done_n} ခု ပြီးပြီ · {_pct}%")) + "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+# --- FGD guided path (v4.03, Option A of the simplification plan) ---
+# One page, 5 steps in order: audio -> transcribe -> codebook -> analysis ->
+# report. A view on top of the existing pages only: nothing is deleted,
+# moved, hidden, or renamed. Every step's status comes from real project
+# files — a step is never shown as done without file evidence.
+_FGD_AUDIO_EXTS = {".mp3", ".wav", ".m4a"}
+
+
+def _fgd_audio_files():
+    """Audio files in this project (local audio folder)."""
+    return [f for f in AUDIO_DIR.glob("*")
+            if f.is_file() and f.suffix.lower() in _FGD_AUDIO_EXTS]
+
+
+def _fgd_path_steps():
+    """The 5 FGD steps: (number, title EN, title MM, description EN,
+    description MM, done, detail EN, detail MM, target page).
+    Status rules (real files only):
+      1 Audio: an audio file in the project, or a Drive audio file added to
+         the batch queue (load_batch_queue reads the queue file).
+      2 Transcribe: at least one transcript exists AND every audio file has
+         its transcript (no pending audio). Detail shows X of Y transcribed.
+      3 Codebook: notes/codebook.json exists, loads cleanly, and has >= 1 code.
+      4 Analysis: at least one saved *_analysis.txt in the analysis folder.
+      5 Report: at least one .pptx/.docx in the reports folder."""
+    _audio = _fgd_audio_files()
+    _queue_n = len((load_batch_queue() or {}).get("items") or [])
+    _trs = get_transcript_files()
+    _pending = [f for f in _audio if not (OUTPUT_DIR / (f.stem + ".txt")).exists()]
+    _cb_data, _cb_corrupt = load_codebook()
+    _cb_n = len(_cb_data.get("codes") or []) if isinstance(_cb_data, dict) else 0
+    _an_n = len(list(ANALYSIS_DIR.glob("*_analysis.txt")))
+    _rep_n = len(list(REPORTS_DIR.glob("*.pptx"))) + len(list(REPORTS_DIR.glob("*.docx")))
+    _done_audio = len(_audio) > 0 or _queue_n > 0
+    _done_tr = len(_trs) > 0 and not _pending
+    _done_cb = _codebook_path().exists() and not _cb_corrupt and _cb_n > 0
+    _done_an = _an_n > 0
+    _done_rep = _rep_n > 0
+    return [
+        (1, "Audio", "အသံ",
+         "Add the FGD audio — upload it, or add Drive audio to the batch queue.",
+         "FGD အသံကို ထည့်မယ် — တင်မယ်, ဒါမှမဟုတ် Drive အသံကို batch queue ထဲ ထည့်မယ်။",
+         _done_audio,
+         f"{len(_audio)} audio file(s)" + (f" · {_queue_n} in batch queue" if _queue_n else "")
+         if _done_audio else "No audio yet",
+         f"အသံ {len(_audio)} ဖိုင်" + (f" · batch queue ထဲ {_queue_n} ဖိုင်" if _queue_n else "")
+         if _done_audio else "အသံ မရှိသေးဘူး",
+         "Upload & Transcribe"),
+        (2, "Transcribe", "Transcript လုပ်ခြင်း",
+         "Transcribe in FGD mode (Speakers 1–8 + timestamps). Single file: Upload & Transcribe; many files: Batch Processing.",
+         "FGD mode နဲ့ transcribe လုပ်မယ် (Speaker 1–8 + timestamps)။ တစ်ဖိုင်တည်း: Upload & Transcribe; အများကြီး: Batch Processing။",
+         _done_tr,
+         f"{len(_audio) - len(_pending)} of {len(_audio)} transcribed"
+         if _audio else (f"{len(_trs)} transcript(s)" if _trs else "No audio yet"),
+         f"{len(_audio)} ဖိုင်အနက် {len(_audio) - len(_pending)} ဖိုင် ပြီးပြီ"
+         if _audio else (f"Transcript {len(_trs)} ဖိုင်" if _trs else "အသံ မရှိသေးဘူး"),
+         "Batch Processing"),
+        (3, "Codebook", "Codebook",
+         "Check the codes before coding. Data Cleansing → tab 5 · Codebook.",
+         "Coding မလုပ်ခင် code တွေ စစ်မယ်။ Data Cleansing → tab ၅ · Codebook။",
+         _done_cb,
+         f"{_cb_n} codes · 5 dimensions" if _done_cb else "No codebook yet",
+         f"Code {_cb_n} ခု · 5 dimensions" if _done_cb else "Codebook မရှိသေးဘူး",
+         "Data Cleansing"),
+        (4, "Analysis", "ခွဲခြမ်းစိတ်ဖြာမှု",
+         "Run the analysis on the Market Analysis page (Analyze / Analyze multi).",
+         "Market Analysis စာမျက်နှာမှာ Analyze / Analyze multi နဲ့ ခွဲခြမ်းစိတ်ဖြာမယ်။",
+         _done_an,
+         f"{_an_n} analysis/analyses saved" if _done_an else "No analysis yet",
+         f"Analysis {_an_n} ခု သိမ်းပြီးပြီ" if _done_an else "Analysis မရှိသေးဘူး",
+         "Market Analysis"),
+        (5, "Report", "Report",
+         "Export the report (PPTX / DOCX) on the Reports page.",
+         "Reports စာမျက်နှာမှာ report ထုတ်မယ် (PPTX / DOCX)။",
+         _done_rep,
+         f"{_rep_n} report(s) ready" if _done_rep else "No report yet",
+         f"Report {_rep_n} ခု အဆင်သင့်ဖြစ်ပြီ" if _done_rep else "Report မရှိသေးဘူး",
+         "Reports"),
+    ]
+
+
+def _render_fgd_path():
+    """The FGD guided path page: 5 steps, each with its real status and a
+    button to the existing page that does the work. The first step that is
+    not done yet gets the primary button."""
+    st.header(T("FGD Path — audio to report in 5 steps",
+                "FGD လမ်းကြောင်း — အသံကနေ report အထိ ၅ ဆင့်"))
+    st.caption(T(f"Project: {current_project()} — only these 5 steps, in order. "
+                 "Nothing is hidden or deleted; the other pages are still there.",
+                 f"Project: {current_project()} — ဒီ ၅ ဆင့်ပဲ, အစဉ်လိုက်။ "
+                 "ဘာမှ ဖျောက်တာ/ဖျက်တာ မရှိဘူး — တခြား စာမျက်နှာတွေ အတိုင်းပဲ ရှိတယ်။"))
+    _steps = _fgd_path_steps()
+    _next_i = next((i for i, _s in enumerate(_steps) if not _s[5]), None)
+    for _i, (_n, _en, _mm, _den, _dmm, _done, _det_en, _det_mm, _target) in enumerate(_steps):
+        _c1, _c2 = st.columns([4, 1])
+        with _c1:
+            st.markdown(f"**{_n} · {T(_en, _mm)}**  {T('✅ Done', '✅ ပြီးပြီ') if _done else T('○ To do', '○ လုပ်ရန်')}")
+            st.caption(T(_den, _dmm))
+            st.caption(T(_det_en, _det_mm))
+        with _c2:
+            if st.button(T("Go", "သွားမယ်"), key=f"fgd_go_{_n}", use_container_width=True,
+                         type="primary" if _i == _next_i else "secondary"):
+                st.session_state["page"] = _target
+                st.rerun()
+        st.divider()
+
+
+def recent_activity(limit=5):
+    """Most recent files across the project folders: (time, file, activity, status)."""
+    rows = []
+    for folder, kind in ((AUDIO_DIR, "audio"), (OUTPUT_DIR, "transcript"),
+                         (ANALYSIS_DIR, "analysis"), (REPORTS_DIR, "report")):
+        for f in folder.glob("*"):
+            if not f.is_file() or f.name == "failed_files.txt":
+                continue
+            rows.append((f.stat().st_mtime, f.name, kind))
+    rows.sort(key=lambda r: r[0], reverse=True)
+    out = []
+    for mtime, name, kind in rows[:limit]:
+        dt = datetime.datetime.fromtimestamp(mtime, tz=ZoneInfo("Asia/Rangoon"))
+        label = {
+            "audio": T("Audio file added", "Audio ဖိုင် ထည့်ပြီး"),
+            "transcript": T("Transcription completed", "Transcription ပြီးပြီ"),
+            "analysis": T("Analysis saved", "Analysis သိမ်းပြီး"),
+            "report": T("Report exported", "Report ထုတ်ပြီး"),
+        }[kind]
+        out.append((dt.strftime("%b %d, %Y %I:%M %p"), name, label, T("Completed", "ပြီးပြီ")))
+    return out
+
+
+# Drive is the source of truth: sync once per session, then pages work on local files.
+# v3.98: never sync the personal placeholder — it has no Drive folder.
+if DRIVE_MODE and not st.session_state.get("drive_synced") and not _is_placeholder_name(current_project()):
+    with st.spinner(T("Syncing with Google Drive...", "Google Drive နဲ့ sync လုပ်နေပါတယ်...")):
+        sync_from_drive()
+        retry_sync_queue()
+    st.session_state["drive_synced"] = True
+
+# v3.29 one-shot confirmation (see _flash): a save handler queues its
+# message here and it is shown once on the run after the rerun, then
+# cleared. Rendered here, above every page's content.
+if st.session_state.get("_flash_msg"):
+    _fm_kind, _fm_text = st.session_state.pop("_flash_msg")
+    if _fm_kind == "error":
+        st.error(_fm_text)
+    elif _fm_kind == "warning":
+        st.warning(_fm_text)
+    elif _fm_kind == "info":
+        st.info(_fm_text)
+    else:
+        st.success(_fm_text)
+
+# v3.98: a signed-in user with no projects yet — point them at New Project
+# once per session. The banner stays until they create their first project.
+# v4.02: read the flag with .get(), never .pop() — pop consumed it on the
+# next rerun, so the redirect fired again on every other run and bounced
+# a new user back to New Project whenever they navigated away.
+if not st.session_state.get("project_list"):
+    st.info(T("You have no projects yet. Create your first project to begin — it will be visible only to you.",
+              "Project မရှိသေးပါ။ ပထမဆုံး Project တစ်ခု ဖွင့်ပါ — အဲဒါကို သင်တစ်ယောက်တည်းပဲ မြင်ရမယ်။"))
+    if not st.session_state.get("_sent_to_new_project"):
+        st.session_state["page"] = "New Project"
+        st.session_state["_sent_to_new_project"] = True
+
+# v3.60 fix F5: name any damaged data file of this project on every page.
+_dmg_files = _damaged_notes_files()
+if _dmg_files:
+    st.error(T(
+        "Damaged data file(s) in this project: " + ", ".join(_dmg_files)
+        + ". They cannot be read, so the page shows them as empty. Saving over them is blocked. "
+        + _damaged_repair_hint(_dmg_files[0])[0],
+        "ဒီ project ထဲမှာ ပျက်နေတဲ့ data ဖိုင်: " + ", ".join(_dmg_files)
+        + "။ ဖတ်လို့မရလို့ စာမျက်နှာမှာ အလွတ်အဖြစ် ပြနေတာပါ။ အပေါ်ကနေ ထပ်သိမ်းတာကို ပိတ်ထားတယ်။ "
+        + _damaged_repair_hint(_dmg_files[0])[1]))
+
+# v3.23 stage header + section / step bars (shown on stage pages only).
+_stage_no = PAGE_STAGE.get(page)
+if _stage_no:
+    st.session_state[f"stage_last_{_stage_no}"] = page
+    _stg = stage_status()[_stage_no - 1]
+    _sh_txt, _sh_cls = _stage_badge(_stg)
+    _sh_nm = _STAGE_NAME_EN[_stage_no]
+    # Design copy: 3-step tracker (real status) + one quiet line; the page's own
+    # title follows. The section / step radio rows are gone — the sidebar lists the
+    # pages of the open stage instead.
+    with st.container(key="rf_stagebar"):
+        # v4.09 (Phase 2): clickable 3-box stage bar + real % (script §3(ခ)).
+        # Current = the open stage; done / todo from the 10 sub-steps.
+        _render_stage_bar(current_stage=_stage_no)
+    st.markdown(
+        '<div class="rf-stage-line"><span>' + T("Stage", "အဆင့်") + f" {_stage_no} / 3</span><b>"
+        + html.escape(T(_sh_nm, _STAGE_MM.get(_sh_nm))) + "</b>"
+        '<span class="rf-pill ' + _sh_cls + '">' + html.escape(_sh_txt.split(" ", 1)[-1]) + "</span>"
+        "<span>" + html.escape(current_project()) + "</span></div>",
+        unsafe_allow_html=True,
+    )
+    _secs = _STAGE_SECTIONS.get(_stage_no)
+    if _secs:
+        st.session_state[f"sec_last_{_stage_no}_{_section_index(_stage_no, page)}"] = page
+
+# v3.24.4 (#3): scroll the main pane to the top when the page CHANGES.
+# Streamlit preserves main's scroll position across reruns, so a page opened
+# from a scrolled position used to open half-scrolled (Data Cleansing's
+# "Upload & Transcribe" heading below the fold; the Dashboard search box and
+# hero heading half-cut under the toolbar on navigation). CSS cannot force a
+# scroll-to-top. The v3.24.3 note claimed st.html strips <script> — that is
+# WRONG for 1.67: the Python API exposes st.html(body,
+# unsafe_allow_javascript=True) (html.py:52) and the frontend Html chunk
+# re-creates <script> elements so they execute in the main document (not
+# iframed). The script is emitted ONLY on a real page change (tracked in
+# session state), never on widget reruns, so interacting with a widget on a
+# long page never yanks the user to the top. The 60 ms delay lets Streamlit
+# finish committing the new page (and any scroll restoration) first.
+# LIMIT: free manual scrolling under the fixed header is normal behaviour —
+# content slides behind the opaque toolbar and the user scrolls it back into
+# view; that cannot (and should not) be prevented with CSS.
+if st.session_state.get("_last_scrolled_page") != page:
+    st.session_state["_last_scrolled_page"] = page
+    # v3.24.5 (#1): second attempt at 300ms — cheap insurance in case
+    # Streamlit restores the old scroll position after the 60ms attempt on a
+    # slow rerun. Gated on a real page change only, and it runs within 300ms
+    # of the page-change render, so the user cannot have scrolled yet.
+    st.html(
+        """<script>(function(){function t(){var m=document.querySelector('[data-testid="stMain"]');if(m){m.scrollTop=0;}window.scrollTo(0,0);}setTimeout(t,60);setTimeout(t,300);})();</script>""",
+        unsafe_allow_javascript=True,
+    )
+
+# --- Report types (v3.39): built one at a time, in this order. ---
+# The Reports page offers each type; only the built ones export. NO
+# SAMPLE CONTENT: the type names are generic report kinds, not sample
+# content — every value in an export comes from the project's OWN brief
+# and saved analysis.
+REPORT_TYPES = ["Summary", "Topline report", "Full report", "Presentation",
+                "Data only", "Tabulation", "Transcripts"]
+REPORT_TYPES_BUILT = {"Summary", "Topline report", "Full report", "Presentation", "Data only", "Tabulation", "Transcripts"}
+
+# --- Batch transcription from Drive (v3.97) ---
+# Queue of audio files (from the project's Drive audio folder, or local
+# files when Drive is off) that transcribe one at a time, automatically.
+# Owner's rule: transcribe as much as quota allows, wait when quota runs
+# out, resume when quota returns, run analysis ONLY when every queued
+# transcript is done. Audio files are never moved, never deleted, never
+# renamed — Drive stays exactly as it is; only transcripts are written.
+# Queue state lives WITH the project: notes/batch_queue.json, written by
+# store_write_text so it is uploaded to the project's Drive notes folder
+# and pulled back by sync_from_drive — it survives a redeploy/reboot.
+# A Streamlit run cannot outlive the open page, so a long batch only
+# advances while this page stays open; closing the tab stops the run, but
+# every finished file is already saved and Resume picks up where it left
+# off. Quota waits are real waits (minutes), not rapid retries: on 429 the
+# file gets ONE quick retry after 60s, then a quota-wait with a growing
+# wait (15 → 30 → 60 min). The real 429 wait time is unmeasured (owner
+# saw 429 after ~5 quick calls, still 429 after 70s) — this ladder is a
+# starting point; the live check should record the actual wait.
+_BATCH_QUEUE_FILE = "batch_queue.json"
+_BATCH_AUDIO_EXTS = (".mp3", ".wav", ".m4a")
+_BATCH_QUOTA_WAITS_MIN = (15, 30, 60)  # minutes to wait, by quota-hit count
+_BATCH_BETWEEN_FILES_SLEEP_S = 60  # gentle pause between files (old batch)
+_BATCH_QUOTA_SHORT_RETRY_SLEEP_S = 60  # one quick retry before pausing
+_BATCH_MAX_FAILED_ATTEMPTS = 3
+_BATCH_INCOMPLETE_STATUSES = ("waiting", "downloading", "transcribing", "quota-wait", "failed")
+
+
+def _batch_now():
+    """Timezone-aware now (UTC); stored as ISO, shown in Asia/Rangoon."""
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _batch_queue_path():
+    return _safe_storage_path("notes", _BATCH_QUEUE_FILE)
+
+
+def _batch_new_item(drive_id, name):
+    now = _batch_now().isoformat(timespec="seconds")
+    return {"drive_id": drive_id or "", "name": name, "status": "waiting",
+            "attempts": 0, "quota_hits": 0, "quota_until": None,
+            "transcript": None, "error": "", "updated_at": now}
+
+
+def load_batch_queue():
+    """Queue state for this project. Local file first; if it is missing and
+    Drive is on, try the Drive copy (so the queue survives a redeploy)."""
+    try:
+        data = json.loads(_batch_queue_path().read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("items"), list):
+            return data
+    except Exception:
+        pass
+    if drive_available():
+        try:
+            found = _drive_find_file("notes", _BATCH_QUEUE_FILE)
+            if found:
+                tmp = _batch_queue_path().with_name(f".{_BATCH_QUEUE_FILE}.dl")
+                drive_download(found["id"], tmp)
+                data = json.loads(tmp.read_text(encoding="utf-8"))
+                tmp.unlink()
+                if isinstance(data, dict) and isinstance(data.get("items"), list):
+                    _atomic_write_text(_batch_queue_path(), json.dumps(data, ensure_ascii=False, indent=1))
+                    return data
+        except Exception:
+            pass
+    return {"version": 1, "items": []}
+
+
+def save_batch_queue(queue):
+    """Save queue state locally AND to Drive (project notes folder) via
+    store_write_text, so it survives a redeploy/reboot. A failed Drive
+    upload goes into the app's retry queue; the local file is the working
+    copy either way. Never touches audio or transcript files."""
+    queue = dict(queue or {})
+    queue["version"] = 1
+    queue["updated_at"] = _batch_now().isoformat(timespec="seconds")
+    text = json.dumps(queue, ensure_ascii=False, indent=1)
+    try:
+        store_write_text("notes", _BATCH_QUEUE_FILE, text)
+    except Exception:
+        _atomic_write_text(_batch_queue_path(), text)
+    return True
+
+
 def batch_queue_status(queue=None):
     """(incomplete, missing_names) — a batch is incomplete while any queued
     file still has no transcript. Projects with no queue are complete, so
@@ -9439,17 +9512,12 @@ if page == "Dashboard":
     _audio = [f for f in AUDIO_DIR.glob("*") if f.is_file()]
 
     _stages = stage_status()
-    _done = sum(1 for _s in _stages if _stage_badge(_s)[1] == "done")
-    _wip = sum(1 for _s in _stages if _stage_badge(_s)[1] == "wip")
-    _pct = round((_done + 0.5 * _wip) / len(_stages) * 100) if _stages else 0
     _cur_step = next((i + 1 for i, _s in enumerate(_stages) if _stage_badge(_s)[1] != "done"), None)
-    # tracker: real status of each stage (done / in progress / not started)
-    rf.render_progress([
-        (T(_s[0].split(" · ", 1)[1], _STAGE_MM.get(_s[0].split(" · ", 1)[1])),
-         "done" if _stage_badge(_s)[1] == "done" else ("current" if _i + 1 == _cur_step else "todo"))
-        for _i, _s in enumerate(_stages)
-    ])
-    st.caption(T(f"{_pct}% complete · {_done} of 3 stages", f"{_pct}% ပြီးပြီ · အဆင့် ၃ ဆင့်အနက် {_done} ဆင့်"))
+    # v4.09 (Phase 2): clickable 3-box stage bar + real % (script §3(ခ)).
+    # The % comes from done sub-steps ÷ 10 only — never from stage counts,
+    # so "X% · 0 of 5" with the Brief complete cannot happen again.
+    # Current = first stage not fully done (None when all 3 are done).
+    _render_stage_bar(current_stage=_cur_step)
     if _cur_step:
         _cur_label, _cur_desc, _cur_started, _cur_subs = _stages[_cur_step - 1]
         _cur_name = _cur_label.split(" · ", 1)[1]
