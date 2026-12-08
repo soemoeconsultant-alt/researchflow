@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.03"
+APP_VERSION = "4.04"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -3634,6 +3634,133 @@ TEMPLATES = {
 }
 
 
+# --- Report themes (v4.04) — PowerPoint Theme Colors standard ---
+# Owner-confirmed standard (2026-12-08): each theme is a FULL PowerPoint
+# theme color set — Background 1, Text 1, Background 2, Text 2,
+# Accent 1-6 — the same 12 slots PowerPoint's Design > Colors shows.
+# The exported PPTX carries these as a REAL theme color scheme
+# (ppt/theme/theme1.xml <a:clrScheme>), so the file's Design > Colors
+# shows the theme and the owner can switch/recolor in PowerPoint.
+# PowerPoint computes each color's lighter tints / darker shades
+# itself for the picker columns; the app stores only the base colors,
+# and _theme_tint() derives tints/shades for the app's own fills.
+# Roles the exporters use: title_bg (dark title-slide bg), accent
+# (= accent1 — bars/rules), card (card fill), muted (footer text),
+# subtitle (light text on dark slides), row_even/row_odd/table_text
+# (table fills/text), card_label (KPI label text).
+REPORT_THEMES = {
+    "Cyan": {
+        "bg1": "FFFFFF", "tx1": "16323A", "bg2": "EAF6F7", "tx2": "16323A",
+        "accent1": "00A6B6", "accent2": "1264C5", "accent3": "16B89A",
+        "accent4": "071B3A", "accent5": "E8A317", "accent6": "6E828A",
+        "card": "EAF6F7", "muted": "6E828A", "title_bg": "071B3A",
+        "subtitle": "C7D6E8",
+    },
+    "Dark Navy": {
+        "bg1": "0E1E33", "tx1": "FFFFFF", "bg2": "16293F", "tx2": "FFFFFF",
+        "accent1": "E8B84B", "accent2": "18C6D9", "accent3": "16B89A",
+        "accent4": "9FB0C3", "accent5": "C4552A", "accent6": "5B7A99",
+        "card": "16293F", "muted": "9FB0C3", "title_bg": "0E1E33",
+        "subtitle": "C7D6E8",
+    },
+    "Warm": {
+        "bg1": "FDF8F1", "tx1": "3A2A20", "bg2": "F7EEDD", "tx2": "3A2A20",
+        "accent1": "C4552A", "accent2": "8A5A2B", "accent3": "2E7D5B",
+        "accent4": "E8B84B", "accent5": "4A6FA5", "accent6": "8A7568",
+        "card": "F7EEDD", "muted": "8A7568", "title_bg": "3A2A20",
+        "subtitle": "E8DCC8",
+    },
+}
+REPORT_THEME_ORDER = ["Cyan", "Dark Navy", "Warm"]
+REPORT_THEME_DEFAULT = "Cyan"
+# Legacy TEMPLATES (Business Clean / Professional / Topline / Dark Navy)
+# are layout renderers — their colors are the fallback when no theme
+# is passed. When a theme IS passed it owns all colors. The "Dark Navy"
+# template and the "Dark Navy" theme are different things: the template
+# is a layout, the theme is a color set. A "Dark Navy" template export
+# with no theme given uses the "Dark Navy" theme, so its old look is
+# preserved.
+
+
+def _is_dark_hex(hex_color):
+    """True when a hex color is dark (relative luminance < 0.5)."""
+    h = (hex_color or "").lstrip("#")
+    try:
+        r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    except Exception:
+        return False
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5
+
+
+def _theme_tint(hex_color, pct):
+    """Lighten (pct > 0) or darken (pct < 0) a hex color by pct (-100..100).
+    PowerPoint derives picker tints/shades itself; this is for the app's
+    own fills (e.g. card backgrounds)."""
+    h = (hex_color or "").lstrip("#")
+    try:
+        r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    except Exception:
+        return hex_color
+
+    def _mix(v):
+        t = 255 if pct > 0 else 0
+        return max(0, min(255, round(v + (t - v) * abs(pct) / 100)))
+
+    return f"{_mix(r):02X}{_mix(g):02X}{_mix(b):02X}"
+
+
+def _theme_variants(hex_color):
+    """(5 lighter tints, 5 darker shades) for a theme color — the same
+    shape as PowerPoint's theme-color columns."""
+    return ([_theme_tint(hex_color, p) for p in (80, 60, 40, 25, 15)],
+            [_theme_tint(hex_color, -p) for p in (15, 25, 40, 60, 80)])
+
+
+def _resolve_report_palette(template, theme):
+    """Effective colors for a PPTX export. Returns (palette dict,
+    scheme theme name). A theme owns all colors; with theme=None the
+    legacy TEMPLATES colors are used and the scheme is derived from
+    the template (Dark Navy template -> Dark Navy scheme, else Cyan),
+    so old exports look exactly as before."""
+    if theme is None:
+        t = TEMPLATES.get(template, TEMPLATES["Business Clean"])
+        dark = t["bg"].upper() == _PPTX_NAVY
+        return {
+            "bg": t["bg"], "title": t["title"], "body": t["body"],
+            "title_bg": _PPTX_NAVY,
+            "accent": _PPTX_CYAN, "accent1": _PPTX_CYAN,
+            "accent2": _PPTX_BLUE, "accent3": _PPTX_TEAL,
+            "accent4": _PPTX_NAVY, "accent5": _PRO_AMBER,
+            "accent6": _PPTX_MUTED,
+            "subtitle": _PPTX_SUBTITLE_LIGHT,
+            "muted": _PPTX_MUTED_DARK if dark else _PPTX_MUTED,
+            "muted_dark": _PPTX_MUTED_DARK, "card_text": _PPTX_TEXT,
+            "chart_series": list(_PRO_CHART_SERIES),
+            "chart_bar": _PPTX_BLUE,
+            "card": _PPTX_BG, "card_label": _PPTX_CARD_LABEL,
+            "row_even": _PPTX_WHITE, "row_odd": _PPTX_BG,
+            "table_text": _PPTX_TEXT, "dark": dark,
+        }, ("Dark Navy" if template == "Dark Navy" else "Cyan")
+    th = REPORT_THEMES.get(theme, REPORT_THEMES[REPORT_THEME_DEFAULT])
+    return {
+        "bg": th["bg1"], "title": th["tx1"], "body": th["tx1"],
+        "title_bg": th["title_bg"],
+        "accent": th["accent1"], "accent1": th["accent1"],
+        "accent2": th["accent2"], "accent3": th["accent3"],
+        "accent4": th["accent4"], "accent5": th["accent5"],
+        "accent6": th["accent6"],
+        "subtitle": th["subtitle"], "muted": th["muted"],
+        "muted_dark": _theme_tint(th["muted"], 55),
+        "card_text": th["tx1"],
+        "chart_series": [th["accent1"], th["accent2"], th["accent3"],
+                         th["accent4"], th["accent5"], th["accent6"]],
+        "chart_bar": th["accent1"],
+        "card": th["card"], "card_label": th["muted"],
+        "row_even": th["bg1"], "row_odd": th["card"],
+        "table_text": th["tx1"], "dark": _is_dark_hex(th["bg1"]),
+    }, (theme if theme in REPORT_THEMES else REPORT_THEME_DEFAULT)
+
+
 def parse_sections(text):
     """Parse Markdown H2 sections while retaining any preamble or plain text."""
     sections = []
@@ -3957,7 +4084,7 @@ def _pptx_chunk_lines(lines, keep_groups, limit=14):
     return chunks
 
 
-def _pptx_add_table(slide, left, top, width, header, rows):
+def _pptx_add_table(slide, left, top, width, header, rows, pal=None):
     """A styled table: navy header row (white bold text), alternating
     row shading, no banding. Returns the shape."""
     nrows, ncols = len(rows) + 1, len(header)
@@ -3977,7 +4104,7 @@ def _pptx_add_table(slide, left, top, width, header, rows):
         cell = table.cell(0, j)
         cell.text = str(h)
         cell.fill.solid()
-        cell.fill.fore_color.rgb = RGBColor.from_string(_PPTX_NAVY)
+        cell.fill.fore_color.rgb = RGBColor.from_string(pal["title_bg"] if pal else _PPTX_NAVY)
         cell.vertical_anchor = MSO_ANCHOR.MIDDLE
         for p in cell.text_frame.paragraphs:
             p.alignment = PP_ALIGN.LEFT if j == 0 else PP_ALIGN.CENTER
@@ -3986,7 +4113,7 @@ def _pptx_add_table(slide, left, top, width, header, rows):
                 r.font.bold = True
                 r.font.color.rgb = RGBColor.from_string(_PPTX_WHITE)
     for i, row in enumerate(rows):
-        fill = _PPTX_WHITE if i % 2 == 0 else _PPTX_BG
+        fill = (pal["row_even"] if i % 2 == 0 else pal["row_odd"]) if pal else (_PPTX_WHITE if i % 2 == 0 else _PPTX_BG)
         for j, val in enumerate(row):
             cell = table.cell(i + 1, j)
             cell.text = str(val)
@@ -3998,11 +4125,12 @@ def _pptx_add_table(slide, left, top, width, header, rows):
                 p.alignment = PP_ALIGN.LEFT if j == 0 else PP_ALIGN.CENTER
                 for r in p.runs:
                     r.font.size = Pt(11)
-                    r.font.color.rgb = RGBColor.from_string(_PPTX_TEXT)
+                    r.font.color.rgb = RGBColor.from_string(pal["table_text"] if pal else _PPTX_TEXT)
     return shape
 
 
-def _pptx_add_cards(slide, cards, dark):
+def _pptx_add_cards(slide, cards, dark, pal=None):
+    """pal: v4.04 theme palette dict, or None for legacy colors."""
     """A row of up to 3 cards at the body top. KPI cards show a big
     value + label; finding cards show the finding text with a cyan
     accent bar on the left. Returns the y below the cards."""
@@ -4013,19 +4141,19 @@ def _pptx_add_cards(slide, cards, dark):
         left = _PPTX_MARGIN + k * (w + gap)
         if is_finding:
             _pptx_rect(slide, left, _PPTX_BODY_TOP, w, _PPTX_CARD_H,
-                       fill_hex=_PPTX_BG, line_hex=None,
+                       fill_hex=(pal["card"] if pal else _PPTX_BG), line_hex=None,
                        shape=MSO_SHAPE.ROUNDED_RECTANGLE)
             _pptx_rect(slide, left, _PPTX_BODY_TOP, Inches(0.07), _PPTX_CARD_H,
-                       fill_hex=_PPTX_CYAN)
+                       fill_hex=(pal["accent"] if pal else _PPTX_CYAN))
             _pptx_textbox(slide, left + Inches(0.18), _PPTX_BODY_TOP + Inches(0.1),
                           w - Inches(0.3), _PPTX_CARD_H - Inches(0.2),
-                          [(value, 11, False, _PPTX_TEXT, False, PP_ALIGN.LEFT)])
+                          [(value, 11, False, (pal["card_text"] if pal else _PPTX_TEXT), False, PP_ALIGN.LEFT)])
         else:
-            fill = _PPTX_BLUE if dark else _PPTX_WHITE
-            vcolor = _PPTX_WHITE if dark else _PPTX_NAVY
-            lcolor = _PPTX_WHITE if dark else _PPTX_CARD_LABEL
+            fill = (pal["accent2"] if pal else _PPTX_BLUE) if dark else _PPTX_WHITE
+            vcolor = _PPTX_WHITE if dark else (pal["title"] if pal else _PPTX_NAVY)
+            lcolor = _PPTX_WHITE if dark else (pal["card_label"] if pal else _PPTX_CARD_LABEL)
             _pptx_rect(slide, left, _PPTX_BODY_TOP, w, _PPTX_CARD_H,
-                       fill_hex=fill, line_hex=_PPTX_CYAN,
+                       fill_hex=fill, line_hex=(pal["accent"] if pal else _PPTX_CYAN),
                        shape=MSO_SHAPE.ROUNDED_RECTANGLE)
             _pptx_textbox(slide, left + Inches(0.12), _PPTX_BODY_TOP + Inches(0.12),
                           w - Inches(0.24), Inches(0.55),
@@ -4037,10 +4165,10 @@ def _pptx_add_cards(slide, cards, dark):
     return _PPTX_BODY_TOP + _PPTX_CARD_H + Inches(0.15)
 
 
-def _pptx_add_footer(slide, number, total, footer_text, dark):
+def _pptx_add_footer(slide, number, total, footer_text, dark, pal=None):
     """Footer textbox on a content slide: brand (+ the N-base footer
     when given) on the left, page number on the right."""
-    color = _PPTX_MUTED_DARK if dark else _PPTX_MUTED
+    color = (pal["muted_dark"] if dark else pal["muted"]) if pal else (_PPTX_MUTED_DARK if dark else _PPTX_MUTED)
     left_text = _PPTX_BRAND
     if footer_text:
         left_text += f"  ·  {footer_text}"
@@ -4052,7 +4180,7 @@ def _pptx_add_footer(slide, number, total, footer_text, dark):
                   [(f"{number} / {total}", 9, False, color, False, PP_ALIGN.RIGHT)])
 
 
-def _pptx_fill_body(slide, lines, top, height, body_color):
+def _pptx_fill_body(slide, lines, top, height, body_color, quote_color=None):
     """Body text into the content placeholder, repositioned so it never
     runs into the accent rule, cards, table, or footer. Quote lines
     ("> ...") render italic in teal."""
@@ -4078,7 +4206,7 @@ def _pptx_fill_body(slide, lines, top, height, body_color):
         for run in p.runs:
             run.font.size = Pt(_PPTX_BODY_PT)
             run.font.color.rgb = RGBColor.from_string(
-                _PPTX_TEAL if quote else body_color)
+                (quote_color or _PPTX_TEAL) if quote else body_color)
             if quote:
                 run.font.italic = True
     return tf
@@ -4204,19 +4332,19 @@ def _pro_chunk_items(items, budget_pt, char_cap=2000):
     return chunks
 
 
-def _pro_footer(slide, number, footer_text, dark=False):
+def _pro_footer(slide, number, footer_text, dark=False, pal=None):
     """Footer brand text (left) + page-number chip (top-right navy
     square, cyan on dark slides). No 'n / total' — the chip carries
     the number alone."""
-    color = _PPTX_MUTED_DARK if dark else _PPTX_MUTED
+    color = (pal["muted_dark"] if dark else pal["muted"]) if pal else (_PPTX_MUTED_DARK if dark else _PPTX_MUTED)
     left_text = _PPTX_BRAND
     if footer_text:
         left_text += f"  ·  {footer_text}"
     _pro_textbox(slide, _PRO_MARGIN, _PRO_FOOTER_TOP, Inches(8.0),
                  Inches(0.3),
                  [(left_text, 9, False, color, False, PP_ALIGN.LEFT)])
-    chip_fill = _PPTX_CYAN if dark else _PPTX_NAVY
-    chip_color = _PPTX_NAVY if dark else _PPTX_WHITE
+    chip_fill = (pal["accent"] if dark else pal["title_bg"]) if pal else (_PPTX_CYAN if dark else _PPTX_NAVY)
+    chip_color = (pal["title_bg"] if dark else _PPTX_WHITE) if pal else (_PPTX_NAVY if dark else _PPTX_WHITE)
     _pptx_rect(slide, _PRO_CHIP_LEFT, _PRO_CHIP_TOP, _PRO_CHIP, _PRO_CHIP,
                fill_hex=chip_fill)
     _pro_textbox(slide, _PRO_CHIP_LEFT, _PRO_CHIP_TOP, _PRO_CHIP, _PRO_CHIP,
@@ -4224,23 +4352,23 @@ def _pro_footer(slide, number, footer_text, dark=False):
                  anchor=MSO_ANCHOR.MIDDLE)
 
 
-def _pro_header(slide, kicker, title, insight, number, footer_text):
+def _pro_header(slide, kicker, title, insight, number, footer_text, pal=None):
     """Kicker + left-aligned title + accent rule + insight line +
     footer/chip on a content slide."""
     if kicker:
         _pro_textbox(slide, _PRO_MARGIN, _PRO_KICKER_TOP, _PRO_BODY_W,
                      Inches(0.28),
-                     [(kicker, 13, True, _PPTX_CYAN, False, PP_ALIGN.LEFT)])
+                     [(kicker, 13, True, (pal["accent"] if pal else _PPTX_CYAN), False, PP_ALIGN.LEFT)])
     _pro_textbox(slide, _PRO_MARGIN, _PRO_TITLE_TOP, _PRO_BODY_W,
                  Inches(0.72),
-                 [(title, 28, True, _PPTX_NAVY, False, PP_ALIGN.LEFT)])
+                 [(title, 28, True, (pal["title"] if pal else _PPTX_NAVY), False, PP_ALIGN.LEFT)])
     _pptx_rect(slide, _PRO_MARGIN, _PRO_RULE_TOP, Inches(1.2), Inches(0.05),
-               fill_hex=_PPTX_CYAN)
+               fill_hex=(pal["accent"] if pal else _PPTX_CYAN))
     if insight:
         _pro_textbox(slide, _PRO_MARGIN, _PRO_INSIGHT_TOP, _PRO_BODY_W,
                      Inches(0.30),
-                     [(insight, 14, False, _PPTX_MUTED, False, PP_ALIGN.LEFT)])
-    _pro_footer(slide, number, footer_text)
+                     [(insight, 14, False, (pal["muted"] if pal else _PPTX_MUTED), False, PP_ALIGN.LEFT)])
+    _pro_footer(slide, number, footer_text, pal=pal)
 
 
 def _pro_source_line(footer):
@@ -4250,7 +4378,7 @@ def _pro_source_line(footer):
 _PRO_CARD_BAR = [_PPTX_CYAN, _PPTX_BLUE, _PPTX_TEAL, _PRO_AMBER]
 
 
-def _pro_add_cards(slide, cards, top):
+def _pro_add_cards(slide, cards, top, pal=None):
     """KPI/finding card row at `top`. KPI cards: 20pt bold value +
     11pt caps label; finding cards: 12pt text. Left accent bar in
     palette order (cyan/blue/teal/amber); finding cards use teal.
@@ -4260,22 +4388,26 @@ def _pro_add_cards(slide, cards, top):
     w = (_PRO_BODY_W - gap * (n - 1)) / n
     for k, (value, label, is_finding) in enumerate(cards):
         left = _PRO_MARGIN + k * (w + gap)
-        bar = _PPTX_TEAL if is_finding else _PRO_CARD_BAR[k % len(_PRO_CARD_BAR)]
-        _pptx_rect(slide, left, top, w, _PRO_CARD_H, fill_hex=_PPTX_BG,
+        if pal:
+            _bars = [pal["accent"], pal["accent2"], pal["accent3"], pal["accent5"]]
+            bar = pal["accent3"] if is_finding else _bars[k % len(_bars)]
+        else:
+            bar = _PPTX_TEAL if is_finding else _PRO_CARD_BAR[k % len(_PRO_CARD_BAR)]
+        _pptx_rect(slide, left, top, w, _PRO_CARD_H, fill_hex=(pal["card"] if pal else _PPTX_BG),
                    shape=MSO_SHAPE.ROUNDED_RECTANGLE)
         _pptx_rect(slide, left, top, Inches(0.07), _PRO_CARD_H, fill_hex=bar)
         if is_finding:
             _pro_textbox(slide, left + Inches(0.18), top + Inches(0.12),
                          w - Inches(0.30), _PRO_CARD_H - Inches(0.24),
-                         [(value, 12, False, _PPTX_TEXT, False, PP_ALIGN.LEFT)])
+                         [(value, 12, False, (pal["card_text"] if pal else _PPTX_TEXT), False, PP_ALIGN.LEFT)])
         else:
             _pro_textbox(slide, left + Inches(0.18), top + Inches(0.12),
                          w - Inches(0.30), Inches(0.55),
-                         [(value, 20, True, _PPTX_NAVY, False, PP_ALIGN.LEFT)])
+                         [(value, 20, True, (pal["title"] if pal else _PPTX_NAVY), False, PP_ALIGN.LEFT)])
             if label:
                 _pro_textbox(slide, left + Inches(0.18), top + Inches(0.72),
                              w - Inches(0.30), Inches(0.35),
-                             [(label.upper(), 11, True, _PPTX_CARD_LABEL,
+                             [(label.upper(), 11, True, (pal["card_label"] if pal else _PPTX_CARD_LABEL),
                                False, PP_ALIGN.LEFT)])
     return top + _PRO_CARD_H + Inches(0.15)
 
@@ -4298,7 +4430,7 @@ def _pro_set_cell_border(cell, color="E2E8F0", width_pt=0.75):
     tcPr.insert(0, ln)
 
 
-def _pro_add_table(slide, left, top, width, header, rows, first_col_frac=0.55):
+def _pro_add_table(slide, left, top, width, header, rows, first_col_frac=0.55, pal=None):
     """Full-width styled table: navy header (12pt bold white, 0.48in),
     12pt body rows (0.38in min), alternating fills, hairline bottom
     border on every cell. Returns the table height in inches."""
@@ -4320,7 +4452,7 @@ def _pro_add_table(slide, left, top, width, header, rows, first_col_frac=0.55):
         cell = table.cell(0, j)
         cell.text = str(h)
         cell.fill.solid()
-        cell.fill.fore_color.rgb = RGBColor.from_string(_PPTX_NAVY)
+        cell.fill.fore_color.rgb = RGBColor.from_string(pal["title_bg"] if pal else _PPTX_NAVY)
         cell.vertical_anchor = MSO_ANCHOR.MIDDLE
         cell.text_frame.word_wrap = True
         for p in cell.text_frame.paragraphs:
@@ -4332,7 +4464,7 @@ def _pro_add_table(slide, left, top, width, header, rows, first_col_frac=0.55):
                 r.font.color.rgb = RGBColor.from_string(_PPTX_WHITE)
         _pro_set_cell_border(cell)
     for i, row in enumerate(rows):
-        fill = _PPTX_WHITE if i % 2 == 0 else _PPTX_BG
+        fill = (pal["row_even"] if i % 2 == 0 else pal["row_odd"]) if pal else (_PPTX_WHITE if i % 2 == 0 else _PPTX_BG)
         for j, val in enumerate(row):
             cell = table.cell(i + 1, j)
             cell.text = str(val)
@@ -4345,7 +4477,7 @@ def _pro_add_table(slide, left, top, width, header, rows, first_col_frac=0.55):
                 for r in p.runs:
                     r.font.name = _PRO_FONT
                     r.font.size = Pt(12)
-                    r.font.color.rgb = RGBColor.from_string(_PPTX_TEXT)
+                    r.font.color.rgb = RGBColor.from_string(pal["table_text"] if pal else _PPTX_TEXT)
             _pro_set_cell_border(cell)
     return (_PRO_TABLE_HEADER_H + _PRO_TABLE_ROW_H * len(rows)) / 914400
 
@@ -4374,7 +4506,7 @@ def _pro_chart_data(value_table):
     return kind, cats, vals
 
 
-def _pro_add_chart(slide, kind, cats, vals):
+def _pro_add_chart(slide, kind, cats, vals, pal=None):
     """Native chart frame at (0.50, 2.00, 12.33, 4.60) per spec §5:
     single-series bars in brand blue with data labels and a hidden
     value axis, no legend, no in-chart title; pie with a right legend
@@ -4396,6 +4528,7 @@ def _pro_add_chart(slide, kind, cats, vals):
     dl.number_format_is_linked = False
     dl.font.name = _PRO_FONT
     dl.font.bold = True
+    # Chart text stays dark: the chart frame is white in every theme.
     dl.font.color.rgb = RGBColor.from_string(_PPTX_TEXT)
     if kind == "pie":
         dl.font.size = Pt(10)
@@ -4405,7 +4538,8 @@ def _pro_add_chart(slide, kind, cats, vals):
         chart.legend.include_in_layout = False
         chart.legend.font.name = _PRO_FONT
         chart.legend.font.size = Pt(10)
-        for _pt, _hex in zip(plot.series[0].points, _PRO_CHART_SERIES):
+        _series = pal["chart_series"] if pal else _PRO_CHART_SERIES
+        for _pt, _hex in zip(plot.series[0].points, _series):
             _pt.format.fill.solid()
             _pt.format.fill.fore_color.rgb = RGBColor.from_string(_hex)
     else:
@@ -4415,7 +4549,7 @@ def _pro_add_chart(slide, kind, cats, vals):
         plot.gap_width = 100
         ser = plot.series[0]
         ser.format.fill.solid()
-        ser.format.fill.fore_color.rgb = RGBColor.from_string(_PPTX_BLUE)
+        ser.format.fill.fore_color.rgb = RGBColor.from_string(pal["chart_bar"] if pal else _PPTX_BLUE)
         va = chart.value_axis
         va.visible = False
         va.has_major_gridlines = False
@@ -4451,7 +4585,7 @@ def _pro_pick_insight(lines, table_idx, card_used):
     return "", None
 
 
-def _pro_render_items(slide, items, top):
+def _pro_render_items(slide, items, top, pal=None):
     """Lay out text/quote items top-down from `top` (an EMU Length).
     Consecutive text lines share one textbox; each quote group is a
     callout card (light fill, teal left bar, 12pt italic)."""
@@ -4466,7 +4600,7 @@ def _pro_render_items(slide, items, top):
                    for ln in run)
         tb = _pro_textbox(slide, _PRO_MARGIN, y, _PRO_BODY_W,
                           Inches(h_pt / 72),
-                          [(ln, _PRO_BODY_PT, False, _PPTX_TEXT, False,
+                          [(ln, _PRO_BODY_PT, False, (pal["body"] if pal else _PPTX_TEXT), False,
                             PP_ALIGN.LEFT) for ln in run])
         for _p in tb.text_frame.paragraphs:
             _p.space_before = Pt(0)
@@ -4484,14 +4618,14 @@ def _pro_render_items(slide, items, top):
                      for ln in _it[1])
             _card_h = Inches(0.30 + 0.29 * _n)
             _pptx_rect(slide, _PRO_MARGIN, y, _PRO_BODY_W, _card_h,
-                       fill_hex=_PPTX_BG, shape=MSO_SHAPE.ROUNDED_RECTANGLE)
+                       fill_hex=(pal["card"] if pal else _PPTX_BG), shape=MSO_SHAPE.ROUNDED_RECTANGLE)
             _pptx_rect(slide, _PRO_MARGIN, y, Inches(0.07), _card_h,
-                       fill_hex=_PPTX_TEAL)
+                       fill_hex=(pal["accent3"] if pal else _PPTX_TEAL))
             _qtb = _pro_textbox(slide, _PRO_MARGIN + Inches(0.18),
                                 y + Inches(0.15),
                                 _PRO_BODY_W - Inches(0.36),
                                 Inches(0.29 * _n),
-                                [(ln, _PRO_QUOTE_PT, False, _PPTX_TEXT, True,
+                                [(ln, _PRO_QUOTE_PT, False, (pal["card_text"] if pal else _PPTX_TEXT), True,
                                   PP_ALIGN.LEFT) for ln in _it[1]])
             for _p in _qtb.text_frame.paragraphs:
                 _p.space_before = Pt(0)
@@ -4503,12 +4637,15 @@ def _pro_render_items(slide, items, top):
 
 
 def _pro_analysis_to_pptx(analysis_text, title_text, out_path,
-                          subtitle=None, footer=None):
+                          subtitle=None, footer=None, theme=None):
     """Professional template (v3.37): 16:9, left-aligned titles,
     kicker + insight line, KPI cards, native charts, full-width
     tables, quote callout cards, agenda / divider / closing slides.
     Content logic mirrors analysis_to_pptx (same sections, same
-    order); only the visual layer differs."""
+    order); only the visual layer differs.
+    v4.04: theme colors come from _resolve_report_palette; with
+    theme=None the legacy navy/cyan look is preserved."""
+    _pal, _scheme = _resolve_report_palette("Professional", theme)
     prs = Presentation()
     prs.slide_width = _PRO_SW
     prs.slide_height = _PRO_SH
@@ -4520,38 +4657,38 @@ def _pro_analysis_to_pptx(analysis_text, title_text, out_path,
         nonlocal page
         page += 1
         slide = prs.slides.add_slide(blank)
-        _set_bg(slide, _PPTX_NAVY if dark else _PPTX_WHITE)
+        _set_bg(slide, _pal["title_bg"] if dark else _pal["bg"])
         return slide, page
 
     # --- title slide: navy, cyan bar, 44pt title, 16pt subtitle ---
     slide = prs.slides.add_slide(blank)
-    _set_bg(slide, _PPTX_NAVY)
+    _set_bg(slide, _pal["title_bg"])
     _pptx_rect(slide, _PRO_MARGIN, Inches(1.95), Inches(1.6), Inches(0.08),
-               fill_hex=_PPTX_CYAN)
+               fill_hex=_pal["accent"])
     _pro_textbox(slide, _PRO_MARGIN, Inches(2.15), _PRO_BODY_W, Inches(1.6),
                  [(title_text, 44, True, _PPTX_WHITE, False, PP_ALIGN.LEFT)])
     _pro_textbox(slide, _PRO_MARGIN, Inches(4.0), _PRO_BODY_W, Inches(0.9),
-                 [(subtitle or _PPTX_BRAND, 16, False, _PPTX_SUBTITLE_LIGHT,
+                 [(subtitle or _PPTX_BRAND, 16, False, _pal["subtitle"],
                    False, PP_ALIGN.LEFT)])
     _pptx_rect(slide, Inches(0), Inches(7.38), _PRO_SW, Inches(0.12),
-               fill_hex=_PPTX_TEAL)
+               fill_hex=_pal["accent3"])
 
     # --- agenda ---
     slide, _n = _new_slide()
     _pro_textbox(slide, _PRO_MARGIN, _PRO_TITLE_TOP, _PRO_BODY_W, Inches(0.72),
-                 [("Agenda", 32, True, _PPTX_NAVY, False, PP_ALIGN.LEFT)])
+                 [("Agenda", 32, True, _pal["title"], False, PP_ALIGN.LEFT)])
     _pptx_rect(slide, _PRO_MARGIN, _PRO_RULE_TOP, Inches(1.2), Inches(0.05),
-               fill_hex=_PPTX_CYAN)
+               fill_hex=_pal["accent"])
     _row_h = min(0.42, 4.95 / max(len(sections), 1))
     for _i, _sec in enumerate(sections, start=1):
         _y = _PRO_BODY_TOP + Inches(_row_h * (_i - 1))
         _pro_textbox(slide, _PRO_MARGIN, _y, Inches(0.5), Inches(_row_h),
-                     [(f"{_i}", 14, True, _PPTX_CYAN, False, PP_ALIGN.LEFT)])
+                     [(f"{_i}", 14, True, _pal["accent"], False, PP_ALIGN.LEFT)])
         _pro_textbox(slide, _PRO_MARGIN + Inches(0.6), _y, Inches(7.5),
                      Inches(_row_h),
-                     [(_sec["title"], 14, False, _PPTX_TEXT, False,
+                     [(_sec["title"], 14, False, _pal["body"], False,
                        PP_ALIGN.LEFT)])
-    _pro_footer(slide, _n, footer)
+    _pro_footer(slide, _n, footer, pal=_pal)
 
     # --- sections ---
     for si, section in enumerate(sections, start=1):
@@ -4598,7 +4735,7 @@ def _pro_analysis_to_pptx(analysis_text, title_text, out_path,
             _title = section["title"] if part == 1 \
                 else f"{section['title']} (continued {part})"
             _pro_header(slide, f"SECTION {si:02d}", _title, insight, _n,
-                        footer)
+                        footer, pal=_pal)
             return slide, _n
 
         # Divider before every section except the Executive Summary.
@@ -4606,15 +4743,15 @@ def _pro_analysis_to_pptx(analysis_text, title_text, out_path,
             slide, _n = _new_slide(dark=True)
             _pro_textbox(slide, _PRO_MARGIN, Inches(2.20), _PRO_BODY_W,
                          Inches(1.0),
-                         [(f"{si:02d}", 48, True, _PPTX_CYAN, False,
+                         [(f"{si:02d}", 48, True, _pal["accent"], False,
                            PP_ALIGN.LEFT)])
             _pro_textbox(slide, _PRO_MARGIN, Inches(3.00), _PRO_BODY_W,
                          Inches(0.8),
                          [(section["title"], 32, True, _PPTX_WHITE, False,
                            PP_ALIGN.LEFT)])
             _pptx_rect(slide, _PRO_MARGIN, Inches(3.90), Inches(1.2),
-                       Inches(0.05), fill_hex=_PPTX_CYAN)
-            _pro_footer(slide, _n, footer, dark=True)
+                       Inches(0.05), fill_hex=_pal["accent"])
+            _pro_footer(slide, _n, footer, dark=True, pal=_pal)
         # Text slides for the lines before the table group.
         budget = _PRO_BODY_BUDGET_PT
         if is_exec and cards:
@@ -4626,8 +4763,8 @@ def _pro_analysis_to_pptx(analysis_text, title_text, out_path,
             slide, _n = _content_slide()
             _y = _PRO_BODY_TOP
             if is_exec and _ci == 0 and cards:
-                _y = _pro_add_cards(slide, cards, _PRO_BODY_TOP)
-            _pro_render_items(slide, chunk, _y)
+                _y = _pro_add_cards(slide, cards, _PRO_BODY_TOP, pal=_pal)
+            _pro_render_items(slide, chunk, _y, pal=_pal)
         # Chart + table slides for the table group.
         if table_info:
             _hdr, _rows, _used = table_info
@@ -4635,44 +4772,108 @@ def _pro_analysis_to_pptx(analysis_text, title_text, out_path,
                 _chart = _pro_chart_data(table_info)
                 if _chart:
                     slide, _n = _content_slide()
-                    _pro_add_chart(slide, _chart[0], _chart[1], _chart[2])
+                    _pro_add_chart(slide, _chart[0], _chart[1], _chart[2], pal=_pal)
                     _pro_textbox(slide, _PRO_MARGIN,
                                  _PRO_CHART_TOP + _PRO_CHART_H + Inches(0.10),
                                  _PRO_BODY_W, Inches(0.25),
                                  [(_pro_source_line(footer), 9, False,
-                                   _PPTX_MUTED, False, PP_ALIGN.LEFT)])
+                                   _pal["muted"], False, PP_ALIGN.LEFT)])
             slide, _n = _content_slide()
             _frac = 0.55 if table_kind == "value" else 0.30
             _th = _pro_add_table(slide, _PRO_MARGIN, _PRO_BODY_TOP,
-                                 _PRO_BODY_W, _hdr, _rows, _frac)
+                                 _PRO_BODY_W, _hdr, _rows, _frac, pal=_pal)
             _pro_textbox(slide, _PRO_MARGIN,
                          _PRO_BODY_TOP + Inches(_th + 0.10),
                          _PRO_BODY_W, Inches(0.25),
-                         [(_pro_source_line(footer), 9, False, _PPTX_MUTED,
+                         [(_pro_source_line(footer), 9, False, _pal["muted"],
                            False, PP_ALIGN.LEFT)])
         # Text slides for the lines after the table group.
         for chunk in _pro_chunk_items(after, _PRO_BODY_BUDGET_PT):
             slide, _n = _content_slide()
-            _pro_render_items(slide, chunk, _PRO_BODY_TOP)
+            _pro_render_items(slide, chunk, _PRO_BODY_TOP, pal=_pal)
 
     # --- closing slide ---
     slide, _n = _new_slide(dark=True)
     _pro_textbox(slide, Inches(0.67), Inches(2.66), Inches(12.16), Inches(0.8),
                  [("Thank You", 33, True, _PPTX_WHITE, False, PP_ALIGN.LEFT)])
     _pro_textbox(slide, Inches(0.67), Inches(3.21), Inches(12.16), Inches(0.5),
-                 [(subtitle or _PPTX_BRAND, 15, False, _PPTX_SUBTITLE_LIGHT,
+                 [(subtitle or _PPTX_BRAND, 15, False, _pal["subtitle"],
                    False, PP_ALIGN.LEFT)])
     _pptx_rect(slide, Inches(0.64), Inches(3.91), Inches(12.00), Inches(0.05),
-               fill_hex=_PPTX_CYAN)
+               fill_hex=_pal["accent"])
     _pro_textbox(slide, Inches(0.67), Inches(4.10), Inches(12.16), Inches(0.5),
                  [(_PPTX_BRAND, 14, True, _PPTX_WHITE, False, PP_ALIGN.LEFT)])
-    _pro_footer(slide, _n, footer, dark=True)
+    _pro_footer(slide, _n, footer, dark=True, pal=_pal)
     prs.save(out_path)
     return out_path
 
 
+def _pptx_apply_theme_scheme(out_path, theme_name):
+    """Rewrite the PPTX theme color scheme (ppt/theme/theme1.xml
+    <a:clrScheme>) with the theme's colors, so PowerPoint's Design >
+    Colors shows the theme and the owner can switch/recolor in
+    PowerPoint itself. python-pptx has no API for the theme scheme,
+    so this edits the theme XML inside the .pptx zip directly.
+    Returns True when the scheme was written, False otherwise (the
+    file is left untouched)."""
+    th = REPORT_THEMES.get(theme_name, REPORT_THEMES[REPORT_THEME_DEFAULT])
+    scheme = [
+        ("dk1", th["tx1"]), ("lt1", th["bg1"]),
+        ("dk2", th["tx2"]), ("lt2", th["bg2"]),
+        ("accent1", th["accent1"]), ("accent2", th["accent2"]),
+        ("accent3", th["accent3"]), ("accent4", th["accent4"]),
+        ("accent5", th["accent5"]), ("accent6", th["accent6"]),
+        ("hlink", th["accent1"]), ("folHlink", th["accent3"]),
+    ]
+    try:
+        from lxml import etree
+        import zipfile
+        import shutil
+        import tempfile
+        import os
+        _ns = "http://schemas.openxmlformats.org/drawingml/2006/main"
+        _tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pptx")
+        _tmp.close()
+        try:
+            with zipfile.ZipFile(out_path) as _zin, \
+                    zipfile.ZipFile(_tmp.name, "w", zipfile.ZIP_DEFLATED) as _zout:
+                if "ppt/theme/theme1.xml" not in _zin.namelist():
+                    return False
+                for _item in _zin.infolist():
+                    _data = _zin.read(_item.filename)
+                    if _item.filename == "ppt/theme/theme1.xml":
+                        _root = etree.fromstring(_data)
+                        _clr = _root.find(f".//{{{_ns}}}clrScheme")
+                        if _clr is None:
+                            return False
+                        _clr.set("name", theme_name if theme_name in REPORT_THEMES else REPORT_THEME_DEFAULT)
+                        for _name, _hexv in scheme:
+                            _el = _clr.find(f"{{{_ns}}}{_name}")
+                            if _el is None:
+                                continue
+                            _srgb = _el.find(f"{{{_ns}}}srgbClr")
+                            if _srgb is None:
+                                for _c in _el.findall(f"{{{_ns}}}sysClr"):
+                                    _el.remove(_c)
+                                _srgb = etree.SubElement(_el, f"{{{_ns}}}srgbClr")
+                            _srgb.set("val", _hexv.upper())
+                        _data = etree.tostring(_root, xml_declaration=True,
+                                               encoding="UTF-8", standalone=True)
+                    _zout.writestr(_item, _data)
+            shutil.move(_tmp.name, out_path)
+            return True
+        except Exception:
+            try:
+                os.unlink(_tmp.name)
+            except Exception:
+                pass
+            return False
+    except Exception:
+        return False
+
+
 def analysis_to_pptx(analysis_text, title_text, out_path, template="Business Clean",
-                    subtitle=None, footer=None):
+                    subtitle=None, footer=None, theme=None):
     """PPTX export — the main report deliverable (his rule: reports are
     mostly PowerPoint). v3.35 adds the visual layer: navy title slide
     with a cyan accent bar, an accent rule under every content title,
@@ -4691,16 +4892,22 @@ def analysis_to_pptx(analysis_text, title_text, out_path, template="Business Cle
     agenda/divider/closing) as a parallel renderer — Business Clean's
     code path below is untouched."""
     if template == "Professional":
-        return _pro_analysis_to_pptx(analysis_text, title_text, out_path,
-                                     subtitle=subtitle, footer=footer)
-    t = TEMPLATES.get(template, TEMPLATES["Business Clean"])
-    dark = t["bg"].upper() == _PPTX_NAVY
+        _pro_analysis_to_pptx(analysis_text, title_text, out_path,
+                              subtitle=subtitle, footer=footer, theme=theme)
+        _pal, _scheme = _resolve_report_palette(template, theme)
+        _pptx_apply_theme_scheme(out_path, _scheme)
+        return out_path
+    # v4.04: the theme owns all colors; with theme=None the legacy
+    # TEMPLATES colors are used (see _resolve_report_palette).
+    _pal, _scheme = _resolve_report_palette(template, theme)
+    t = _pal
+    dark = _pal["dark"]
     prs = Presentation()
     # --- title slide: navy background, white title, cyan accent bar ---
     slide = prs.slides.add_slide(prs.slide_layouts[0])
-    _set_bg(slide, _PPTX_NAVY)
+    _set_bg(slide, _pal["title_bg"])
     _pptx_rect(slide, _PPTX_MARGIN, Inches(1.95), Inches(1.6), Inches(0.08),
-               fill_hex=_PPTX_CYAN)
+               fill_hex=_pal["accent"])
     _title = slide.shapes.title
     _title.left = _PPTX_MARGIN
     _title.top = Inches(2.15)
@@ -4722,9 +4929,9 @@ def analysis_to_pptx(analysis_text, title_text, out_path, template="Business Cle
     for _p in _sub.text_frame.paragraphs:
         for _r in _p.runs:
             _r.font.size = Pt(14)
-            _r.font.color.rgb = RGBColor.from_string(_PPTX_SUBTITLE_LIGHT)
+            _r.font.color.rgb = RGBColor.from_string(_pal["subtitle"])
     _pptx_rect(slide, Inches(0), Inches(7.38), _PPTX_SW, Inches(0.12),
-               fill_hex=_PPTX_TEAL)
+               fill_hex=_pal["accent3"])
     # --- content slides ---
     content = []  # (slide, dark) for the footer pass
     for section in parse_sections(analysis_text):
@@ -4775,13 +4982,13 @@ def analysis_to_pptx(analysis_text, title_text, out_path, template="Business Cle
                     _r.font.bold = True
                     _r.font.color.rgb = RGBColor.from_string(t["title"])
             _pptx_rect(slide, _PPTX_MARGIN, _PPTX_RULE_TOP, Inches(1.2),
-                       Inches(0.05), fill_hex=_PPTX_CYAN)
+                       Inches(0.05), fill_hex=_pal["accent"])
             body_top = _PPTX_BODY_TOP
             body_lines = chunk_lines
             # KPI / finding cards on the first Executive Summary slide.
             _has_cards = bool(is_exec and part_index == 1 and cards)
             if _has_cards:
-                body_top = _pptx_add_cards(slide, cards, dark)
+                body_top = _pptx_add_cards(slide, cards, dark, _pal)
                 if card_used:
                     body_lines = [ln for _i, ln in chunk if _i not in card_used]
             # Styled table for a complete value / cross-tab group in this chunk.
@@ -4796,11 +5003,11 @@ def analysis_to_pptx(analysis_text, title_text, out_path, template="Business Cle
             if table is not None:
                 _hdr, _rows = table
                 _pptx_add_table(slide, _PPTX_MARGIN, body_top, _PPTX_BODY_W,
-                                _hdr, _rows)
+                                _hdr, _rows, _pal)
                 body_top = body_top + _PPTX_TABLE_ROW_H * (len(_rows) + 1) + Inches(0.15)
             if body_lines:
                 _pptx_fill_body(slide, body_lines, body_top,
-                                _PPTX_BODY_BOTTOM - body_top, t["body"])
+                                _PPTX_BODY_BOTTOM - body_top, t["body"], _pal["accent3"])
             else:
                 _ph = slide.placeholders[1]
                 _ph.left = _PPTX_MARGIN
@@ -4811,8 +5018,9 @@ def analysis_to_pptx(analysis_text, title_text, out_path, template="Business Cle
     # --- footers with page numbers (content slides only) ---
     total = len(content)
     for _n, (_s, _dark) in enumerate(content, start=1):
-        _pptx_add_footer(_s, _n, total, footer, _dark)
+        _pptx_add_footer(_s, _n, total, footer, _dark, _pal)
     prs.save(out_path)
+    _pptx_apply_theme_scheme(out_path, _scheme)
     return out_path
 
 
@@ -11670,6 +11878,23 @@ elif page == "Reports":
         saved_names = [f.name for f in saved]
         selected = st.selectbox(T("Pick an analysis", "Analysis ရွေးပါ"), saved_names)
         template = st.selectbox(T("Pick a template", "Template ရွေးပါ"), list(TEMPLATES.keys()))
+        # v4.04: report theme (PowerPoint Theme Colors standard) — per
+        # project, so each client can have its own colors. Stored in
+        # .ui_prefs.json under report_themes {project: theme}; default
+        # is Cyan (Dark Navy template -> Dark Navy theme).
+        _proj = st.session_state.get("active_project", "Default")
+        _stored_themes = _load_ui_prefs().get("report_themes", {})
+        if not isinstance(_stored_themes, dict):
+            _stored_themes = {}
+        _theme_default = _stored_themes.get(_proj, "Dark Navy" if template == "Dark Navy" else "Cyan")
+        if _theme_default not in REPORT_THEMES:
+            _theme_default = "Cyan"
+        theme = st.selectbox(T("Pick a theme", "Theme ရွေးပါ"),
+                             list(REPORT_THEMES.keys()),
+                             index=list(REPORT_THEMES.keys()).index(_theme_default))
+        if theme != _theme_default:
+            _stored_themes[_proj] = theme
+            _update_ui_prefs(report_themes=_stored_themes)
         # v3.39: report types are built one at a time, in REPORT_TYPES
         # order — Summary first, Topline report second (v3.40),
         # Full report third (v3.41), Presentation fourth (v3.42),
@@ -11806,9 +12031,9 @@ elif page == "Reports":
                 _pres_path = REPORTS_DIR / selected.replace("_analysis.txt", ".pptx")
                 with st.spinner(T("Exporting Presentation...", "Presentation ထုတ်နေပါတယ်...")):
                     analysis_to_pptx(_pptx_text, title_text, _pres_path, template,
-                                     subtitle=_pptx_subtitle, footer=_pptx_footer)
+                                     subtitle=_pptx_subtitle, footer=_pptx_footer, theme=theme)
                 store_upload_existing("reports", _pres_path.name)
-                st.success(f"Done — {_pres_path.name} ({template})")
+                st.success(f"Done — {_pres_path.name} ({template} · {theme})")
                 st.download_button(
                     "Download Presentation (PPTX)",
                     data=_pres_path.read_bytes(),
@@ -11901,9 +12126,9 @@ elif page == "Reports":
             out_path = REPORTS_DIR / selected.replace("_analysis.txt", ".pptx")
             with st.spinner(T("Exporting PPTX...", "PPTX ထုတ်နေပါတယ်...")):
                 analysis_to_pptx(_pptx_text, title_text, out_path, template,
-                                 subtitle=_pptx_subtitle, footer=_pptx_footer)
+                                 subtitle=_pptx_subtitle, footer=_pptx_footer, theme=theme)
             store_upload_existing("reports", out_path.name)
-            st.success(f"Done — {out_path.name} ({template})")
+            st.success(f"Done — {out_path.name} ({template} · {theme})")
             st.download_button(
                 "Download PPTX",
                 data=out_path.read_bytes(),
