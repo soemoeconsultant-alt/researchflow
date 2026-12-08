@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.06"
+APP_VERSION = "4.07"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -305,6 +305,88 @@ def get_full_transcripts():
         else:
             pending.append((key, len(files)))
     return fulls, pending
+
+
+# --- v4.07: direct transcript upload / paste ---
+# A researcher who already has a transcript (typed elsewhere, from another
+# tool) can bring it in without transcribing audio. The text is saved
+# VERBATIM as a normal transcript file, so it appears in the Transcripts
+# list, counts for FGD Path step 2, and is selectable in Market Analysis.
+_UPLOADED_TRANSCRIPT_MAX_BYTES = 5_000_000  # 5 MB — a 2 h FGD transcript is ~100–200 KB
+_UPLOADED_TRANSCRIPT_SOURCES_FILE = "transcript_sources.json"
+
+
+def _sanitize_transcript_name(name):
+    """A safe transcript file stem: no path parts, no control chars, no
+    trailing .txt, no trailing (N) — chunk_group_key() strips a trailing
+    (N), so 'FGD1 (2).txt' would group with 'FGD1.txt' and hide both from
+    analysis as an unmerged chunk group. Returns "" when nothing usable
+    remains."""
+    if not isinstance(name, str):
+        return ""
+    stem = name.strip().replace("/", " ").replace("\\", " ")
+    stem = "".join(ch for ch in stem if ord(ch) >= 32)
+    stem = stem.strip(" .")
+    if stem.lower().endswith(".txt"):
+        stem = stem[:-4].rstrip(" .")
+    stem = re.sub(r"\(\d+\)$", "", stem).strip(" .")
+    return stem
+
+
+def _unique_transcript_name(stem):
+    """A free <stem>.txt name in the transcripts folder — never overwrites.
+    Uses _2, _3 suffixes (never ' (2)', see _sanitize_transcript_name)."""
+    stem = _sanitize_transcript_name(stem) or "transcript"
+    candidate = f"{stem}.txt"
+    if not (OUTPUT_DIR / candidate).exists():
+        return candidate
+    n = 2
+    while (OUTPUT_DIR / f"{stem}_{n}.txt").exists():
+        n += 1
+    return f"{stem}_{n}.txt"
+
+
+def _load_transcript_sources():
+    """Provenance map {file name: {source, mode, uploaded_at}} from
+    notes/transcript_sources.json. {} when missing or unreadable."""
+    try:
+        data = json.loads((NOTES_DIR / _UPLOADED_TRANSCRIPT_SOURCES_FILE).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _record_uploaded_transcript(name, mode):
+    """Mark a transcript file as uploaded (not app-transcribed). Stored in
+    notes/transcript_sources.json (Drive-synced, like codebook.json)."""
+    sources = _load_transcript_sources()
+    sources[name] = {"source": "uploaded", "mode": mode,
+                     "uploaded_at": datetime.datetime.now(ZoneInfo("Asia/Rangoon")).isoformat()}
+    store_write_text("notes", _UPLOADED_TRANSCRIPT_SOURCES_FILE,
+                     json.dumps(sources, ensure_ascii=False, indent=1))
+
+
+def _transcript_source(name):
+    """'uploaded' for a file brought in via v4.07, else 'transcribed'."""
+    return _load_transcript_sources().get(name, {}).get("source", "transcribed")
+
+
+def save_uploaded_transcript(text, base_name, mode):
+    """Save pasted/uploaded transcript text VERBATIM as a normal transcript
+    file in the transcripts folder. Returns (file_name, error or None);
+    error is 'empty' | 'too_big' | 'bad_name'. The text is never edited,
+    cleaned up, reformatted, or summarised — Speaker labels and [MM:SS]
+    timestamps stay exactly as given."""
+    if not isinstance(text, str) or not text.strip():
+        return None, "empty"
+    if len(text.encode("utf-8")) > _UPLOADED_TRANSCRIPT_MAX_BYTES:
+        return None, "too_big"
+    if not _sanitize_transcript_name(base_name):
+        return None, "bad_name"
+    name = _unique_transcript_name(base_name)
+    store_write_text("transcripts", name, text)
+    _record_uploaded_transcript(name, mode)
+    return name, None
 
 
 def short_ids_for(names):
@@ -11214,14 +11296,77 @@ elif page == "Transcripts":
     files = get_transcript_files()
 
     if files:
+        _up_sources = _load_transcript_sources()
         for file in files:
             with st.expander(file.name):
+                if _up_sources.get(file.name, {}).get("source") == "uploaded":
+                    st.caption(T("Uploaded transcript — saved exactly as given, not transcribed in the app.",
+                                 "တင်ထားတဲ့ transcript — ပေးတဲ့အတိုင်း သိမ်းထားတာ, app ထဲမှာ transcribe လုပ်ထားတာ မဟုတ်ဘူး။"))
                 st.text(file.read_text(encoding="utf-8"))
                 if st.button(T("Delete this file", "ဒီဖိုင် ဖျက်မယ်"), key=f"del_file_Transcripts_transcripts_{re.sub(r'[^\w]+', '_', file.name)}"):
                     st.session_state[_DELETE_FILE_TARGET_KEY] = {"page": "Transcripts", "dir_key": "transcripts", "name": file.name}
                     st.rerun()
     else:
         st.warning(T("No transcript file found yet.", "Transcript ဖိုင် မတွေ့ရှိသေးပါ။"))
+
+    st.divider()
+
+    # v4.07: bring a transcript you already have — upload a .txt file or
+    # paste the text. Saved verbatim as a normal transcript file, so it
+    # appears in the list above and in Market Analysis selection, and counts
+    # for FGD Path step 2. One transcript per save — no bulk.
+    st.subheader(T("Add a transcript you already have", "ရှိပြီးသား transcript ထည့်မယ်"))
+    st.caption(T("Upload a .txt file or paste the text — saved exactly as given, never edited. It then works like any transcribed file: analysis, Data Cleansing, and the FGD Path count it.",
+                 "TXT ဖိုင် တင်မယ်, ဒါမှမဟုတ် စာသား ကူးထည့်မယ် — ပေးတဲ့အတိုင်း အတိအကျ သိမ်းမယ်, မပြင်ဘူး။ ပြီးရင် transcribe လုပ်ထားတဲ့ ဖိုင်လိုပဲ သုံးလို့ရမယ်: analysis, Data Cleansing, FGD Path မှာ ရေတွက်မယ်။"))
+    _up_mode = st.radio(T("Type", "အမျိုးအစား"), ["FGD", "IDI"], index=0, horizontal=True, key="up_tr_mode")
+    _up_tab_file, _up_tab_paste = st.tabs([
+        T("Upload a .txt file", "TXT ဖိုင် တင်မယ်"),
+        T("Paste text", "စာသား ကူးထည့်မယ်"),
+    ])
+    with _up_tab_file:
+        _up_file = st.file_uploader(T("Choose a transcript .txt file", "Transcript TXT ဖိုင် ရွေးပါ"),
+                                    type=["txt"], key="up_tr_file")
+        _up_file_name = st.text_input(T("Save as", "သိမ်းမယ့် နာမည်"),
+                                      value=_sanitize_transcript_name(_up_file.name[:-4]) if _up_file else "",
+                                      placeholder="FGD1", key="up_tr_file_name")
+        if st.button(T("Save transcript", "Transcript သိမ်းမယ်"), key="up_tr_file_save"):
+            if _up_file is None:
+                st.warning(T("Choose a .txt file first.", "အရင် TXT ဖိုင် ရွေးပါ။"))
+            elif not str(_up_file.name).lower().endswith(".txt"):
+                st.warning(T("Only .txt files — please choose a .txt file.", ".txt ဖိုင်ပဲ လက်ခံပါတယ်။"))
+            else:
+                _up_text = None
+                try:
+                    _up_text = _up_file.read().decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    st.warning(T("Could not read this file as UTF-8 text.", "ဒီဖိုင်ကို UTF-8 စာသားအဖြစ် ဖတ်လို့ မရဘူး။"))
+                if _up_text is not None:
+                    _up_saved, _up_err = save_uploaded_transcript(_up_text, _up_file_name, _up_mode.lower())
+                    if _up_err == "empty":
+                        st.warning(T("The file is empty — nothing to save.", "ဖိုင် ဗလာဖြစ်နေတယ် — သိမ်းစရာ မရှိဘူး။"))
+                    elif _up_err == "too_big":
+                        st.warning(T("The file is too big (max 5 MB).", "ဖိုင် အရမ်းကြီးနေတယ် (အများဆုံး 5 MB)။"))
+                    elif _up_err == "bad_name":
+                        st.warning(T("Give the transcript a name first.", "အရင် transcript နာမည် ပေးပါ။"))
+                    else:
+                        st.success(T(f"Saved — {_up_saved}", f"သိမ်းပြီးပြီ — {_up_saved}"))
+                        st.rerun()
+    with _up_tab_paste:
+        _up_paste_name = st.text_input(T("Save as", "သိမ်းမယ့် နာမည်"), value="",
+                                       placeholder="FGD1", key="up_tr_paste_name")
+        _up_paste_text = st.text_area(T("Paste the transcript text", "Transcript စာသား ကူးထည့်ပါ"),
+                                      height=200, key="up_tr_paste_text")
+        if st.button(T("Save transcript", "Transcript သိမ်းမယ်"), key="up_tr_paste_save"):
+            _up_saved, _up_err = save_uploaded_transcript(_up_paste_text, _up_paste_name, _up_mode.lower())
+            if _up_err == "empty":
+                st.warning(T("Nothing pasted yet — paste the transcript text first.", "ဘာမှ ကူးမထည့်ရသေးဘူး — အရင် transcript စာသား ကူးထည့်ပါ။"))
+            elif _up_err == "too_big":
+                st.warning(T("The text is too big (max 5 MB).", "စာသား အရမ်းများနေတယ် (အများဆုံး 5 MB)။"))
+            elif _up_err == "bad_name":
+                st.warning(T("Give the transcript a name first.", "အရင် transcript နာမည် ပေးပါ။"))
+            else:
+                st.success(T(f"Saved — {_up_saved}", f"သိမ်းပြီးပြီ — {_up_saved}"))
+                st.rerun()
 
     _render_delete_file_confirm("Transcripts")
 
