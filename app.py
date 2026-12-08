@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.10"
+APP_VERSION = "4.11"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -9110,6 +9110,10 @@ def _s3_go_substep(i):
     (3.2 → Quality checks, 3.3 → Codebook) — st.tabs cannot be set
     programmatically, so the page reads dc_tab_request (see Data Cleansing)."""
     _ids = [p for p, _a, _b in _STAGE_SECTIONS[3][i][2]]
+    if i == 3:
+        # v4.11 (Phase 4): never land on a page the accordion hides for
+        # this project type (a stale sec_last from before the type changed).
+        _ids = _s34_visible_pages(_ids)
     _last = st.session_state.get(f"sec_last_3_{i}")
     _target = _last if _last in _ids else _ids[0]
     st.session_state["s3_open"] = i
@@ -9173,6 +9177,12 @@ def _render_s3_accordion():
                     _s3_go_substep(_w_target)
                     st.rerun()
             _ids = [p for p, _a, _b in _pages]
+            if _i == 3:
+                # v4.11 (Phase 4): per-type display (script §9) — a qual
+                # project shows no Quantitative, a Survey project no
+                # Qualitative, mixed shows both. Hidden from the accordion
+                # only; the page itself stays in the sidebar.
+                _ids = _s34_visible_pages(_ids)
             if len(_ids) > 1:
                 _cols = st.columns(len(_ids))
                 for _c, _pid in zip(_cols, _ids):
@@ -9243,6 +9253,356 @@ def _render_s3_nav_buttons():
                     _flash(T(f"Nothing saved in {_sec_en} yet — use the controls above to save your work.",
                              f"{_sec_en} မှာ သိမ်းထားတာ မရှိသေးဘူး — အပေါ်က ခလုတ်တွေနဲ့ အလုပ်ကို သိမ်းပါ။"), kind="info")
                 st.rerun()
+
+
+# --- Stage 2 accordion (v4.11, Phase 4 of the 3-stage redesign) ---
+# Same pattern as Stage 3 (v4.10): one sub-step open at a time, the rest
+# one line each, yellow warning (never a lock) when a requirement is
+# unmet, way-buttons where a sub-step has several pages/tabs, and
+# save-and-next / save-only buttons at the bottom. Page ids and saved
+# data formats are unchanged; st.tabs cannot be set programmatically, so
+# Research Design and Fieldworks use a radio instead (same as Data
+# Cleansing in Phase 3), driven by rd_tab_request / fw_tab_request.
+def _project_type():
+    """'qual' | 'quant' | 'mixed' — what kind of project this is, from
+    real saved data only. Two signals, both count (OR):
+      * Brief methodology — the Brief's free-text method field
+        (brief.json "methodology"): FGD / focus group / IDI / in-depth
+        interview / qualitative / discussion guide -> qual; survey /
+        questionnaire / quantitative -> quant (word-boundary match, so
+        e.g. "validity" never counts as IDI).
+      * design methods — design.json "methods", the structured list
+        (IDI / FGD / Survey, set on Proposal & Quotation): FGD/IDI ->
+        qual, Survey -> quant.
+    Both kinds of signal -> 'mixed'. Neither signal (method missing or
+    unclear on both sides) -> 'mixed' too: show BOTH Qual and Quant,
+    never hide something the user might need, never invent a type."""
+    _qual = _quant = False
+    _meth = str((load_brief() or {}).get("methodology") or "").lower()
+    if re.search(r"\bfgd\b|\bfocus groups?\b|\bidi\b|\bin[ -]?depth interviews?\b|\bqualitative\b|\bdiscussion guide\b", _meth):
+        _qual = True
+    if re.search(r"\bsurvey\b|\bquestionnaire\b|\bquantitative\b|\bquant\b", _meth):
+        _quant = True
+    for _dm in (load_design() or {}).get("methods") or []:
+        if _dm in ("FGD", "IDI"):
+            _qual = True
+        elif _dm == "Survey":
+            _quant = True
+    if _qual and _quant:
+        return "mixed"
+    if _qual:
+        return "qual"
+    if _quant:
+        return "quant"
+    return "mixed"
+
+
+def _s34_visible_pages(pages):
+    """3.4 Analysis pages for this project type (script §9): a qual
+    project shows no Quantitative, a Survey project no Qualitative,
+    mixed shows both. Insights always applies."""
+    _pt = _project_type()
+    if _pt == "qual":
+        return [p for p in pages if p != "Quantitative Analysis"]
+    if _pt == "quant":
+        return [p for p in pages if p != "Market Analysis"]
+    return list(pages)
+
+
+# One line per sub-step: what you do here (shown under the open header).
+# 2.3's line depends on the project type (see _s2_what).
+_S2_WHAT_EN = {
+    0: "Pick who can take part — draft the screener with AI, edit it, and save.",
+    1: "List participants, import a recruitment list, and plan sessions.",
+}
+_S2_WHAT_MM = {
+    0: "ဘယ်သူ ပါဝင်နိုင်လဲဆိုတာ ရွေးမယ် — AI နဲ့ screener ရေး၊ ပြင်ပြီး သိမ်းမယ်။",
+    1: "ပါဝင်သူစာရင်း၊ recruitment list တင်၊ session စီစဉ်မယ်။",
+}
+
+
+def _s2_what(i):
+    """'What to do here' line for sub-step i (EN, MM). 2.3 follows the
+    project type: DG for qual, questionnaire + collect for quant, both
+    for mixed / unknown."""
+    if i < 2:
+        return _S2_WHAT_EN[i], _S2_WHAT_MM[i]
+    _pt = _project_type()
+    if _pt == "qual":
+        return ("Write the Discussion Guide and keep session notes — then check progress.",
+                "Discussion Guide ရေး၊ session မှတ်စုထား — ပြီးရင် တိုးတက်မှု စစ်မယ်။")
+    if _pt == "quant":
+        return ("Run the questionnaire and collect responses — then check progress.",
+                "Questionnaire ကောက်၊ response တွေ စုမယ် — ပြီးရင် တိုးတက်မှု စစ်မယ်။")
+    return ("Write the Discussion Guide, or run the questionnaire and collect responses — then check progress.",
+            "Discussion Guide ရေး၊ ဒါမှမဟုတ် questionnaire ကောက် response စု — ပြီးရင် တိုးတက်မှု စစ်မယ်။")
+
+
+def _s2_ways(i):
+    """(page id, tab index, label EN, label MM) the accordion offers for
+    sub-step i — the 'way' buttons in the open row. 2.1 has one way
+    (Screener); 2.2 has two (Participants, Sessions & audio); 2.3 follows
+    the project type: qual shows Discussion Guide + Sessions + Progress
+    (the survey respondent form does not apply), quant shows Collect +
+    Sessions + Progress (no Discussion Guide), mixed shows all four. A
+    way NOT offered here is hidden from the guided flow only — the page
+    itself still lists every tab in its radio, so nothing is removed."""
+    if i == 0:
+        return [("Research Design", 0, "Screener", "Screener")]
+    if i == 1:
+        return [("Fieldworks", 1, "Participants", "ပါဝင်သူများ"),
+                ("Fieldworks", 2, "Sessions & audio", "Session နဲ့ အသံ")]
+    _pt = _project_type()
+    _ways = []
+    if _pt in ("qual", "mixed"):
+        _ways.append(("Research Design", 1, "Discussion Guide", "Discussion Guide"))
+    if _pt in ("quant", "mixed"):
+        _ways.append(("Fieldworks", 0, "Collect data", "ဒေတာကောက်ယူရန်"))
+    _ways.append(("Fieldworks", 2, "Sessions & audio", "Session နဲ့ အသံ"))
+    _ways.append(("Fieldworks", 3, "Progress", "တိုးတက်မှု"))
+    return _ways
+
+
+def _s2_substep_state():
+    """[(done, started, summary EN, summary MM), ...] for 2.1–2.3.
+    Done rules are substep_status() (§6, unchanged). Summaries are one
+    line from real files only; 2.3's follows the project type."""
+    _subs = substep_status()
+    _done = {s[0]: s[3] for s in _subs}
+    _design = load_design()
+    _fw = load_fieldwork()
+    _q = _design.get("questionnaire") or {}
+    if isinstance(_q, list):
+        _q = {"questions": _q}
+    _qs = _q.get("questions") or [] if isinstance(_q, dict) else []
+    _n_q = len(_qs) if isinstance(_qs, list) else 0
+    _fw_counts = fieldwork_counts(_design, _fw)
+    _p, _s = _fw_counts["participants"], _fw_counts["sessions"]
+    _dg = bool(str(_design.get("dg_text") or "").strip())
+    _pt = _project_type()
+    if _pt == "quant":
+        _s23_sum = ((f"Questionnaire saved · {_n_q} question(s)", f"Questionnaire သိမ်းပြီးပြီ · မေးခွန်း {_n_q} ခု") if _n_q
+                    else ("No questionnaire yet", "Questionnaire မရှိသေးဘူး"))
+    elif _dg:
+        _s23_sum = ("Discussion Guide saved", "Discussion Guide သိမ်းပြီးပြီ")
+    elif _n_q:
+        _s23_sum = (f"Questionnaire saved · {_n_q} question(s)", f"Questionnaire သိမ်းပြီးပြီ · မေးခွန်း {_n_q} ခု")
+    else:
+        _s23_sum = ("No guide yet", "Guide မရှိသေးဘူး")
+    return [
+        (_done["2.1"], _n_q > 0,
+         f"{_n_q} question(s)" if _n_q else "No screener yet",
+         f"Screener မေးခွန်း {_n_q} ခု" if _n_q else "Screener မရှိသေးဘူး"),
+        (_done["2.2"], _p >= 1 or _s >= 1,
+         f"{_p} participant(s) · {_s} session(s)" if (_p or _s) else "No participants yet",
+         f"ပါဝင်သူ {_p} ဦး · Session {_s} ခု" if (_p or _s) else "ပါဝင်သူ မရှိသေးဘူး"),
+        (_done["2.3"], _dg or _n_q > 0, _s23_sum[0], _s23_sum[1]),
+    ]
+
+
+def _s2_warning(open_i):
+    """(warning EN, warning MM, target page or None, target sub-step or
+    None) when the open sub-step's requirement is unmet — warning only,
+    never a lock. None when met. The expert rule is screener FIRST, then
+    the guide — so 2.2 and 2.3 both point back at 2.1 when no screener
+    is saved; 2.1 points back at the Brief (1.1)."""
+    _subs = substep_status()
+    _brief_done = _subs[0][3]
+    _design = load_design()
+    _q = _design.get("questionnaire") or {}
+    if isinstance(_q, list):
+        _q = {"questions": _q}
+    _qs = _q.get("questions") or [] if isinstance(_q, dict) else []
+    _has_screener = isinstance(_qs, list) and len(_qs) > 0
+    if open_i == 0 and not _brief_done:
+        return ("Screener needs the Brief first — go to 1.1.",
+                "Screener လုပ်ဖို့ Brief အရင်လိုတယ် — 1.1 ကိုသွားပါ။",
+                "Client Brief", None)
+    if open_i == 1 and not _has_screener:
+        return ("Recruitment needs a screener first — go to 2.1.",
+                "လူစုဖို့ screener အရင်လိုတယ် — 2.1 ကိုသွားပါ။",
+                None, 0)
+    if open_i == 2 and not _has_screener:
+        if _project_type() == "quant":
+            return ("Collecting data needs the questionnaire first — go to 2.1.",
+                    "ဒေတာကောက်ဖို့ questionnaire အရင်လိုတယ် — 2.1 ကိုသွားပါ။",
+                    None, 0)
+        return ("Discussion Guide needs a screener first — go to 2.1.",
+                "Discussion Guide လုပ်ဖို့ screener အရင်လိုတယ် — 2.1 ကိုသွားပါ။",
+                None, 0)
+    return None
+
+
+def _s2_go_way(page_id, tab):
+    """Open one offered 'way': its page, on its tab (Research Design /
+    Fieldworks read rd_tab_request / fw_tab_request). The open sub-step
+    is left as-is — the caller sets s2_open first."""
+    if page_id == "Research Design":
+        st.session_state["rd_tab_request"] = tab
+    else:
+        st.session_state["fw_tab_request"] = tab
+    st.session_state["page"] = page_id
+
+
+def _s2_go_substep(i):
+    """Open sub-step i (0–2): its last-used page among the ways it
+    offers, else its first way. The tab follows the sub-step: 2.1 ->
+    Screener, 2.2 -> the last Participants/Sessions tab used (else
+    Participants), 2.3 -> DG on Research Design (qual/mixed) or Collect
+    on Fieldworks (quant), else the last tab used in 2.3."""
+    _ways = _s2_ways(i)
+    _pages = []
+    for _p, _t, _e, _m in _ways:
+        if _p not in _pages:
+            _pages.append(_p)
+    _last = st.session_state.get(f"sec_last_2_{i}")
+    _target = _last if _last in _pages else _pages[0]
+    st.session_state["s2_open"] = i
+    _cands = [_t for _p, _t, _e, _m in _ways if _p == _target]
+    if _target == "Research Design":
+        st.session_state["rd_tab_request"] = _cands[0]
+    else:
+        _mem = st.session_state.get(f"fw_tab_2_{i + 1}")
+        st.session_state["fw_tab_request"] = _mem if _mem in _cands else _cands[0]
+    st.session_state["page"] = _target
+
+
+def _s2_open_index():
+    """Which Stage 2 sub-step is open. Both Stage 2 pages back two
+    sub-steps (Research Design: 2.1 + 2.3; Fieldworks: 2.2 + 2.3), so an
+    ambiguous page keeps the last explicit choice (default 2.1). Also
+    records sec_last_2_<i> for the open sub-step, so a stage button
+    reopens the right page."""
+    _secs = _STAGE_SECTIONS[2]
+    _page = st.session_state.get("page")
+    _hits = [i for i, _sec in enumerate(_secs)
+             if any(p == _page for p, _a, _b in _sec[2])]
+    if len(_hits) == 1:
+        st.session_state["s2_open"] = _hits[0]
+    _open = st.session_state.get("s2_open", _hits[0] if _hits else 0)
+    if not isinstance(_open, int) or _open < 0 or _open > 2:
+        _open = 0
+    if _page not in [p for p, _a, _b in _secs[_open][2]]:
+        # The page changed without the accordion (sidebar, Dashboard card,
+        # stage button): the kept sub-step does not contain this page, so
+        # fall back to the page's first sub-step instead of showing an
+        # open row the page below does not belong to.
+        _open = _hits[0] if _hits else 0
+        st.session_state["s2_open"] = _open
+    if _page in [p for p, _a, _b in _secs[_open][2]]:
+        st.session_state[f"sec_last_2_{_open}"] = _page
+    return _open
+
+
+def _render_s2_accordion():
+    """Stage 2's 3 sub-steps as an accordion: one open at a time, the rest
+    one line each (number · name · status · one-line summary). The open
+    sub-step shows its title, one line 'what to do here', its work area
+    (the page below), a yellow warning when a requirement is unmet, and —
+    where the sub-step has several ways — buttons to pick among them.
+    No locks: every row opens directly."""
+    _state = _s2_substep_state()
+    _open = _s2_open_index()
+    _secs = _STAGE_SECTIONS[2]
+    st.markdown(
+        "<style>"
+        '[class*="st-key-s2_row_"] button { white-space: normal !important; text-align: left; min-height: 2.75rem; }'
+        '[class*="st-key-s2_way_"] button { white-space: normal !important; }'
+        "</style>", unsafe_allow_html=True)
+    for _i, (_sec_en, _sec_mm, _pages) in enumerate(_secs):
+        _num, _name = _sec_en.split(" ", 1)
+        _mm_name = _sec_mm.split(" ", 1)[1]
+        _done, _started, _sum_en, _sum_mm = _state[_i]
+        _status = (T("✅ Done", "✅ ပြီးပြီ") if _done
+                   else (T("● In progress", "● လုပ်နေဆဲ") if _started
+                         else T("○ Not started", "○ မစရသေးဘူး")))
+        if _i == _open:
+            st.markdown(f"**{_num} · {T(_name, _mm_name)}**  {_status}")
+            _what_en, _what_mm = _s2_what(_i)
+            st.caption(T(_what_en, _what_mm))
+            st.caption(T(_sum_en, _sum_mm))
+            _warn = _s2_warning(_i)
+            if _warn:
+                _w_en, _w_mm, _w_page, _w_target = _warn
+                st.warning(T(_w_en, _w_mm))
+                if st.button(T(f"Go to {_w_page or _STAGE_SECTIONS[2][_w_target][0]}",
+                               f"{_w_page or _STAGE_SECTIONS[2][_w_target][0]} ကိုသွားမယ်"),
+                             key=f"s2_warn_go_{_i}"):
+                    if _w_page is not None:
+                        st.session_state["page"] = _w_page
+                    else:
+                        _s2_go_substep(_w_target)
+                    st.rerun()
+            _ways = _s2_ways(_i)
+            if len(_ways) > 1:
+                _cols = st.columns(len(_ways))
+                for _c, (_pid, _tab, _wlen, _wlmm) in zip(_cols, _ways):
+                    with _c:
+                        if _pid == "Research Design":
+                            _cur_tab = st.session_state.get("rd_tab_request", st.session_state.get("rd_tab_radio", 0))
+                        else:
+                            _cur_tab = st.session_state.get("fw_tab_request", st.session_state.get("fw_tab_radio", 0))
+                        if st.button(T(_wlen, _wlmm),
+                                     key=f"s2_way_{_i}_{re.sub(r'[^\w]+', '_', _pid)}_{_tab}",
+                                     use_container_width=True,
+                                     type="primary" if st.session_state.get("page") == _pid and _cur_tab == _tab else "secondary"):
+                            st.session_state["s2_open"] = _i
+                            _s2_go_way(_pid, _tab)
+                            st.rerun()
+        else:
+            _label = f"{_num} · {T(_name, _mm_name)} · {_status} · {T(_sum_en, _sum_mm)}"
+            if st.button(_label, key=f"s2_row_{_i}", use_container_width=True):
+                _s2_go_substep(_i)
+                st.rerun()
+    st.divider()
+
+
+def _render_s2_nav_buttons():
+    """Sticky bottom buttons for Stage 2 (script §3(ဃ)). The main button
+    moves to the next sub-step — from 2.3 it goes to 3.1, the next stage's
+    first sub-step. It saves nothing by itself: each sub-step saves
+    through its own controls (screener save, participant/session save,
+    DG save), so navigating never loses saved work and never writes an
+    unconfirmed draft. 'Save only' stays put and reports what is actually
+    saved for this sub-step, from real files. No locks anywhere: the
+    buttons never block."""
+    _open = st.session_state.get("s2_open", 0)
+    if not isinstance(_open, int) or _open < 0 or _open > 2:
+        _open = 0
+    _state = _s2_substep_state()
+    _done, _started, _sum_en, _sum_mm = _state[_open]
+    _sec_en = _STAGE_SECTIONS[2][_open][0]
+    _is_last = _open == 2
+    st.markdown(
+        "<style>"
+        '[class*="st-key-rf_s2_nav"] { position: sticky; bottom: 0; z-index: 999; '
+        'background: var(--rfd-card); padding: .6rem 0 .2rem; border-top: 1px solid var(--rfd-line); }'
+        '[class*="st-key-rf_s2_next"] button { background: var(--rfd-ink2) !important; '
+        'border: 2px solid var(--rfd-ink2) !important; color: var(--rfd-on-ink) !important; font-weight: 700 !important; }'
+        '[class*="st-key-rf_s2_next"] button p { color: var(--rfd-on-ink) !important; font-weight: 700 !important; }'
+        '[class*="st-key-rf_s2_next"] button:hover { background: var(--rfd-ink2) !important; }'
+        "</style>", unsafe_allow_html=True)
+    with st.container(key="rf_s2_nav"):
+        _c1, _c2 = st.columns([3, 1])
+        with _c1:
+            if st.button(T("Save and go to next step →", "သိမ်းပြီး နောက်တစ်ဆင့် →"), key="rf_s2_next", use_container_width=True, type="primary"):
+                if _is_last:
+                    _s3_go_substep(0)
+                else:
+                    _s2_go_substep(_open + 1)
+                st.rerun()
+        with _c2:
+            if st.button(T("Save only", "သိမ်းရုံပဲ"), key="rf_s2_save_only", use_container_width=True):
+                if _done:
+                    _flash(T(f"Saved — {_sum_en}", f"သိမ်းပြီးသား — {_sum_mm}"))
+                elif _started:
+                    _flash(T(f"Saved so far — {_sum_en}", f"အခုထိ သိမ်းပြီးသား — {_sum_mm}"), kind="info")
+                else:
+                    _flash(T(f"Nothing saved in {_sec_en} yet — use the controls above to save your work.",
+                             f"{_sec_en} မှာ သိမ်းထားတာ မရှိသေးဘူး — အပေါ်က ခလုတ်တွေနဲ့ အလုပ်ကို သိမ်းပါ။"), kind="info")
+                st.rerun()
+
+
 def recent_activity(limit=5):
     """Most recent files across the project folders: (time, file, activity, status)."""
     rows = []
@@ -9629,6 +9989,11 @@ def batch_run_queue(queue, status_box=None, mode="fgd"):
     return {"done_now": done_now, "incomplete": _inc, "missing": _missing,
             "quota_stopped": stopped_quota}
 
+
+if _stage_no == 2:
+    # v4.11 (Phase 4): Stage 2 is a 3-sub-step accordion (script §3(ဂ)).
+    # Rendered here, next to the Stage 3 one above.
+    _render_s2_accordion()
 
 if _stage_no == 3:
     # v4.10 (Phase 3): Stage 3 is a 5-sub-step accordion (script §3(ဂ)).
@@ -10264,15 +10629,22 @@ elif page == "Research Design":
     st.caption(" · ".join(("✓ " if _done else "○ ") + T(_en, _mm) for _en, _mm, _done in _summary_items))
     st.caption(T("Create and review the Screener first. Draft the Discussion Guide after it.",
                  "Screener ကို အရင်ရေးပြီး စစ်ပါ။ ပြီးမှ Discussion Guide ကို ရေးပါ။"))
-    _screener_tab, _discussion_guide_tab = st.tabs([
-        T("1 · Screener", "၁ · Screener"),
-        T("2 · Discussion Guide", "၂ · Discussion Guide"),
-    ])
+    # v4.11 (Phase 4): st.tabs cannot be set programmatically, so the two
+    # sections are a radio instead — 2.1 opens Screener, 2.3 opens the
+    # Discussion Guide, via rd_tab_request. Same bodies, same order.
+    _rd_req = st.session_state.pop("rd_tab_request", None)
+    if isinstance(_rd_req, int) and _rd_req in (0, 1):
+        st.session_state["rd_tab_radio"] = _rd_req
+    _rd_labels = [T("1 · Screener", "၁ · Screener"),
+                  T("2 · Discussion Guide", "၂ · Discussion Guide")]
+    _rd_tab = st.radio(T("Section", "အပိုင်း"), options=[0, 1],
+                       format_func=lambda _i: _rd_labels[_i],
+                       horizontal=True, key="rd_tab_radio")
     _methods = list(_design.get("methods") or [])
     _draft_design = dict(_design)
     _draft_design["approach"] = _design.get("approach") or ""
 
-    with _screener_tab:
+    if _rd_tab == 0:
         # ---- Screener ----
         st.subheader(T("1. Screener", "၁။ Screener"))
         _q_lang = st.selectbox(T("Questionnaire language", "Questionnaire ဘာသာစကား"), DESIGN_Q_LANGUAGES, index=DESIGN_Q_LANGUAGES.index(_design.get("questionnaire_language", "Myanmar")) if _design.get("questionnaire_language") in DESIGN_Q_LANGUAGES else 0, key="q_lang")
@@ -10503,7 +10875,7 @@ elif page == "Research Design":
                     _flash(T("Questionnaire JSON saved.", "Questionnaire JSON သိမ်းပြီးပြီ။"))
                     st.rerun()
 
-    with _discussion_guide_tab:
+    if _rd_tab == 1:
         # ---- Discussion Guide ----
         st.subheader(T("2. Discussion Guide", "၂။ Discussion Guide"))
         _dg_lang = st.selectbox(T("Discussion Guide language", "Discussion Guide ဘာသာစကား"), DESIGN_DG_LANGUAGES, index=DESIGN_DG_LANGUAGES.index(_design.get("dg_language", "English")) if _design.get("dg_language") in DESIGN_DG_LANGUAGES else 0, key="dg_lang")
@@ -10695,14 +11067,28 @@ elif page == "Fieldworks":
               "Offline: ကွင်းမှာ internet မရှိရင် အရင် record လုပ်ပါ / မှတ်စုရေးပါ၊ online ပြန်ရမှ form ဖြည့် / တင်ပါ။ ဒီမှာ တင်လိုက်တဲ့ response တွေ Drive (CSV) ထဲ တိုက်ရိုက် သိမ်းမယ်။"))
     st.caption(T("Choose a fieldwork activity below. Start from data collection, manage participants and sessions, then check progress.",
                  "အောက်က Fieldwork လုပ်ငန်းကို ရွေးပါ။ ဒေတာကောက်ယူခြင်း၊ participant နဲ့ session စီမံခြင်း၊ ပြီးမှ တိုးတက်မှုစစ်ခြင်း အစဉ်လိုက်လုပ်ပါ။"))
-    _fw_collect_tab, _fw_manage_tab, _fw_session_tab, _fw_progress_tab = st.tabs([
-        T("1 · Collect data", "၁ · ဒေတာကောက်ယူရန်"),
-        T("2 · Participants", "၂ · ပါဝင်သူများ"),
-        T("3 · Sessions & audio", "၃ · Session နဲ့ အသံ"),
-        T("4 · Progress", "၄ · တိုးတက်မှု"),
-    ])
+    # v4.11 (Phase 4): st.tabs cannot be set programmatically, so the four
+    # sections are a radio instead — 2.2 opens Participants / Sessions,
+    # 2.3 opens Collect / Progress, via fw_tab_request. Same bodies, same
+    # order; the radio always lists all four, so a tab the accordion does
+    # not offer stays one click away here — hidden, never removed.
+    _fw_req = st.session_state.pop("fw_tab_request", None)
+    if isinstance(_fw_req, int) and 0 <= _fw_req < 4:
+        st.session_state["fw_tab_radio"] = _fw_req
+    _fw_labels = [T("1 · Collect data", "၁ · ဒေတာကောက်ယူရန်"),
+                  T("2 · Participants", "၂ · ပါဝင်သူများ"),
+                  T("3 · Sessions & audio", "၃ · Session နဲ့ အသံ"),
+                  T("4 · Progress", "၄ · တိုးတက်မှု")]
+    _fw_tab = st.radio(T("Section", "အပိုင်း"), options=list(range(4)),
+                       format_func=lambda _i: _fw_labels[_i],
+                       horizontal=True, key="fw_tab_radio")
+    # Remember the tab per open sub-step, so reopening 2.2/2.3 returns to it.
+    if st.session_state.get("s2_open") == 1 and _fw_tab in (1, 2):
+        st.session_state["fw_tab_2_2"] = _fw_tab
+    elif st.session_state.get("s2_open") == 2 and _fw_tab in (0, 2, 3):
+        st.session_state["fw_tab_2_3"] = _fw_tab
 
-    with _fw_collect_tab:
+    if _fw_tab == 0:
         # ---- 1. Respondent form ----
         st.subheader(T("1. Respondent form", "၁။ ဖြေဆိုသူ form"))
         st.caption(T("This form runs here while you are logged in. A public link-only form for respondents needs a separate login exception — not built in this version.",
@@ -10883,7 +11269,7 @@ elif page == "Fieldworks":
             st.dataframe(pd.DataFrame(_resp_rows), use_container_width=True)
             st.download_button(T("Download responses.csv", "responses.csv ဒေါင်းလုပ်ဆွဲမယ်"), data=(NOTES_DIR / FW_RESPONSES_FILE).read_bytes(), file_name=FW_RESPONSES_FILE, key="fw_resp_download")
 
-    with _fw_manage_tab:
+    if _fw_tab == 1:
         # ---- 3. Interview management ----
         st.subheader(T("3. Interview management", "၃။ Interview စီမံခန့်ခွဲခြင်း"))
         if not _fw_plan:
@@ -11016,7 +11402,7 @@ elif page == "Fieldworks":
             if (NOTES_DIR / _sp_name).exists():
                 st.download_button(T("Download seating plan (.docx)", "Seating plan (.docx) ဒေါင်းလုပ်ဆွဲမယ်"), data=(NOTES_DIR / _sp_name).read_bytes(), file_name=_sp_name, key="fw_sp_download")
 
-    with _fw_collect_tab:
+    if _fw_tab == 0:
         # ---- 5. Survey data ----
         st.subheader(T("5. Survey data", "၅။ Survey ဒေတာ"))
         _sv_up = st.file_uploader(T("Upload a survey file (CSV / XLSX)", "Survey file တင်ပါ (CSV / XLSX)"), type=["csv", "xlsx"], key="fw_survey_upload")
@@ -11047,7 +11433,7 @@ elif page == "Fieldworks":
         st.caption(T("Analysis itself runs on the Quantitative Analysis page — this section only stores the files and their counts.",
                     "ခွဲခြမ်းစိတ်ဖြာမှုက Quantitative Analysis page မှာ လုပ်တယ် — ဒီနေရာက file တွေ သိမ်းပြီး အရေအတွက် ပြပေးရုံပဲ။"))
 
-    with _fw_session_tab:
+    if _fw_tab == 2:
         # ---- 6. Field notes ----
         st.subheader(T("6. Field notes", "၆။ ကွင်းဆင်းမှတ်စု"))
         _fn_sess_opts = [""] + [_fw_session_key(s) for s in _fw_plan]
@@ -11103,9 +11489,13 @@ elif page == "Fieldworks":
                 st.session_state["page"] = "Transcripts"
                 st.rerun()
 
-    with _fw_progress_tab:
+    if _fw_tab == 3:
         # ---- 9. Tracking (v3.86: was 8; shown after Record so each tab counts in order) ----
         st.subheader(T("9. Tracking", "၉။ Tracking"))
+        # v4.11: read responses here — the Collect tab used to define
+        # _resp_rows, but with `if` blocks (not st.tabs) only the open
+        # tab's body runs.
+        _resp_header, _resp_rows = read_responses()
         if not _fw_plan:
             st.caption(T("No fieldwork plan yet — tracking appears once sessions exist.", "Fieldwork Plan မရှိသေးဘူး — session ရှိလာရင် tracking ဒီမှာ ပေါ်မယ်။"))
         else:
@@ -11138,7 +11528,7 @@ elif page == "Fieldworks":
             st.caption(T(f"Responses: {_fw_counts['responses']} · Participants: {_fw_counts['participants']} · Notes: {_fw_counts['notes']} · Survey files: {_fw_counts['survey_files']}",
                         f"Responses: {_fw_counts['responses']} · Participants: {_fw_counts['participants']} · Notes: {_fw_counts['notes']} · Survey files: {_fw_counts['survey_files']}"))
 
-    with _fw_session_tab:
+    if _fw_tab == 2:
         # ---- 8. Record (existing chunk recorder — unchanged; v3.86: was 9) ----
         st.subheader(T("8. Record", "၈။ အသံသွင်းခြင်း"))
         st.caption(T("Record one chunk at a time. 15 min per chunk.", "Chunk တစ်ခုချင်း record လုပ်ပါ။ 15 မိနစ် တစ်ပိုင်း။"))
@@ -12985,6 +13375,12 @@ if _stage_no and _stage_no < 3:
     ):
         st.session_state["page"] = st.session_state.get(f"stage_last_{_nx}", _STAGE_HOME[_nx])
         st.rerun()
+
+# v4.11 (Phase 4): Stage 2 save-and-next / save-only buttons, sticky at
+# the bottom of every Stage 2 page (script §3(ဃ)). From 2.3 the main
+# button goes to 3.1, the next stage's first sub-step.
+if PAGE_STAGE.get(page) == 2:
+    _render_s2_nav_buttons()
 
 # v4.10 (Phase 3): Stage 3 save-and-next / save-only buttons, sticky at
 # the bottom of every Stage 3 page (script §3(ဃ)).
