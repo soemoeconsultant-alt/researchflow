@@ -27,6 +27,17 @@ try:
         rf._rf_src_hash = _rf_h
 except Exception:
     pass
+# office-ui start
+import rf_office as rfo  # Office look + analysis helpers (new file, look/helpers only)
+try:
+    with open(rfo.__file__, "rb") as _rfo_f:
+        _rfo_h = _rf_hl.md5(_rfo_f.read()).hexdigest()
+    if getattr(rfo, "_rf_src_hash", None) != _rfo_h:
+        rfo = _rf_il.reload(rfo)
+        rfo._rf_src_hash = _rfo_h
+except Exception:
+    pass
+# office-ui end
 from pathlib import Path
 from google import genai
 from pptx import Presentation
@@ -60,7 +71,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.12"
+APP_VERSION = "4.12-office"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -8033,6 +8044,7 @@ _FONT_SIZE_LABELS = {"small": ("Small", "သေး"), "normal": ("Normal", "ပ�
 rf.apply_theme(mode=_THEME_NAME,
                font_scale=_FONT_SCALES.get(st.session_state.get("font_size", "normal"), 1.0))
 st.markdown(LEGACY_CSS, unsafe_allow_html=True)
+rfo.apply_office_theme(mode=_THEME_NAME)  # office-ui
 
 # v3.24.5 (#2): Myanmar diacritics — full diagnosis, verified 2026-11-16.
 # What was RULED OUT (with evidence):
@@ -9754,6 +9766,7 @@ if _stage_no:
     # Design copy: 3-step tracker (real status) + one quiet line; the page's own
     # title follows. The section / step radio rows are gone — the sidebar lists the
     # pages of the open stage instead.
+    rfo.title_bar(current_project(), page_label(page))  # office-ui
     with st.container(key="rf_stagebar"):
         # v4.09 (Phase 2): clickable 3-box stage bar + real % (script §3(ခ)).
         # Current = the open stage; done / todo from the 10 sub-steps.
@@ -10063,6 +10076,22 @@ def batch_run_queue(queue, status_box=None, mode="fgd"):
             "quota_stopped": stopped_quota}
 
 
+# office-ui start
+def _rfo_open_substep(sid):
+    """Open sub-step "1.1" … "3.5". Button callback: runs before the rerun,
+    so setting the page here is enough (same idea as _s3_go_substep)."""
+    _n, _k = (int(_x) for _x in str(sid).split("."))
+    if _n == 3:
+        _s3_go_substep(_k - 1)
+        return
+    if _n == 2:
+        _s2_go_substep(_k - 1)
+        return
+    _ids = [_p for _p, _a, _b in _STAGE_SECTIONS[_n][_k - 1][2]]
+    _last = st.session_state.get(f"sec_last_{_n}_{_k - 1}")
+    st.session_state["page"] = _last if _last in _ids else _ids[0]
+# office-ui end
+
 if _stage_no == 2:
     # v4.11 (Phase 4): Stage 2 is a 3-sub-step accordion (script §3(ဂ)).
     # Rendered here, next to the Stage 3 one above.
@@ -10076,12 +10105,6 @@ if _stage_no == 3:
     _render_s3_accordion()
 
 if page == "Dashboard":
-    rf.render_banner(
-        current_project(),
-        T("From brief to evidence-backed report.",
-          "Brief ကနေ evidence ရှိတဲ့ report အထိ။"),
-        eyebrow=T("Project dashboard", "Project ပင်မစာမျက်နှာ"),
-    )
     _projects = st.session_state.get("project_list", ["Default"])
     _transcripts = get_transcript_files()
     _reports = list(REPORTS_DIR.glob("*.pptx")) + list(REPORTS_DIR.glob("*.docx"))
@@ -10089,43 +10112,31 @@ if page == "Dashboard":
 
     _stages = stage_status()
     _cur_step = next((i + 1 for i, _s in enumerate(_stages) if _stage_badge(_s)[1] != "done"), None)
-    # v4.09 (Phase 2): clickable 3-box stage bar + real % (script §3(ခ)).
-    # The % comes from done sub-steps ÷ 10 only — never from stage counts,
-    # so "X% · 0 of 5" with the Brief complete cannot happen again.
-    # Current = first stage not fully done (None when all 3 are done).
-    _render_stage_bar(current_stage=_cur_step)
-    if _cur_step:
-        _cur_label, _cur_desc, _cur_started, _cur_subs = _stages[_cur_step - 1]
-        _cur_name = _cur_label.split(" · ", 1)[1]
-        if rf.render_next_step(
-            T(_cur_name, _STAGE_MM.get(_cur_name)), _cur_desc,
-            # v3.86: no "→" typed here — the button draws its own arrow icon
-            # (two arrows showed). MM: destination through the existing maps.
-            T(f"Go to {_NEXT_STEP_GO[_cur_step]}", f"{_NEXT_STEP_GO_MM[_cur_step]} သွားမယ်"), key="workflow_continue",
-            eyebrow=T(f"Next step · Stage {_cur_step}", f"နောက်တစ်ဆင့် · အဆင့် {_cur_step}"),
-            icon=_RF_STAGE_ICONS[_cur_step],
-        ):
-            st.session_state["page"] = _STAGE_HOME[_cur_step]
-            st.rerun()
-    else:
-        st.success(T("All 3 stages complete.", "၃ ဆင့်လုံး ပြီးပြီ။"))
-
-    # v4.10 (Phase 3): the FGD Path page is gone — its 5-step workflow is
-    # now Stage 3's accordion. This button goes straight there.
-    if st.button(T("Stage 3 — Analysis + Report: audio to report in 5 steps",
-                  "အဆင့် ၃ — Analysis + Report: အသံကနေ report အထိ ၅ ဆင့်"),
-                 key="dash_stage3", use_container_width=True, type="primary"):
-        st.session_state["page"] = st.session_state.get("stage_last_3", _STAGE_HOME[3])
-        st.rerun()
-
-    # number cards (v3.63 dashboard mockup): interviews / transcripts / reports,
-    # all real counts from this project's own files — nothing invented.
+    # office-ui start — Office dashboard; every number is computed from this project's own files.
     _resp_header, _resp_rows = read_responses()
-    rf.render_stat_cards([
-        {"value": len(_resp_rows), "label": T("Interviews done", "အင်တာဗျူး ပြီးစီးမှု"), "icon": "people"},
-        {"value": len(_transcripts), "label": T("Transcripts ready", "Transcript အဆင်သင့်ဖြစ်မှု"), "icon": "document"},
-        {"value": len(_reports), "label": T("Reports ready", "Report အဆင်သင့်ဖြစ်မှု"), "icon": "bars"},
-    ])
+    _rfo_subs = substep_status()
+    _rfo_sum = rfo.progress_summary(_rfo_subs)
+    _rfo_themes, _rfo_theme_files = cross_interview_themes()
+    rfo.render_dashboard(
+        current_project(), _rfo_subs,
+        kpis=[
+            (len(_resp_rows), T("Interviews done", "အင်တာဗျူး ပြီးစီးမှု")),
+            (len(_transcripts), T("Transcripts ready", "Transcript အဆင်သင့်ဖြစ်မှု"), "gold"),
+            (len(_reports), T("Reports ready", "Report အဆင်သင့်ဖြစ်မှု"), "blue"),
+            (f"{_rfo_sum['pct']}%", T(f"{_rfo_sum['done']} of {_rfo_sum['total']} sub-steps done",
+                                      f"အဆင့်ငယ် {_rfo_sum['total']} ခုအနက် {_rfo_sum['done']} ခု ပြီးပြီ")),
+        ],
+        code_rows=[(_t, sum(_c.values())) for _t, _c in _rfo_themes.items()],
+        file_rows=[{"time": _a[0], "file": _a[1], "what": _a[2], "status": (_a[3], "done")}
+                   for _a in recent_activity(limit=6)],
+        file_columns=[("file", T("File", "ဖိုင်")), ("what", T("Activity", "လုပ်ဆောင်ချက်")),
+                      ("time", T("When", "အချိန်")), ("status", T("Status", "အခြေအနေ"))],
+        file_status_col="status",
+        stage_names={_n: T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]) for _n in (1, 2, 3)},
+        on_open=_rfo_open_substep,
+        note=T("Project dashboard", "Project ပင်မစာမျက်နှာ"),
+    )
+    # office-ui end
 
     with st.expander(T("Stages", "အဆင့်များ")):
         # v3.81: the card IS the button — no "Open stage" pill. Active stage
@@ -12155,6 +12166,17 @@ elif page == "Data Cleansing":
             _qc_editor_key = "qc_editor_" + re.sub(r"[^\w]+", "_", _qc_selected)
             if _qc_editor_key not in st.session_state:
                 st.session_state[_qc_editor_key] = _qc_path.read_text(encoding="utf-8", errors="replace")
+            # office-ui start — applied steps; saving stays with the button below (qc_save_correction).
+            with st.expander(T("Cleansing steps — add, undo, then send to the editor",
+                               "Cleansing အဆင့်များ — ထည့်၊ ပြန်ဖြုတ်၊ ပြီးရင် editor ထဲ ပို့")):
+                _rfo_clean, _rfo_log, _rfo_note = rfo.render_cleansing_steps(
+                    _qc_path.read_text(encoding="utf-8", errors="replace"), key=_qc_selected)
+                if st.button(T("Send result to the editor below", "ရလဒ်ကို အောက်က editor ထဲ ပို့မယ်"),
+                             key="rfo_steps_to_editor", disabled=not _rfo_log):
+                    st.session_state[_qc_editor_key] = _rfo_clean
+                    st.session_state["qc_note_" + re.sub(r"[^\w]+", "_", _qc_selected)] = _rfo_note
+                    st.rerun()
+            # office-ui end
             _qc_corrected_text = st.text_area(T("Transcript text (edit only verified corrections)", "Transcript စာသား (သေချာအတည်ပြုထားတာကိုသာ ပြင်ပါ)"),
                                                height=420, key=_qc_editor_key)
             _qc_note = st.text_input(T("Correction note (optional)", "ပြင်ဆင်ချက်မှတ်စု (မဖြစ်မနေ မဟုတ်)"), key="qc_note_" + re.sub(r"[^\w]+", "_", _qc_selected))
@@ -12855,6 +12877,28 @@ elif page == "Insights":
     _ins_sections = _ins_dg_sections()
     st.write(("✓ " if _ins_qual else "○ ") + T(f"Qualitative findings saved: {len(_ins_qual)}", f"သိမ်းထားတဲ့ Qualitative finding: {len(_ins_qual)}"))
     st.write(("✓ " if _ins_quant else "○ ") + T(f"Quantitative numbers saved: {len(_ins_quant)}", f"သိမ်းထားတဲ့ Quantitative နံပါတ်: {len(_ins_quant)}"))
+    # office-ui start — read-only views of SAVED findings; nothing is generated here.
+    if _ins_qual:
+        _rfo_rows = rfo.findings_to_rows(_ins_qual)
+        _rfo_tab_grid, _rfo_tab_view, _rfo_tab_slides = st.tabs([
+            T("Grid", "ဇယား"), T("Explore", "စစ်ထုတ်ကြည့်ရန်"), T("Slides", "Slide များ")])
+        with _rfo_tab_grid:
+            rfo.formula_bar(T("Evidence", "Evidence"),
+                            T(f"{len(_rfo_rows)} rows · one row per quote · from saved analysis files",
+                              f"စာကြောင်း {len(_rfo_rows)} · quote တစ်ခု တစ်ကြောင်း · သိမ်းထားတဲ့ analysis ဖိုင်များမှ"))
+            rfo.evidence_grid(_rfo_rows, [
+                ("finding", T("Finding", "Finding")), ("quote", T("Quote", "Quote")),
+                ("speaker", T("Speaker", "ပြောသူ")), ("source", T("Transcript", "Transcript")),
+                ("section", T("Section", "အပိုင်း"))], key="rfo_ins_grid")
+        with _rfo_tab_view:
+            rfo.render_explorer(_rfo_rows, [
+                ("source", T("Group / transcript", "အုပ်စု / Transcript")),
+                ("speaker", T("Speaker", "ပြောသူ")), ("section", T("Section", "အပိုင်း"))],
+                key="ins", table_columns=[("finding", T("Finding", "Finding")), ("quote", T("Quote", "Quote")),
+                                          ("speaker", T("Speaker", "ပြောသူ")), ("source", T("Transcript", "Transcript"))])
+        with _rfo_tab_slides:
+            rfo.render_finding_slides(_ins_qual, key="ins", footer=current_project())
+    # office-ui end
     if not _ins_qual and not _ins_quant:
         st.info(T("No analysis saved yet — analyze on the Market Analysis page (Qual) and save a quant summary on the Quantitative Analysis page first.",
                   "Analysis မသိမ်းရသေးဘူး — အရင် Market Analysis မှာ Qual analyse လုပ်ပြီး Quantitative Analysis မှာ quant summary သိမ်းပါ။"))
@@ -13458,6 +13502,14 @@ if _stage_no and _stage_no < 3:
 # button goes to 3.1, the next stage's first sub-step.
 if PAGE_STAGE.get(page) == 2:
     _render_s2_nav_buttons()
+
+# office-ui start
+if PAGE_STAGE.get(page):
+    _rfo_sum_b = rfo.progress_summary(substep_status())
+    rfo.status_bar(T(f"{_rfo_sum_b['done']} of {_rfo_sum_b['total']} sub-steps done · {_rfo_sum_b['pct']}%",
+                     f"အဆင့်ငယ် {_rfo_sum_b['total']} ခုအနက် {_rfo_sum_b['done']} ခု ပြီးပြီ · {_rfo_sum_b['pct']}%"),
+                   f"v{APP_VERSION}")
+# office-ui end
 
 # v4.10 (Phase 3): Stage 3 save-and-next / save-only buttons, sticky at
 # the bottom of every Stage 3 page (script §3(ဃ)).
