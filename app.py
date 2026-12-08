@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.02"
+APP_VERSION = "4.03"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7682,7 +7682,7 @@ _PAGE_ORDER = [
 ]
 
 _PAGE_MM = {
-    "Dashboard": "ပင်မစာမျက်နှာ", "Client Brief": "Client Brief",
+    "Dashboard": "ပင်မစာမျက်နှာ", "FGD Path": "FGD လမ်းကြောင်း", "Client Brief": "Client Brief",
     "Proposal & Quotation": "Proposal နဲ့ Quotation",
     "Research Design": "သုတေသန ဒီဇိုင်း",
     "Upload & Transcribe": "Upload နဲ့ Transcript လုပ်ခြင်း", "Batch Processing": "Batch လုပ်ဆောင်ခြင်း",
@@ -7821,7 +7821,7 @@ def _nav_btn(label, key, active, target):
 
 # Design copy: line icons (rf_design) per page — sidebar, page titles, cards.
 _RF_ICONS = {
-    "Dashboard": "home", "New Project": "plus", "Prompt Library": "book",
+    "Dashboard": "home", "FGD Path": "mic", "New Project": "plus", "Prompt Library": "book",
     "Client Brief": "brief", "Proposal & Quotation": "quote",
     "Research Design": "checklist", "Fieldworks": "mic",
     "Upload & Transcribe": "folder-up", "Batch Processing": "layers", "Upload & Split": "scissors",
@@ -7848,7 +7848,8 @@ st.session_state["page"] = rf.render_sidebar(
     st.session_state["page"],
     page_labels={_p: _PAGE_SHORT.get(_p, page_label(_p)) for _p in PAGE_STAGE},
     page_icons=_RF_ICONS,
-    top_items=[("Dashboard", page_label("Dashboard"), "home")],
+    top_items=[("Dashboard", page_label("Dashboard"), "home"),
+               ("FGD Path", page_label("FGD Path"), "mic")],
     bottom_items=[("New Project", T("New project", "Project အသစ်"), "plus"),
                   ("Prompt Library", page_label("Prompt Library"), "book"),
                   ("Profile", page_label("Profile"), "people")],
@@ -8077,6 +8078,113 @@ def _stage_badge(stage):
     if any(_s == "done" for _en, _mm, _s in _subs):
         return (T("● In progress", "● လုပ်နေဆဲ"), "wip")
     return (T("○ Not started", "○ မစရသေးဘူး"), "todo")
+
+
+# --- FGD guided path (v4.03, Option A of the simplification plan) ---
+# One page, 5 steps in order: audio -> transcribe -> codebook -> analysis ->
+# report. A view on top of the existing pages only: nothing is deleted,
+# moved, hidden, or renamed. Every step's status comes from real project
+# files — a step is never shown as done without file evidence.
+_FGD_AUDIO_EXTS = {".mp3", ".wav", ".m4a"}
+
+
+def _fgd_audio_files():
+    """Audio files in this project (local audio folder)."""
+    return [f for f in AUDIO_DIR.glob("*")
+            if f.is_file() and f.suffix.lower() in _FGD_AUDIO_EXTS]
+
+
+def _fgd_path_steps():
+    """The 5 FGD steps: (number, title EN, title MM, description EN,
+    description MM, done, detail EN, detail MM, target page).
+    Status rules (real files only):
+      1 Audio: an audio file in the project, or a Drive audio file added to
+         the batch queue (load_batch_queue reads the queue file).
+      2 Transcribe: at least one transcript exists AND every audio file has
+         its transcript (no pending audio). Detail shows X of Y transcribed.
+      3 Codebook: notes/codebook.json exists, loads cleanly, and has >= 1 code.
+      4 Analysis: at least one saved *_analysis.txt in the analysis folder.
+      5 Report: at least one .pptx/.docx in the reports folder."""
+    _audio = _fgd_audio_files()
+    _queue_n = len((load_batch_queue() or {}).get("items") or [])
+    _trs = get_transcript_files()
+    _pending = [f for f in _audio if not (OUTPUT_DIR / (f.stem + ".txt")).exists()]
+    _cb_data, _cb_corrupt = load_codebook()
+    _cb_n = len(_cb_data.get("codes") or []) if isinstance(_cb_data, dict) else 0
+    _an_n = len(list(ANALYSIS_DIR.glob("*_analysis.txt")))
+    _rep_n = len(list(REPORTS_DIR.glob("*.pptx"))) + len(list(REPORTS_DIR.glob("*.docx")))
+    _done_audio = len(_audio) > 0 or _queue_n > 0
+    _done_tr = len(_trs) > 0 and not _pending
+    _done_cb = _codebook_path().exists() and not _cb_corrupt and _cb_n > 0
+    _done_an = _an_n > 0
+    _done_rep = _rep_n > 0
+    return [
+        (1, "Audio", "အသံ",
+         "Add the FGD audio — upload it, or add Drive audio to the batch queue.",
+         "FGD အသံကို ထည့်မယ် — တင်မယ်, ဒါမှမဟုတ် Drive အသံကို batch queue ထဲ ထည့်မယ်။",
+         _done_audio,
+         f"{len(_audio)} audio file(s)" + (f" · {_queue_n} in batch queue" if _queue_n else "")
+         if _done_audio else "No audio yet",
+         f"အသံ {len(_audio)} ဖိုင်" + (f" · batch queue ထဲ {_queue_n} ဖိုင်" if _queue_n else "")
+         if _done_audio else "အသံ မရှိသေးဘူး",
+         "Upload & Transcribe"),
+        (2, "Transcribe", "Transcript လုပ်ခြင်း",
+         "Transcribe in FGD mode (Speakers 1–8 + timestamps). Single file: Upload & Transcribe; many files: Batch Processing.",
+         "FGD mode နဲ့ transcribe လုပ်မယ် (Speaker 1–8 + timestamps)။ တစ်ဖိုင်တည်း: Upload & Transcribe; အများကြီး: Batch Processing။",
+         _done_tr,
+         f"{len(_audio) - len(_pending)} of {len(_audio)} transcribed"
+         if _audio else (f"{len(_trs)} transcript(s)" if _trs else "No audio yet"),
+         f"{len(_audio)} ဖိုင်အနက် {len(_audio) - len(_pending)} ဖိုင် ပြီးပြီ"
+         if _audio else (f"Transcript {len(_trs)} ဖိုင်" if _trs else "အသံ မရှိသေးဘူး"),
+         "Batch Processing"),
+        (3, "Codebook", "Codebook",
+         "Check the codes before coding. Data Cleansing → tab 5 · Codebook.",
+         "Coding မလုပ်ခင် code တွေ စစ်မယ်။ Data Cleansing → tab ၅ · Codebook။",
+         _done_cb,
+         f"{_cb_n} codes · 5 dimensions" if _done_cb else "No codebook yet",
+         f"Code {_cb_n} ခု · 5 dimensions" if _done_cb else "Codebook မရှိသေးဘူး",
+         "Data Cleansing"),
+        (4, "Analysis", "ခွဲခြမ်းစိတ်ဖြာမှု",
+         "Run the analysis on the Market Analysis page (Analyze / Analyze multi).",
+         "Market Analysis စာမျက်နှာမှာ Analyze / Analyze multi နဲ့ ခွဲခြမ်းစိတ်ဖြာမယ်။",
+         _done_an,
+         f"{_an_n} analysis/analyses saved" if _done_an else "No analysis yet",
+         f"Analysis {_an_n} ခု သိမ်းပြီးပြီ" if _done_an else "Analysis မရှိသေးဘူး",
+         "Market Analysis"),
+        (5, "Report", "Report",
+         "Export the report (PPTX / DOCX) on the Reports page.",
+         "Reports စာမျက်နှာမှာ report ထုတ်မယ် (PPTX / DOCX)။",
+         _done_rep,
+         f"{_rep_n} report(s) ready" if _done_rep else "No report yet",
+         f"Report {_rep_n} ခု အဆင်သင့်ဖြစ်ပြီ" if _done_rep else "Report မရှိသေးဘူး",
+         "Reports"),
+    ]
+
+
+def _render_fgd_path():
+    """The FGD guided path page: 5 steps, each with its real status and a
+    button to the existing page that does the work. The first step that is
+    not done yet gets the primary button."""
+    st.header(T("FGD Path — audio to report in 5 steps",
+                "FGD လမ်းကြောင်း — အသံကနေ report အထိ ၅ ဆင့်"))
+    st.caption(T(f"Project: {current_project()} — only these 5 steps, in order. "
+                 "Nothing is hidden or deleted; the other pages are still there.",
+                 f"Project: {current_project()} — ဒီ ၅ ဆင့်ပဲ, အစဉ်လိုက်။ "
+                 "ဘာမှ ဖျောက်တာ/ဖျက်တာ မရှိဘူး — တခြား စာမျက်နှာတွေ အတိုင်းပဲ ရှိတယ်။"))
+    _steps = _fgd_path_steps()
+    _next_i = next((i for i, _s in enumerate(_steps) if not _s[5]), None)
+    for _i, (_n, _en, _mm, _den, _dmm, _done, _det_en, _det_mm, _target) in enumerate(_steps):
+        _c1, _c2 = st.columns([4, 1])
+        with _c1:
+            st.markdown(f"**{_n} · {T(_en, _mm)}**  {T('✅ Done', '✅ ပြီးပြီ') if _done else T('○ To do', '○ လုပ်ရန်')}")
+            st.caption(T(_den, _dmm))
+            st.caption(T(_det_en, _det_mm))
+        with _c2:
+            if st.button(T("Go", "သွားမယ်"), key=f"fgd_go_{_n}", use_container_width=True,
+                         type="primary" if _i == _next_i else "secondary"):
+                st.session_state["page"] = _target
+                st.rerun()
+        st.divider()
 
 
 def recent_activity(limit=5):
@@ -8821,6 +8929,13 @@ if page == "Dashboard":
     else:
         st.success(T("All 5 stages complete.", "၅ ဆင့်လုံး ပြီးပြီ။"))
 
+    # v4.03: FGD guided path — the 5-step FGD workflow in one place.
+    if st.button(T("FGD Path — audio to report in 5 steps",
+                  "FGD လမ်းကြောင်း — အသံကနေ report အထိ ၅ ဆင့်"),
+                 key="dash_fgd_path", use_container_width=True, type="primary"):
+        st.session_state["page"] = "FGD Path"
+        st.rerun()
+
     # number cards (v3.63 dashboard mockup): interviews / transcripts / reports,
     # all real counts from this project's own files — nothing invented.
     _resp_header, _resp_rows = read_responses()
@@ -8975,6 +9090,11 @@ if page == "Dashboard":
             for _ok, _lab, _det in st.session_state.get("sys_check", []):
                 _icon = "✓" if _ok else ("!" if _ok is None else "✗")
                 st.write(f"{_icon} **{_lab}** — {_det}")
+
+elif page == "FGD Path":
+    # v4.03: FGD guided path — 5 steps (audio -> transcribe -> codebook ->
+    # analysis -> report), a view on top of the existing pages.
+    _render_fgd_path()
 
 elif page == "New Project":
     # v3.21: the ONE place to create a project. Reached only from the sidebar
