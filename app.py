@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.09"
+APP_VERSION = "4.10"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -311,7 +311,7 @@ def get_full_transcripts():
 # A researcher who already has a transcript (typed elsewhere, from another
 # tool) can bring it in without transcribing audio. The text is saved
 # VERBATIM as a normal transcript file, so it appears in the Transcripts
-# list, counts for FGD Path step 2, and is selectable in Market Analysis.
+# list, counts for 3.1, and is selectable in Market Analysis.
 _UPLOADED_TRANSCRIPT_MAX_BYTES = 5_000_000  # 5 MB — a 2 h FGD transcript is ~100–200 KB
 _UPLOADED_TRANSCRIPT_SOURCES_FILE = "transcript_sources.json"
 
@@ -8268,9 +8268,11 @@ _STAGE_HOME = {1: "Client Brief", 2: "Research Design", 3: "Upload & Transcribe"
 # Order correction (review of the script): Coding (3.3) comes BEFORE Analysis
 # (3.4) — the script listed them the other way round; code first, then analyse
 # (persona methodology + the owner's own mockup: Coding 3, Analysis 4).
-# Two sub-steps share a page until tab deep-linking lands (Phase 3/4):
-# 2.3 shares Research Design (DG tab) + Fieldworks (Survey tab); 3.3 shares
-# Data Cleansing (tab 5 · Codebook). _rf_stage_pages lists each page once.
+# Two sub-steps share a page: 2.3 shares Research Design (DG tab) +
+# Fieldworks (Survey tab); 3.2/3.3 share Data Cleansing — 3.3 opens
+# straight on the Codebook tab via dc_tab_request (Phase 3 tab deep-link;
+# st.tabs cannot be set programmatically, so Data Cleansing uses a radio).
+# _rf_stage_pages lists each page once.
 _STAGE_SECTIONS = {
     1: [
         ("1.1 Client Brief", "1.1 Client Brief", [
@@ -8388,8 +8390,9 @@ st.session_state["page"] = rf.render_sidebar(
     st.session_state["page"],
     page_labels={_p: _PAGE_SHORT.get(_p, page_label(_p)) for _p in PAGE_STAGE},
     page_icons=_RF_ICONS,
-    top_items=[("Dashboard", page_label("Dashboard"), "home"),
-               ("FGD Path", page_label("FGD Path"), "mic")],
+    # v4.10 (Phase 3): FGD Path is out of the menu — its guided pattern is
+    # now Stage 3's accordion; the page id still redirects (see below).
+    top_items=[("Dashboard", page_label("Dashboard"), "home")],
     bottom_items=[("New Project", T("New project", "Project အသစ်"), "plus"),
                   ("Prompt Library", page_label("Prompt Library"), "book"),
                   ("Profile", page_label("Profile"), "people")],
@@ -9005,11 +9008,13 @@ def _render_stage_bar(current_stage=None):
     )
 
 
-# --- FGD guided path (v4.03, Option A of the simplification plan) ---
-# One page, 5 steps in order: audio -> transcribe -> codebook -> analysis ->
-# report. A view on top of the existing pages only: nothing is deleted,
-# moved, hidden, or renamed. Every step's status comes from real project
-# files — a step is never shown as done without file evidence.
+# --- Stage 3 accordion (v4.10, Phase 3 of the 3-stage redesign) ---
+# The FGD Path page (v4.03) is gone as a separate page — its guided
+# pattern (5 steps in order, status from real files, one open at a time)
+# is now Stage 3's display. Nothing is deleted, moved, hidden, or
+# renamed: every Stage 3 page keeps its id and its code. No locks: any
+# sub-step opens directly; an unmet requirement shows a yellow warning
+# only (st.warning is yellow text, no background, with a ⚠️).
 _FGD_AUDIO_EXTS = {".mp3", ".wav", ".m4a"}
 
 
@@ -9019,99 +9024,225 @@ def _fgd_audio_files():
             if f.is_file() and f.suffix.lower() in _FGD_AUDIO_EXTS]
 
 
-def _fgd_path_steps():
-    """The 5 FGD steps: (number, title EN, title MM, description EN,
-    description MM, done, detail EN, detail MM, target page).
-    Status rules (real files only):
-      1 Audio: an audio file in the project, or a Drive audio file added to
-         the batch queue (load_batch_queue reads the queue file).
-      2 Transcribe: at least one transcript exists AND every audio file has
-         its transcript (no pending audio). Detail shows X of Y transcribed.
-      3 Codebook: notes/codebook.json exists, loads cleanly, and has >= 1 code.
-      4 Analysis: at least one saved *_analysis.txt in the analysis folder.
-      5 Report: at least one .pptx/.docx in the reports folder."""
+# One line per sub-step: what you do here (shown under the open header).
+_S3_WHAT_EN = {
+    0: "Bring audio in, transcribe it, or add a transcript you already have — then merge.",
+    1: "Check transcript quality, review and correct, and keep an audit trail.",
+    2: "Check the codebook before coding — codes tag the quotes the analysis uses.",
+    3: "Run the analysis on the saved transcripts — every finding needs a quote + source.",
+    4: "Build the report from the saved analysis and export PPTX / DOCX.",
+}
+_S3_WHAT_MM = {
+    0: "အသံထည့်၊ transcribe လုပ်၊ ဒါမှမဟုတ် ရှိပြီးသား transcript ထည့် — ပြီးရင် merge လုပ်မယ်။",
+    1: "Transcript အရည်အသွေးစစ်၊ ပြန်စစ်ပြီး ပြင်၊ ပြင်ဆင်မှုမှတ်တမ်း ထားမယ်။",
+    2: "Coding မလုပ်ခင် codebook စစ်မယ် — code တွေက analysis သုံးမယ့် စကားတွေကို tag တပ်မယ်။",
+    3: "သိမ်းထားတဲ့ transcript တွေပေါ် analysis လုပ်မယ် — finding တိုင်းမှာ quote + source ပါရမယ်။",
+    4: "သိမ်းထားတဲ့ analysis ကနေ report တည်ဆောက်ပြီး PPTX / DOCX ထုတ်မယ်။",
+}
+
+
+def _s3_substep_state():
+    """[(done, started, summary EN, summary MM), ...] for 3.1–3.5.
+    Done rules are substep_status() (§6, unchanged — skipping Coding never
+    counts as done). Summaries are one line from real files only."""
+    _subs = substep_status()
+    _done = {s[0]: s[3] for s in _subs}
+    _trs = get_transcript_files()
     _audio = _fgd_audio_files()
     _queue_n = len((load_batch_queue() or {}).get("items") or [])
-    _trs = get_transcript_files()
-    _pending = [f for f in _audio if not (OUTPUT_DIR / (f.stem + ".txt")).exists()]
+    _full, _pending = get_full_transcripts()
+    _qc_checked = _qc_summary()[0]
     _cb_data, _cb_corrupt = load_codebook()
     _cb_n = len(_cb_data.get("codes") or []) if isinstance(_cb_data, dict) else 0
     _an_n = len(list(ANALYSIS_DIR.glob("*_analysis.txt")))
     _rep_n = len(list(REPORTS_DIR.glob("*.pptx"))) + len(list(REPORTS_DIR.glob("*.docx")))
-    _done_audio = len(_audio) > 0 or _queue_n > 0
-    _done_tr = len(_trs) > 0 and not _pending
-    _done_cb = _codebook_path().exists() and not _cb_corrupt and _cb_n > 0
-    _done_an = _an_n > 0
-    _done_rep = _rep_n > 0
     return [
-        (1, "Audio", "အသံ",
-         "Add the FGD audio — upload it, or add Drive audio to the batch queue.",
-         "FGD အသံကို ထည့်မယ် — တင်မယ်, ဒါမှမဟုတ် Drive အသံကို batch queue ထဲ ထည့်မယ်။",
-         _done_audio,
-         f"{len(_audio)} audio file(s)" + (f" · {_queue_n} in batch queue" if _queue_n else "")
-         if _done_audio else "No audio yet",
-         f"အသံ {len(_audio)} ဖိုင်" + (f" · batch queue ထဲ {_queue_n} ဖိုင်" if _queue_n else "")
-         if _done_audio else "အသံ မရှိသေးဘူး",
-         "Upload & Transcribe"),
-        (2, "Transcribe", "Transcript လုပ်ခြင်း",
-         "Transcribe in FGD mode (Speakers 1–8 + timestamps). Single file: Upload & Transcribe; many files: Batch Processing.",
-         "FGD mode နဲ့ transcribe လုပ်မယ် (Speaker 1–8 + timestamps)။ တစ်ဖိုင်တည်း: Upload & Transcribe; အများကြီး: Batch Processing။",
-         _done_tr,
-         f"{len(_audio) - len(_pending)} of {len(_audio)} transcribed"
-         if _audio else (f"{len(_trs)} transcript(s)" if _trs else "No audio yet"),
-         f"{len(_audio)} ဖိုင်အနက် {len(_audio) - len(_pending)} ဖိုင် ပြီးပြီ"
-         if _audio else (f"Transcript {len(_trs)} ဖိုင်" if _trs else "အသံ မရှိသေးဘူး"),
-         "Batch Processing"),
-        (3, "Codebook", "Codebook",
-         "Check the codes before coding. Data Cleansing → tab 5 · Codebook.",
-         "Coding မလုပ်ခင် code တွေ စစ်မယ်။ Data Cleansing → tab ၅ · Codebook။",
-         _done_cb,
-         f"{_cb_n} codes · 5 dimensions" if _done_cb else "No codebook yet",
-         f"Code {_cb_n} ခု · 5 dimensions" if _done_cb else "Codebook မရှိသေးဘူး",
-         "Data Cleansing"),
-        (4, "Analysis", "ခွဲခြမ်းစိတ်ဖြာမှု",
-         "Run the analysis on the Market Analysis page (Analyze / Analyze multi).",
-         "Market Analysis စာမျက်နှာမှာ Analyze / Analyze multi နဲ့ ခွဲခြမ်းစိတ်ဖြာမယ်။",
-         _done_an,
-         f"{_an_n} analysis/analyses saved" if _done_an else "No analysis yet",
-         f"Analysis {_an_n} ခု သိမ်းပြီးပြီ" if _done_an else "Analysis မရှိသေးဘူး",
-         "Market Analysis"),
-        (5, "Report", "Report",
-         "Export the report (PPTX / DOCX) on the Reports page.",
-         "Reports စာမျက်နှာမှာ report ထုတ်မယ် (PPTX / DOCX)။",
-         _done_rep,
-         f"{_rep_n} report(s) ready" if _done_rep else "No report yet",
-         f"Report {_rep_n} ခု အဆင်သင့်ဖြစ်ပြီ" if _done_rep else "Report မရှိသေးဘူး",
-         "Reports"),
+        (_done["3.1"], len(_audio) > 0 or _queue_n > 0 or len(_trs) > 0,
+         f"{len(_trs)} transcript(s)" if _trs else
+         (f"{len(_audio)} audio file(s) · no transcript yet" if _audio else "No transcript yet"),
+         f"Transcript {len(_trs)} ခု" if _trs else
+         (f"အသံ {len(_audio)} ဖိုင် · transcript မရှိသေးဘူး" if _audio else "Transcript မရှိသေးဘူး")),
+        (_done["3.2"], len(_full) > 0 or _qc_checked > 0,
+         f"Checked {_qc_checked}" if _qc_checked else
+         (f"{len(_full)} full transcript(s)" if _full else "No full transcript yet"),
+         f"စစ်ပြီး {_qc_checked} ခု" if _qc_checked else
+         (f"Full transcript {len(_full)} ခု" if _full else "Full transcript မရှိသေးဘူး")),
+        (_done["3.3"], _codebook_path().exists(),
+         # load_codebook() returns the DEFAULT (26 codes) when no file is
+         # saved — count codes only when a saved file exists.
+         f"{_cb_n} codes · 5 dimensions" if _codebook_path().exists() and _cb_n else "No codebook yet",
+         f"Code {_cb_n} ခု · 5 dimensions" if _codebook_path().exists() and _cb_n else "Codebook မရှိသေးဘူး"),
+        (_done["3.4"], len(_trs) > 0 or _an_n > 0,
+         f"{_an_n} analysis/analyses saved" if _an_n else "No analysis yet",
+         f"Analysis {_an_n} ခု သိမ်းပြီးပြီ" if _an_n else "Analysis မရှိသေးဘူး"),
+        (_done["3.5"], _an_n > 0 or _rep_n > 0,
+         f"{_rep_n} report(s) ready" if _rep_n else "No report yet",
+         f"Report {_rep_n} ခု အဆင်သင့်ဖြစ်ပြီ" if _rep_n else "Report မရှိသေးဘူး"),
     ]
 
 
-def _render_fgd_path():
-    """The FGD guided path page: 5 steps, each with its real status and a
-    button to the existing page that does the work. The first step that is
-    not done yet gets the primary button."""
-    st.header(T("FGD Path — audio to report in 5 steps",
-                "FGD လမ်းကြောင်း — အသံကနေ report အထိ ၅ ဆင့်"))
-    st.caption(T(f"Project: {current_project()} — only these 5 steps, in order. "
-                 "Nothing is hidden or deleted; the other pages are still there.",
-                 f"Project: {current_project()} — ဒီ ၅ ဆင့်ပဲ, အစဉ်လိုက်။ "
-                 "ဘာမှ ဖျောက်တာ/ဖျက်တာ မရှိဘူး — တခြား စာမျက်နှာတွေ အတိုင်းပဲ ရှိတယ်။"))
-    _steps = _fgd_path_steps()
-    _next_i = next((i for i, _s in enumerate(_steps) if not _s[5]), None)
-    for _i, (_n, _en, _mm, _den, _dmm, _done, _det_en, _det_mm, _target) in enumerate(_steps):
-        _c1, _c2 = st.columns([4, 1])
-        with _c1:
-            st.markdown(f"**{_n} · {T(_en, _mm)}**  {T('✅ Done', '✅ ပြီးပြီ') if _done else T('○ To do', '○ လုပ်ရန်')}")
-            st.caption(T(_den, _dmm))
-            st.caption(T(_det_en, _det_mm))
-        with _c2:
-            if st.button(T("Go", "သွားမယ်"), key=f"fgd_go_{_n}", use_container_width=True,
-                         type="primary" if _i == _next_i else "secondary"):
-                st.session_state["page"] = _target
+def _s3_warning(open_i):
+    """(warning EN, warning MM, target sub-step) when the open sub-step's
+    requirement is unmet — warning only, never a lock. None when met.
+    Coding (3.3) is never a requirement for 3.4/3.5: skipping it only
+    means 3.3 itself never counts as done (§6)."""
+    _trs = get_transcript_files()
+    _full, _pending = get_full_transcripts()
+    _an_n = len(list(ANALYSIS_DIR.glob("*_analysis.txt")))
+    if open_i == 1 and not _full:
+        return ("Data cleansing needs a full transcript first — go to 3.1.",
+                "Data cleansing လုပ်ဖို့ full transcript အရင်လိုတယ် — 3.1 ကိုသွားပါ။", 0)
+    if open_i == 2 and not _trs:
+        return ("Coding needs a transcript first — go to 3.1.",
+                "Coding လုပ်ဖို့ transcript အရင်လိုတယ် — 3.1 ကိုသွားပါ။", 0)
+    if open_i == 3 and not _trs:
+        return ("Analysis needs a transcript first — go to 3.1.",
+                "Analysis လုပ်ဖို့ transcript အရင်လိုတယ် — 3.1 ကိုသွားပါ။", 0)
+    if open_i == 4 and not _an_n:
+        return ("A report needs a saved analysis first — go to 3.4.",
+                "Report ထုတ်ဖို့ analysis အရင်လိုတယ် — 3.4 ကိုသွားပါ။", 3)
+    return None
+
+
+def _s3_go_substep(i):
+    """Open sub-step i (0–4): its last-used page, else its first page.
+    Data Cleansing opens on the tab that belongs to the sub-step
+    (3.2 → Quality checks, 3.3 → Codebook) — st.tabs cannot be set
+    programmatically, so the page reads dc_tab_request (see Data Cleansing)."""
+    _ids = [p for p, _a, _b in _STAGE_SECTIONS[3][i][2]]
+    _last = st.session_state.get(f"sec_last_3_{i}")
+    _target = _last if _last in _ids else _ids[0]
+    st.session_state["s3_open"] = i
+    if _target == "Data Cleansing":
+        st.session_state["dc_tab_request"] = 0 if i == 1 else 4
+    st.session_state["page"] = _target
+
+
+def _s3_open_index():
+    """Which Stage 3 sub-step is open. Unambiguous pages set it from the
+    page itself; Data Cleansing backs both 3.2 and 3.3, so it keeps the
+    last explicit choice (default 3.2). Also records sec_last_3_<i> for
+    the open sub-step, so a stage button reopens the right page."""
+    _secs = _STAGE_SECTIONS[3]
+    _page = st.session_state.get("page")
+    _hits = [i for i, _sec in enumerate(_secs)
+             if any(p == _page for p, _a, _b in _sec[2])]
+    if len(_hits) == 1:
+        st.session_state["s3_open"] = _hits[0]
+    _open = st.session_state.get("s3_open", _hits[0] if _hits else 0)
+    if not isinstance(_open, int) or _open < 0 or _open > 4:
+        _open = 0
+    if _page in [p for p, _a, _b in _secs[_open][2]]:
+        st.session_state[f"sec_last_3_{_open}"] = _page
+    return _open
+
+
+def _render_s3_accordion():
+    """Stage 3's 5 sub-steps as an accordion: one open at a time, the rest
+    one line each (number · name · status · one-line summary). The open
+    sub-step shows its title, one line 'what to do here', its work area
+    (the page below), a yellow warning when a requirement is unmet, and —
+    where the sub-step has several pages — buttons to pick among them.
+    No locks: every row opens directly."""
+    _state = _s3_substep_state()
+    _open = _s3_open_index()
+    _secs = _STAGE_SECTIONS[3]
+    st.markdown(
+        "<style>"
+        '[class*="st-key-s3_row_"] button { white-space: normal !important; text-align: left; min-height: 2.75rem; }'
+        '[class*="st-key-s3_way_"] button { white-space: normal !important; }'
+        "</style>", unsafe_allow_html=True)
+    for _i, (_sec_en, _sec_mm, _pages) in enumerate(_secs):
+        _num, _name = _sec_en.split(" ", 1)
+        _mm_name = _sec_mm.split(" ", 1)[1]
+        _done, _started, _sum_en, _sum_mm = _state[_i]
+        _status = (T("✅ Done", "✅ ပြီးပြီ") if _done
+                   else (T("● In progress", "● လုပ်နေဆဲ") if _started
+                         else T("○ Not started", "○ မစရသေးဘူး")))
+        if _i == _open:
+            st.markdown(f"**{_num} · {T(_name, _mm_name)}**  {_status}")
+            st.caption(T(_S3_WHAT_EN[_i], _S3_WHAT_MM[_i]))
+            st.caption(T(_sum_en, _sum_mm))
+            _warn = _s3_warning(_i)
+            if _warn:
+                _w_en, _w_mm, _w_target = _warn
+                st.warning(T(_w_en, _w_mm))
+                if st.button(T(f"Go to {_STAGE_SECTIONS[3][_w_target][0]}",
+                               f"{_STAGE_SECTIONS[3][_w_target][0]} ကိုသွားမယ်"),
+                             key=f"s3_warn_go_{_i}"):
+                    _s3_go_substep(_w_target)
+                    st.rerun()
+            _ids = [p for p, _a, _b in _pages]
+            if len(_ids) > 1:
+                _cols = st.columns(len(_ids))
+                for _c, _pid in zip(_cols, _ids):
+                    with _c:
+                        if st.button(_PAGE_SHORT.get(_pid, page_label(_pid)),
+                                     key=f"s3_way_{_i}_{re.sub(r'[^\w]+', '_', _pid)}",
+                                     use_container_width=True,
+                                     type="primary" if st.session_state.get("page") == _pid else "secondary"):
+                            st.session_state["page"] = _pid
+                            st.rerun()
+        else:
+            _label = f"{_num} · {T(_name, _mm_name)} · {_status} · {T(_sum_en, _sum_mm)}"
+            if st.button(_label, key=f"s3_row_{_i}", use_container_width=True):
+                _s3_go_substep(_i)
                 st.rerun()
-        st.divider()
+    st.divider()
 
 
+def _render_s3_nav_buttons():
+    """Sticky bottom buttons for Stage 3 (script §3(ဃ)). The main button
+    moves to the next sub-step — from a stage's last sub-step it goes to
+    the next stage's first; on 3.5 it reads 'Report ထုတ်မယ်' and goes to
+    the Reports page, where the export controls live. It saves nothing by
+    itself: each sub-step saves through its own controls (upload,
+    QC save, codebook save, analysis, report export), so navigating never
+    loses saved work and never writes an unconfirmed draft. 'Save only'
+    stays put and reports what is actually saved for this sub-step, from
+    real files. No locks anywhere: the buttons never block."""
+    _open = st.session_state.get("s3_open", 0)
+    if not isinstance(_open, int) or _open < 0 or _open > 4:
+        _open = 0
+    _state = _s3_substep_state()
+    _done, _started, _sum_en, _sum_mm = _state[_open]
+    _sec_en = _STAGE_SECTIONS[3][_open][0]
+    _is_last = _open == 4
+    _main_en = "Generate the report" if _is_last else "Save and go to next step →"
+    _main_mm = "Report ထုတ်မယ်" if _is_last else "သိမ်းပြီး နောက်တစ်ဆင့် →"
+    st.markdown(
+        "<style>"
+        '[class*="st-key-rf_s3_nav"] { position: sticky; bottom: 0; z-index: 999; '
+        'background: var(--rfd-card); padding: .6rem 0 .2rem; border-top: 1px solid var(--rfd-line); }'
+        '[class*="st-key-rf_s3_next"] button { background: var(--rfd-ink2) !important; '
+        'border: 2px solid var(--rfd-ink2) !important; color: var(--rfd-on-ink) !important; font-weight: 700 !important; }'
+        '[class*="st-key-rf_s3_next"] button p { color: var(--rfd-on-ink) !important; font-weight: 700 !important; }'
+        '[class*="st-key-rf_s3_next"] button:hover { background: var(--rfd-ink2) !important; }'
+        "</style>", unsafe_allow_html=True)
+    with st.container(key="rf_s3_nav"):
+        _c1, _c2 = st.columns([3, 1])
+        with _c1:
+            if st.button(T(_main_en, _main_mm), key="rf_s3_next", use_container_width=True, type="primary"):
+                if _is_last:
+                    if st.session_state.get("page") != "Reports":
+                        st.session_state["page"] = "Reports"
+                    else:
+                        _flash(T("Pick an analysis and report type above, then export — the files appear in the deliverables list.",
+                                 "အပေါ်မှာ analysis နဲ့ report type ရွေးပြီး export လုပ်ပါ — ဖိုင်တွေ deliverable စာရင်းမှာ ပေါ်မယ်။"), kind="info")
+                    st.rerun()
+                else:
+                    _s3_go_substep(_open + 1)
+                    st.rerun()
+        with _c2:
+            if st.button(T("Save only", "သိမ်းရုံပဲ"), key="rf_s3_save_only", use_container_width=True):
+                if _done:
+                    _flash(T(f"Saved — {_sum_en}", f"သိမ်းပြီးသား — {_sum_mm}"))
+                elif _started:
+                    _flash(T(f"Saved so far — {_sum_en}", f"အခုထိ သိမ်းပြီးသား — {_sum_mm}"), kind="info")
+                else:
+                    _flash(T(f"Nothing saved in {_sec_en} yet — use the controls above to save your work.",
+                             f"{_sec_en} မှာ သိမ်းထားတာ မရှိသေးဘူး — အပေါ်က ခလုတ်တွေနဲ့ အလုပ်ကို သိမ်းပါ။"), kind="info")
+                st.rerun()
 def recent_activity(limit=5):
     """Most recent files across the project folders: (time, file, activity, status)."""
     rows = []
@@ -9499,6 +9630,13 @@ def batch_run_queue(queue, status_box=None, mode="fgd"):
             "quota_stopped": stopped_quota}
 
 
+if _stage_no == 3:
+    # v4.10 (Phase 3): Stage 3 is a 5-sub-step accordion (script §3(ဂ)).
+    # Rendered here, not in the stage header above: the accordion's
+    # summaries read load_batch_queue(), defined in the Batch section
+    # above — the header runs before those defs.
+    _render_s3_accordion()
+
 if page == "Dashboard":
     rf.render_banner(
         current_project(),
@@ -9534,11 +9672,12 @@ if page == "Dashboard":
     else:
         st.success(T("All 3 stages complete.", "၃ ဆင့်လုံး ပြီးပြီ။"))
 
-    # v4.03: FGD guided path — the 5-step FGD workflow in one place.
-    if st.button(T("FGD Path — audio to report in 5 steps",
-                  "FGD လမ်းကြောင်း — အသံကနေ report အထိ ၅ ဆင့်"),
-                 key="dash_fgd_path", use_container_width=True, type="primary"):
-        st.session_state["page"] = "FGD Path"
+    # v4.10 (Phase 3): the FGD Path page is gone — its 5-step workflow is
+    # now Stage 3's accordion. This button goes straight there.
+    if st.button(T("Stage 3 — Analysis + Report: audio to report in 5 steps",
+                  "အဆင့် ၃ — Analysis + Report: အသံကနေ report အထိ ၅ ဆင့်"),
+                 key="dash_stage3", use_container_width=True, type="primary"):
+        st.session_state["page"] = st.session_state.get("stage_last_3", _STAGE_HOME[3])
         st.rerun()
 
     # number cards (v3.63 dashboard mockup): interviews / transcripts / reports,
@@ -9697,9 +9836,11 @@ if page == "Dashboard":
                 st.write(f"{_icon} **{_lab}** — {_det}")
 
 elif page == "FGD Path":
-    # v4.03: FGD guided path — 5 steps (audio -> transcribe -> codebook ->
-    # analysis -> report), a view on top of the existing pages.
-    _render_fgd_path()
+    # v4.10 (Phase 3): FGD Path is out of the menu — the page id is kept
+    # (old links still resolve) but every visit redirects to Stage 3,
+    # whose accordion is the FGD Path's guided pattern.
+    st.session_state["page"] = st.session_state.get("stage_last_3", _STAGE_HOME[3])
+    st.rerun()
 
 elif page == "New Project":
     # v3.21: the ONE place to create a project. Reached only from the sidebar
@@ -11405,10 +11546,10 @@ elif page == "Transcripts":
     # v4.07: bring a transcript you already have — upload a .txt file or
     # paste the text. Saved verbatim as a normal transcript file, so it
     # appears in the list above and in Market Analysis selection, and counts
-    # for FGD Path step 2. One transcript per save — no bulk.
+    # for 3.1. One transcript per save — no bulk.
     st.subheader(T("Add a transcript you already have", "ရှိပြီးသား transcript ထည့်မယ်"))
-    st.caption(T("Upload a .txt file or paste the text — saved exactly as given, never edited. It then works like any transcribed file: analysis, Data Cleansing, and the FGD Path count it.",
-                 "TXT ဖိုင် တင်မယ်, ဒါမှမဟုတ် စာသား ကူးထည့်မယ် — ပေးတဲ့အတိုင်း အတိအကျ သိမ်းမယ်, မပြင်ဘူး။ ပြီးရင် transcribe လုပ်ထားတဲ့ ဖိုင်လိုပဲ သုံးလို့ရမယ်: analysis, Data Cleansing, FGD Path မှာ ရေတွက်မယ်။"))
+    st.caption(T("Upload a .txt file or paste the text — saved exactly as given, never edited. It then works like any transcribed file: analysis, Data Cleansing, and Stage 3 counts it.",
+                 "TXT ဖိုင် တင်မယ်, ဒါမှမဟုတ် စာသား ကူးထည့်မယ် — ပေးတဲ့အတိုင်း အတိအကျ သိမ်းမယ်, မပြင်ဘူး။ ပြီးရင် transcribe လုပ်ထားတဲ့ ဖိုင်လိုပဲ သုံးလို့ရမယ်: analysis, Data Cleansing, အဆင့် ၃ မှာ ရေတွက်မယ်။"))
     _up_mode = st.radio(T("Type", "အမျိုးအစား"), ["FGD", "IDI"], index=0, horizontal=True, key="up_tr_mode")
     _up_tab_file, _up_tab_paste = st.tabs([
         T("Upload a .txt file", "TXT ဖိုင် တင်မယ်"),
@@ -11471,15 +11612,28 @@ elif page == "Data Cleansing":
     _qc_checked_n = sum(1 for _f in _qc_full_files if _qc_file_state.get(_f.name, {}).get("status") in ("Checked", "Needs correction", "Corrected"))
     _qc_needs_n = sum(1 for _f in _qc_full_files if _qc_file_state.get(_f.name, {}).get("status") == "Needs correction")
     _qc_corrected_n = sum(1 for _f in _qc_full_files if _qc_file_state.get(_f.name, {}).get("status") == "Corrected")
-    _qc_check_tab, _qc_review_tab, _qc_audit_tab, _qc_survey_tab, _qc_codebook_tab = st.tabs([
+    # v4.10 (Phase 3): st.tabs cannot be set programmatically, so the five
+    # sections are a radio instead — 3.3 opens straight on Codebook via
+    # dc_tab_request, 3.2 shows sections 1–4 only. Same bodies, same order.
+    _dc_labels = [
         T("1 · Quality checks", "၁ · အရည်အသွေးစစ်ဆေးရန်"),
         T("2 · Review & correct", "၂ · ပြန်စစ်ပြီး ပြင်ရန်"),
         T("3 · Audit trail", "၃ · ပြင်ဆင်မှုမှတ်တမ်း"),
         T("4 · Survey data", "၄ · Survey ဒေတာ"),
         T("5 · Codebook", "၅ · Codebook"),
-    ])
+    ]
+    if st.session_state.get("s3_open") == 2:
+        # 3.3 Coding: Codebook only — the other sections belong to 3.2.
+        _dc_tab = 4
+    else:
+        _dc_req = st.session_state.pop("dc_tab_request", None)
+        if isinstance(_dc_req, int) and 0 <= _dc_req < 4:
+            st.session_state["dc_tab_radio"] = _dc_req
+        _dc_tab = st.radio(T("Section", "အပိုင်း"), options=list(range(4)),
+                           format_func=lambda _i: _dc_labels[_i],
+                           horizontal=True, key="dc_tab_radio")
 
-    with _qc_check_tab:
+    if _dc_tab == 0:
         _qc_metrics = st.columns(4)
         _qc_metrics[0].metric(T("Full transcripts", "Full transcript"), len(_qc_full_files))
         _qc_metrics[1].metric(T("Checked", "စစ်ပြီး"), _qc_checked_n)
@@ -11507,7 +11661,7 @@ elif page == "Data Cleansing":
             st.info(T("No full transcript is ready yet. Merge audio chunks or finish a transcript first.",
                       "Full transcript မရှိသေးပါ။ Audio chunk တွေကို merge လုပ်ပါ၊ ဒါမှမဟုတ် transcript အရင်ပြီးအောင်လုပ်ပါ။"))
 
-    with _qc_review_tab:
+    elif _dc_tab == 1:
         if not _qc_full_files:
             st.info(T("A full transcript is needed before it can be reviewed or corrected.",
                       "ပြန်စစ်၊ ပြင်ဆင်ဖို့ full transcript အရင်လိုပါတယ်။"))
@@ -11548,7 +11702,7 @@ elif page == "Data Cleansing":
             st.caption(T("The original transcript stays untouched. Each corrected copy is saved separately and listed in the audit trail.",
                          "မူရင်း transcript ကို မပြင်ပါ။ ပြင်ဆင်ထားတဲ့ မိတ္တူကို သီးခြားသိမ်းပြီး audit trail မှာ မှတ်တမ်းတင်ပါတယ်။"))
 
-    with _qc_audit_tab:
+    elif _dc_tab == 2:
         _qc_audit = list(reversed(qc_load_audit()))
         if _qc_audit:
             st.dataframe(pd.DataFrame([{"Date": e.get("timestamp", ""), "Transcript": e.get("file", ""),
@@ -11559,7 +11713,7 @@ elif page == "Data Cleansing":
         else:
             st.info(T("No transcript corrections have been recorded yet.", "Transcript ပြင်ဆင်မှု မှတ်တမ်း မရှိသေးပါ။"))
 
-    with _qc_survey_tab:
+    elif _dc_tab == 3:
         st.subheader(T("Survey data quality check", "Survey ဒေတာ အရည်အသွေးစစ်ဆေးရန်"))
         st.caption(T("Checks blank cells, exact duplicate rows and column types. Any selected cleaning saves a separate copy; raw files are never overwritten.",
                      "ဗလာ cell၊ တူညီတဲ့ row အပြည့်အစုံ၊ column type တွေကို စစ်ပေးပါတယ်။ ရွေးထားတဲ့ cleaning ကို သီးခြားမိတ္တူအဖြစ် သိမ်းပြီး raw ဖိုင်ကို ဘယ်တော့မှ အစားမထိုးပါ။"))
@@ -11681,7 +11835,7 @@ elif page == "Data Cleansing":
                 st.error(T(f"Could not read this survey file: {_survey_qc_error}",
                            f"ဒီ survey ဖိုင်ကို ဖတ်မရပါ: {_survey_qc_error}"))
 
-    with _qc_codebook_tab:
+    elif _dc_tab == 4:
         st.subheader(T("Persona codebook", "Persona Codebook"))
         st.caption(T("The codebook is the list of codes used to tag transcript quotes in the coding step. The default below comes from the YKKO discussion guide — it is a starting point for review, not final. Codes never contain respondent quotes. Counts are computed in Python in a later step, never by AI.",
                      "Codebook ဆိုတာ transcript စကားတွေကို tag တပ်ဖို့ သုံးမယ့် code စာရင်းပါ။ အောက်က default က YKKO discussion guide ကနေ ထုတ်ထားတာ — ပြန်စစ်ပြီး ပြင်ဖို့ အစမှတ်ပါ, အပြီးသတ် မဟုတ်ပါ။ Code တွေထဲမှာ ဖြေဆိုသူရဲ့ စကား မပါပါ။ အရေအတွက်ကို နောက်အဆင့်မှာ Python နဲ့ တွက်မယ်, AI နဲ့ မတွက်ပါ။"))
@@ -12831,3 +12985,8 @@ if _stage_no and _stage_no < 3:
     ):
         st.session_state["page"] = st.session_state.get(f"stage_last_{_nx}", _STAGE_HOME[_nx])
         st.rerun()
+
+# v4.10 (Phase 3): Stage 3 save-and-next / save-only buttons, sticky at
+# the bottom of every Stage 3 page (script §3(ဃ)).
+if PAGE_STAGE.get(page) == 3:
+    _render_s3_nav_buttons()
