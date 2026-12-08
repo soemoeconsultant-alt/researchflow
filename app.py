@@ -60,7 +60,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.11"
+APP_VERSION = "4.12"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7926,6 +7926,15 @@ html, [data-testid="stMain"] { scroll-padding-top: 6rem; }
 .rf-stage-line .rf-pill.done { background: var(--rfd-ink); color: var(--rfd-on-ink); }
 .st-key-rf_stagebar .rf-steps { margin: .2rem 0 .6rem; }
 .st-key-rf_stagebar .rf-step-label { font-size: var(--rf-body); }
+/* --- v4.12 (Phase 5): narrow-screen stage lines + phone-only note -------- */
+/* Hidden on desktop; the @media (max-width: 640px) block below shows them. */
+.rf-mobile-stagebar { display: none; }
+.rf-mseg-row { display: flex; gap: .4rem; margin: .2rem 0 .5rem; }
+.rf-mseg { flex: 1; height: 4px; border-radius: 999px; background: var(--rfd-line2); }
+.rf-mseg.done { background: var(--rfd-ink2); }
+.rf-mseg.current { background: var(--rfd-warn); }
+[class*="st-key-rf_mstage_"] { display: none; }
+.rf-mobile-note { display: none; }
 /* --- dashboard stage cards (inside the "Stages" expander) ----------------- */
 /* v3.81: the card IS the button now — no separate "Open stage" pill (Ko Soe
    picked cards-only). The button is styled as the card; the active stage's
@@ -7968,6 +7977,23 @@ html, [data-testid="stMain"] { scroll-padding-top: 6rem; }
 }
 @media (max-width: 640px) {
   .st-key-rf_stagebar .rf-step-label { font-size: var(--rf-small); }
+  /* v4.12 (Phase 5): desktop 3-box stage bar off, 3 short lines on. */
+  div[data-testid="stHorizontalBlock"]:has([class*="st-key-rf_stagebar_"]) { display: none !important; }
+  .rf-stagebar-pct { display: none !important; }
+  .rf-mobile-stagebar { display: block; }
+  [class*="st-key-rf_mstage_"] { display: block; }
+  [class*="st-key-rf_mstage_"] button { min-height: 44px !important; white-space: normal !important; text-align: left; }
+  /* accordion rows: touch target at least 44px (already 2.75rem; restated). */
+  [class*="st-key-s2_row_"] button, [class*="st-key-s3_row_"] button { min-height: 44px !important; }
+  /* sticky save-and-next: full-bleed at the bottom, thumb-height buttons. */
+  [class*="st-key-rf_s2_nav"], [class*="st-key-rf_s3_nav"] { margin-left: -1rem !important; margin-right: -1rem !important; padding-left: 1rem !important; padding-right: 1rem !important; padding-bottom: calc(.6rem + env(safe-area-inset-bottom, 0px)) !important; }
+  [class*="st-key-rf_s2_nav"] button, [class*="st-key-rf_s3_nav"] button { min-height: 3rem !important; }
+  /* wide tables / editors scroll sideways inside their own box; media never overflows. */
+  [data-testid="stDataFrame"], [data-testid="stDataEditor"] { max-width: 100%; }
+  .rf-table-wrap { overflow-x: auto; }
+  img, video { max-width: 100% !important; height: auto; }
+  /* phone-only note (audio upload / report edit). */
+  .rf-mobile-note { display: block; color: var(--rfd-text2); font-size: var(--rf-small); line-height: 1.7; margin: .2rem 0 .6rem; }
 }
 </style>
 """
@@ -8937,6 +8963,12 @@ def _stage_badge(stage):
     return (T("○ Not started", "○ မစရသေးဘူး"), "todo")
 
 
+def _mobile_stage_label(n):
+    """'အဆင့် X / 3 · <stage name>' (MM) / 'Stage X / 3 · <name>' (EN) —
+    v4.12 (Phase 5, script §4): the narrow-screen stage-lines text."""
+    return T(f"Stage {n} / 3 · {_STAGE_SHORT[n]}", f"အဆင့် {n} / 3 · {_STAGE_SHORT_MM[n]}")
+
+
 def _render_stage_bar(current_stage=None):
     """Clickable 3-box stage bar + real progress (v4.09, Phase 2, script §3(ခ)).
     Each box navigates to its stage — no locks: the last page used in that
@@ -9001,11 +9033,52 @@ def _render_stage_bar(current_stage=None):
                     st.session_state["page"] = _target
                     st.rerun()
     st.markdown(
-        '<div style="text-align: right;">' + html.escape(
+        '<div class="rf-stagebar-pct" style="text-align: right;">' + html.escape(
             T(f"{_done_n} of {_total} sub-steps done · {_pct}%",
               f"အဆင့်ငယ် {_total} ခုအနက် {_done_n} ခု ပြီးပြီ · {_pct}%")) + "</div>",
         unsafe_allow_html=True,
     )
+    # v4.12 (Phase 5): narrow-screen stage lines (script §4). The desktop
+    # 3-box bar is hidden by CSS at <=640px; this block is hidden on
+    # desktop instead (.rf-mobile-stagebar / .st-key-rf_mstage_).
+    # Three short lines show each stage's state (done / current / not
+    # started); the button reads "အဆင့် X / 3 · <stage name>" and tapping
+    # it opens the 3-stage list (same destinations as the desktop bar —
+    # last page used in that stage, else its home; no locks).
+    _m_states = []
+    for _n in (1, 2, 3):
+        _ss = _subs[_SUBSTEP_STAGE[_n][0]:_SUBSTEP_STAGE[_n][1]]
+        _m_states.append("done" if all(_d for _i, _e, _m, _d in _ss)
+                         else ("current" if _n == current_stage else "todo"))
+    _m_cur = current_stage or 3
+    _m_segs = "".join(f'<span class="rf-mseg {_st}"></span>' for _st in _m_states)
+    st.markdown(f'<div class="rf-mobile-stagebar"><div class="rf-mseg-row">{_m_segs}</div></div>',
+                unsafe_allow_html=True)
+    if st.button(_mobile_stage_label(_m_cur), key="rf_mstage_toggle", use_container_width=True):
+        st.session_state["rf_mstage_open"] = not st.session_state.get("rf_mstage_open", False)
+        st.rerun()
+    if st.session_state.get("rf_mstage_open"):
+        for _n in (1, 2, 3):
+            if st.button(_labels[_n], key=f"rf_mstage_{_n}", use_container_width=True):
+                _target = st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n])
+                st.session_state["rf_mstage_open"] = False
+                if st.session_state.get("page") != _target:
+                    st.session_state["page"] = _target
+                st.rerun()
+
+
+def _mobile_better_on_computer_note(kind):
+    """Phone-only note (v4.12, Phase 5, script §4): the phone is mainly
+    for view / check / confirm — uploading audio and editing a report
+    still work, but are easier on a computer. Hidden on desktop by CSS
+    (.rf-mobile-note { display: none }). `kind`: "audio" or "report"."""
+    if kind == "audio":
+        _txt = T("On a phone you can look and check — uploading audio is easier on a computer.",
+                 "ဖုန်းမှာ ကြည့်၊ စစ်လို့ရတယ် — အသံတင်တာက ကွန်ပျူတာမှာ ပိုအဆင်ပြေတယ်။")
+    else:
+        _txt = T("On a phone you can look and check — editing a report is easier on a computer.",
+                 "ဖုန်းမှာ ကြည့်၊ စစ်လို့ရတယ် — Report ပြင်တာက ကွန်ပျူတာမှာ ပိုအဆင်ပြေတယ်။")
+    st.markdown(f'<div class="rf-mobile-note">{html.escape(_txt)}</div>', unsafe_allow_html=True)
 
 
 # --- Stage 3 accordion (v4.10, Phase 3 of the 3-stage redesign) ---
@@ -11605,6 +11678,7 @@ elif page == "Fieldworks":
 elif page == "Upload & Transcribe":
     # v3.60 fix F1: page body restored from v3.47 (bda6fc7e); it was dropped in 127000c8.
     st.title(T("Upload & Transcribe", "Upload နဲ့ Transcript လုပ်ခြင်း"))
+    _mobile_better_on_computer_note("audio")
 
     uploaded = st.file_uploader(T("Upload an audio file (mp3 / wav / m4a)", "Audio file တင်ပါ (mp3 / wav / m4a)"), type=["mp3", "wav", "m4a"], key="dc_audio_upload")
     audio_path = None
@@ -11681,6 +11755,7 @@ elif page == "Batch Processing":
     st.title(T("Batch Processing", "Batch လုပ်ဆောင်ခြင်း"))
     st.caption(T("Drive audio files → transcripts, one at a time, automatically. Quota runs out → the batch waits and resumes later. Analysis runs only when every queued transcript is done.",
                  "Drive က audio တွေ → transcript တွေ, တစ်ပွဲချင်း အလိုအလျောက်။ Quota ကုန်ရင် batch ရပ်စောင့်ပြီး နောက်မှ ဆက်လုပ်မယ်။ Queue ထဲက transcript အားလုံး ပြီးမှ analysis လုပ်လို့ရမယ်။"))
+    _mobile_better_on_computer_note("audio")
     _bq = load_batch_queue()
     _bq_items = _bq.get("items", [])
     _bq_incomplete, _bq_missing = batch_queue_status(_bq)
@@ -11815,6 +11890,7 @@ elif page == "Batch Processing":
                      "Batch လုပ်နေတုန်း ဒီ page ကို ဖွင့်ထားပါ — ပိတ်သွားရင် ပြန်ဖွင့်ပြီး Resume နှိပ်ပါ, ပြီးသားတွေ မပျောက်ဘူး။ Quota ကုန်ရင် batch က အလိုအလျောက် ရပ်စောင့်မယ်; စောင့်ချိန် ပြည့်မှ Resume နှိပ်ပါ။"))
 elif page == "Upload & Split":
     st.title(T("Upload & Split", "Upload နဲ့ ခွဲခြင်း"))
+    _mobile_better_on_computer_note("audio")
     st.caption(T("Split a long audio (recorded on a device) into 15-minute chunks → then transcribe with Batch Processing.", "အရှည်ကြီး audio (device နဲ့ record လုပ်ထားတာ) ကို 15 မိနစ် အပိုင်းတွေ ခွဲ → ပြီးမှ Batch Processing နဲ့ transcribe လုပ်."))
     st.info(T("Needs ffmpeg for mp3/m4a. WAV works without it.", "mp3/m4a ဆို ffmpeg လိုတယ်။ WAV ဆို မလိုဘူး။"))
 
@@ -13218,6 +13294,7 @@ elif page == "Reports":
 elif page == "Report Editor":
     st.title("Report Editor")
     st.caption(T("Edit in Google Docs — open the Doc, edit, then press Import back. The original file is untouched.", "Google Docs မှာ ပြင် — Doc ဖွင့်, ပြင်ပြီး, Import back နှိပ်. မူရင်း file ကို မထိဘူး."))
+    _mobile_better_on_computer_note("report")
 
     saved = sorted(ANALYSIS_DIR.glob("*_analysis.txt"), key=lambda f: f.name)
     if not saved:
@@ -13384,5 +13461,8 @@ if PAGE_STAGE.get(page) == 2:
 
 # v4.10 (Phase 3): Stage 3 save-and-next / save-only buttons, sticky at
 # the bottom of every Stage 3 page (script §3(ဃ)).
+# v4.12 (Phase 5): on narrow screens (<=640px) the sticky bar is
+# full-bleed at the bottom (see LEGACY_CSS @media block); the buttons
+# themselves are unchanged.
 if PAGE_STAGE.get(page) == 3:
     _render_s3_nav_buttons()
