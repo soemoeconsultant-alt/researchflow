@@ -64,7 +64,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18"
+APP_VERSION = "4.19"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -8031,6 +8031,30 @@ html, [data-testid="stMain"] { scroll-padding-top: 6rem; }
   /* v4.15: phone-only bottom note under the bottom bar (owner mobile mockup). */
   .rf-mobile-bottom-note { display: block; color: var(--rfd-text2); font-size: var(--rf-small); line-height: 1.7; margin: .4rem 0 .6rem; text-align: center; }
 }
+/* --- v4.16: one green + one gold (owner: old + new were mixed) ------------- */
+/* rf_design paints primary actions medium green (--rfd-ink #14926E) while
+   the v4.15 shell is dark green (--rfd-ink2 #063C31) + gold. Pointing
+   --rfd-ink at --rfd-ink2 unifies every primary button, active tab pill,
+   radio dot, progress bar, focus ring and step-card border to ONE dark
+   green in one place. Dark theme already has ink == ink2, so this is a
+   no-op there. Gold stays the single accent (--rfd-warn). */
+:root { --rfd-ink: var(--rfd-ink2) !important; --rfd-ink-hover: color-mix(in srgb, var(--rfd-ink2) 82%, black) !important; }
+/* Dashboard stat cards: dark-green icon discs, so they read as the new design. */
+.rf-stat-icon { background: var(--rfd-ink2) !important; color: var(--rfd-on-ink) !important; }
+/* Next-step card: same green border + radius as the step cards. */
+[class*="st-key-rf_next_workflow_continue"] { border: 2px solid var(--rfd-ink2) !important; border-radius: 12px !important; }
+/* Segmented controls (View modes, Language): selected segment dark green.
+   Best effort — AppTest cannot verify the visual; owner live check decides. */
+[data-testid="stSegmentedControl"] button[aria-pressed="true"], [data-testid="stSegmentedControl"] button[aria-checked="true"] { background: var(--rfd-ink2) !important; color: var(--rfd-on-ink) !important; }
+[data-testid="stSegmentedControl"] button[aria-pressed="true"] p, [data-testid="stSegmentedControl"] button[aria-checked="true"] p { color: var(--rfd-on-ink) !important; }
+/* Work-area skin: page titles + section headings in the new design's voice.
+   Scoped to stHeading so the Dashboard banner's own h1 is untouched. */
+[data-testid="stHeading"] h1 { color: var(--rfd-text); font-weight: 800; font-size: 1.25rem; line-height: 1.5; }
+[data-testid="stHeading"] h2 { color: var(--rfd-text); font-weight: 700; font-size: 1.1rem; line-height: 1.5; }
+[data-testid="stHeading"] h3 { color: var(--rfd-text); font-weight: 700; font-size: 1rem; line-height: 1.5; }
+/* File uploader + data editor: bordered cards, not default dashed boxes. */
+[data-testid="stFileUploaderDropzone"] { border: 1px dashed var(--rfd-ink2) !important; border-radius: 12px; background: var(--rfd-card); }
+[data-testid="stDataEditor"] { border: 1px solid var(--rfd-line); border-radius: 12px; overflow: hidden; }
 </style>
 """
 # --- v3.24 theme system: centralized config, CSS variables, one UI.
@@ -11169,13 +11193,9 @@ if page == "Dashboard":
     else:
         st.success(T("All 3 stages complete.", "၃ ဆင့်လုံး ပြီးပြီ။"))
 
-    # v4.10 (Phase 3): the FGD Path page is gone — its 5-step workflow is
-    # now Stage 3's accordion. This button goes straight there.
-    if st.button(T("Stage 3 — Analysis + Report: audio to report in 5 steps",
-                  "အဆင့် ၃ — Analysis + Report: အသံကနေ report အထိ ၅ ဆင့်"),
-                 key="dash_stage3", use_container_width=True, type="primary"):
-        st.session_state["page"] = st.session_state.get("stage_last_3", _STAGE_HOME[3])
-        st.rerun()
+    # v4.16: the old FGD-Path banner button is gone — Stage 3 is reached
+    # from the stage cards above and the accordion; no duplicate route,
+    # and its "in 5 steps" wording echoed the dead 5-stage flow.
 
     # number cards (v3.63 dashboard mockup): interviews / transcripts / reports,
     # all real counts from this project's own files — nothing invented.
@@ -11186,26 +11206,9 @@ if page == "Dashboard":
         {"value": len(_reports), "label": T("Reports ready", "Report အဆင်သင့်ဖြစ်မှု"), "icon": "bars"},
     ])
 
-    with st.expander(T("Stages", "အဆင့်များ")):
-        # v3.81: the card IS the button — no "Open stage" pill. Active stage
-        # keeps its cyan border via this <style> (keyed by stage number).
-        st.markdown(
-            '<style>[class*="st-key-home_stage_' + str(_cur_step) + '"] button { border-color: var(--rfd-ink) !important; box-shadow: 0 0 0 1px var(--rfd-ink) !important; }</style>',
-            unsafe_allow_html=True,
-        )
-        _stage_cols = st.columns(3)
-        for _i, (_stage, _col) in enumerate(zip(_stages, _stage_cols)):
-            _label, _desc, _started, _subs = _stage
-            _status_text, _status_class = _stage_badge(_stage)
-            _stage_no = _i + 1
-            _stage_name = _label.split(" · ", 1)[1]
-            with _col:
-                if st.button(
-                    f"{_stage_no:02d} · **{T(_stage_name, _STAGE_MM.get(_stage_name))}**  \n{_status_text.split(' ', 1)[-1]}",
-                    key=f"home_stage_{_stage_no}", use_container_width=True,
-                ):
-                    st.session_state["page"] = _STAGE_HOME[_stage_no]
-                    st.rerun()
+    # v4.16: the "Stages" expander is gone — it duplicated the stage cards
+    # above (same 3 stages, same navigation). No feature removed: the
+    # cards are the only stage navigation on the Dashboard.
 
     # v3.96: hide a project from the app list (NOT a delete — Drive files
     # stay exactly as they are). Two clicks: Hide, then confirm.
@@ -11248,18 +11251,17 @@ if page == "Dashboard":
                 st.rerun()
 
     with st.expander(T("How it works", "ဘယ်လိုအလုပ်လုပ်လဲ။")):
-        st.markdown(T(
-            "**1 · Client Brief** — capture the request → prepare proposal and quotation → record approval  \n"
-            "**2 · Research Design** — build and save the Screener → draft and review the Discussion Guide  \n"
-            "**3 · Fieldwork** — brief the team and collect interviews, surveys and field notes  \n"
-            "**4 · Data Cleansing** — upload, transcribe, merge and quality-check the data  \n"
-            "**5 · Analysis & Reports** — analyze findings → prepare client reports and presentations",
-            "**၁ · Client Brief** — လိုအပ်ချက်မှတ်တမ်းတင် → Proposal/Quotation ပြင်ဆင် → အတည်ပြုချက်မှတ်  \n"
-            "**၂ · Research Design** — Screener ရေးပြီးသိမ်း → Discussion Guide ရေးပြီးစစ်  \n"
-            "**၃ · Fieldwork** — အဖွဲ့ကိုရှင်းပြပြီး interview, survey နဲ့ field note စု  \n"
-            "**၄ · Data Cleansing** — upload, transcript, merge နဲ့ data quality စစ်  \n"
-            "**၅ · Analysis & Reports** — ရလဒ်ခွဲခြမ်း → client report နဲ့ presentation ပြင်ဆင်",
-        ))
+        # v4.16: the 3-stage flow with the 10 sub-steps — the old 5-stage
+        # list is gone. Step names come from substep_status(), the same
+        # source as the stage bar and the accordions, so both languages
+        # always match the UI.
+        _hiw_subs = substep_status()
+        _hiw_lines = []
+        for _n in (1, 2, 3):
+            _lo, _hi = _SUBSTEP_STAGE[_n]
+            _names = " → ".join(f"{_i} {T(_e, _m)}" for _i, _e, _m, _d in _hiw_subs[_lo:_hi])
+            _hiw_lines.append(f"**{_n} · {_ui_stage_display(_n)}** — {_names}")
+        st.markdown("  \n".join(_hiw_lines))
 
     with st.expander(T("Activity & tools", "လုပ်ဆောင်ချက် & tools။"), key="home_tools_box"):
         _activity_tab, _backup_tab, _system_tab = st.tabs([
@@ -11736,17 +11738,25 @@ elif page == "Proposal & Quotation":
 elif page == "Research Design":
     # Stage 2: build and review the Screener first, then the Discussion Guide.
     # Method, sampling and fieldwork plan are agreed in Stage 1.
-    st.title(T("Research Design", "သုတေသန ဒီဇိုင်း"))
+    # v4.16: the old 5-stage name is gone — the heading follows the open
+    # sub-step (2.1 Screener / 2.3 Discussion Guide). The radio value is
+    # already in session state at this point (widget state applies before
+    # the script runs); rd_tab_request covers the navigation run, when the
+    # radio below has not popped it yet. Page id unchanged.
+    _rd_open = st.session_state.get("rd_tab_request", st.session_state.get("rd_tab_radio", 0))
+    _rd_is_dg = (_rd_open == 1)
+    _rd_step = "Discussion Guide" if _rd_is_dg else "Screener"
+    st.title(T(_rd_step, _rd_step))
     _brief = load_brief()
     _design = load_design()
     _has_brief = bool(_brief)
-    # v3.46: workflow gate (display only) — Research Design has not started
+    # v3.46: workflow gate (display only) — Stage 2 has not started
     # until the client approval recorded on the Brief is "Approved".
     # Nothing is blocked or locked; this only says the state plainly.
     if _brief.get("approval") != "Approved":
         st.warning(
-            T("Client approval is pending — Research Design has not started yet. Record the client approval in Proposal & Quotation first.",
-              "Client အတည်ပြုချက် မရသေးဘူး — Research Design မစရသေးဘူး။ အရင် Proposal & Quotation အဆင့်မှာ client အတည်ပြုချက် မှတ်ပါ။")
+            T(f"Client approval is pending — the {_rd_step} has not started yet. Record the client approval in Proposal & Quotation first.",
+              f"Client အတည်ပြုချက် မရသေးဘူး — {_rd_step} မစရသေးဘူး။ အရင် Proposal & Quotation အဆင့်မှာ client အတည်ပြုချက် မှတ်ပါ။")
         )
     else:
         st.caption(T("Client approval recorded — Approved.", "Client အတည်ပြုချက် မှတ်ပြီးပြီ — Approved။"))
