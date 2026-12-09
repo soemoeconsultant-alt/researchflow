@@ -1333,7 +1333,7 @@ def shell_css(mode: str | None = None) -> str:
     mode = "dark" if str(mode or "").lower() == "dark" else "light"
     app_vars = ":root,.stApp{" + "".join(f"--rfd-{k}:{v};" for k, v in _SHELL_APP_VARS[mode].items()) + "}"
     return (_vars_css(mode) + app_vars + _CSS + _SHELL_CSS + _SHELL5_CSS
-            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", "") + globals().get("_SHELL7_CSS", "") + globals().get("_SHELL8_CSS_A1", "") + globals().get("_SHELL8_CSS_A2", "") + globals().get("_SHELL8_CSS_B", ""))
+            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", "") + globals().get("_SHELL7_CSS", "") + globals().get("_SHELL8_CSS_A1", "") + globals().get("_SHELL8_CSS_A2", "") + globals().get("_SHELL8_CSS_B", "") + globals().get("_SHELL9_CSS", ""))
 
 
 def shell_title(project: str, user: str = "", version: str = "", app_name: str = "ResearchFlow Master",
@@ -2399,4 +2399,62 @@ _SHELL8_CSS_B = """
 § [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv.x td.dim{min-width:0}
 § [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv.q td:nth-child(2){min-width:16rem}
 § [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv.q td:nth-child(4){white-space:nowrap}
+""".replace("§", _M)
+
+
+# ============================ office9 · look fixes ============================
+# After the live check of v4.18-office8 (2026-12-09 16:10–16:17). CSS only: no data function, no saved file,
+# no AI call, no new widget, no change to any button's behaviour or label.
+# P1 · Summary pane: its last row ("← Back" / "← Back to Dashboard") was cut on 2.1/2.2/2.3/3.1 in a short window.
+#      Cause: (a) the pane's height had a floor of 15rem, so in a window under ~560px it was pushed behind the
+#      sheet-tab bar; (b) five stacked buttons + three rows need more height than a ~550–600px window leaves.
+#      Fix: no forcing floor; tighter header/rows/buttons; in a short window "Save only" shares a line with
+#      "Next: Stage N" and the two Back links always share one line; if it still cannot fit, the ROWS scroll
+#      inside the pane and the buttons stay whole.
+# P2 · Status bar: the storage + version text now sits next to the left text, far from the host's fixed
+#      "Manage app" button (bottom right), and the bar keeps a wide clear zone there.
+_SHELL9_CSS = """
+/* P1-a · the pane always ends above the two fixed bottom bars (no floor that forces it under them) */
+.st-key-rfo_side{max-height:max(8.5rem,calc(100vh - var(--rfo-chrome-h,14.1rem) - 5.9rem))!important}
+/* P1-b · when height is short the rows give way first (they scroll inside); the buttons keep their size */
+.st-key-rfo_side>[data-testid="stElementContainer"]{flex:0 1000 auto!important;min-height:4.6rem!important;max-height:none!important;overflow-y:auto!important;scrollbar-width:thin}
+.st-key-rfo_side>[data-testid="stLayoutWrapper"]{flex:0 1 auto!important;min-height:2.4rem!important}
+/* P1-c · a little tighter everywhere */
+.rfo-side-h{padding:.24rem .9rem!important;font-size:.88rem!important}
+.rfo-side-b{padding:.15rem .9rem .05rem!important}
+.rfo-sum-row{padding:.14rem 0!important;font-size:.82rem!important;line-height:1.3!important}
+.st-key-rfo_side_btns{padding:.28rem .8rem .3rem!important;gap:.22rem .35rem!important}
+.st-key-rfo_side_btns button{min-height:1.75rem!important;padding:.1rem .5rem!important}
+.st-key-rfo_side_btns button p{font-size:.84rem!important;line-height:1.25!important}
+/* P1-d · the two Back links always fit on one line (also in Burmese) */
+.st-key-rfo_side_btns>.st-key-rfo_prev,.st-key-rfo_side_btns>.st-key-rfo_back{flex:0 1 auto!important;min-width:0!important}
+.st-key-rfo_side_btns>.st-key-rfo_back{flex:1 1 auto!important}
+.st-key-rfo_side_btns>.st-key-rfo_prev button,.st-key-rfo_side_btns>.st-key-rfo_back button{min-height:1.35rem!important;padding:0 .1rem!important;max-width:100%!important}
+.st-key-rfo_side_btns>.st-key-rfo_prev button p,.st-key-rfo_side_btns>.st-key-rfo_back button p{font-size:.78rem!important;white-space:nowrap!important;overflow:hidden;text-overflow:ellipsis}
+/* P1-e · short window (under 640px high, e.g. a laptop at 150% scale): "Save only" and "Next: Stage N" share one line */
+@media (min-width:901px) and (max-height:640px){
+.rfo-sum-row{padding:.08rem 0!important;font-size:.79rem!important}
+.rfo-side-h{padding:.18rem .9rem!important}
+.st-key-rfo_side_btns>[data-testid="stLayoutWrapper"]:has(>[class*="st-key-rf_s2_nav"]),.st-key-rfo_side_btns>[data-testid="stLayoutWrapper"]:has(>[class*="st-key-rf_s3_nav"]),
+.st-key-rfo_side_btns [class*="st-key-rf_s2_nav"],.st-key-rfo_side_btns [class*="st-key-rf_s3_nav"],
+.st-key-rfo_side_btns [class*="st-key-rf_s2_nav"]>[data-testid="stLayoutWrapper"],.st-key-rfo_side_btns [class*="st-key-rf_s3_nav"]>[data-testid="stLayoutWrapper"],
+.st-key-rfo_side_btns [class*="st-key-rf_s2_nav"] [data-testid="stHorizontalBlock"],.st-key-rfo_side_btns [class*="st-key-rf_s3_nav"] [data-testid="stHorizontalBlock"],
+.st-key-rfo_side_btns [class*="st-key-rf_s2_nav"] [data-testid="stColumn"],.st-key-rfo_side_btns [class*="st-key-rf_s3_nav"] [data-testid="stColumn"],
+.st-key-rfo_side_btns [class*="st-key-rf_s2_nav"] [data-testid="stColumn"]>[data-testid="stVerticalBlock"],.st-key-rfo_side_btns [class*="st-key-rf_s3_nav"] [data-testid="stColumn"]>[data-testid="stVerticalBlock"]{display:contents!important}
+.st-key-rfo_side_btns [class*="st-key-rf_s2_next"],.st-key-rfo_side_btns [class*="st-key-rf_s3_next"]{flex:1 1 100%!important;width:100%!important;min-width:0!important}
+.st-key-rfo_side_btns [class*="st-key-rf_s2_save_only"]{flex:0 0 auto!important;width:auto!important;min-width:0!important}
+.st-key-rfo_side_btns [class*="st-key-rf_s3_save_only"]{flex:1 1 100%!important;width:100%!important;min-width:0!important}
+.st-key-rfo_side_btns [class*="st-key-rf_s2_save_only"] button p,.st-key-rfo_side_btns [class*="st-key-rf_s3_save_only"] button p{white-space:nowrap!important}
+.st-key-rfo_side_btns>[class*="st-key-next_stage_"]{flex:1 1 8.5rem!important;width:auto!important;min-width:8.5rem!important}
+.st-key-rfo_side_btns>[class*="st-key-next_stage_"] button{min-height:1.75rem!important;width:100%!important}
+.st-key-rfo_side_btns [class*="st-key-rf_s2_nav"]~[class*="st-key-rfo_next"]{flex:1 1 100%!important}
+}
+@media (max-width:900px){.st-key-rfo_side{max-height:none!important}.st-key-rfo_side>[data-testid="stElementContainer"]{min-height:0!important;overflow:visible!important}}
+/* P2 · status bar: both texts start from the left; nothing reaches the host's "Manage app" button */
+.rfo-status{justify-content:flex-start!important;gap:0!important;padding-right:17rem!important;box-sizing:border-box!important}
+.rfo-status>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.rfo-status>span:first-child{flex:0 1 auto}
+.rfo-status>span:last-child{flex:0 2 auto}
+.rfo-status>span+span{margin-left:1.1rem;padding-left:1.1rem;border-left:1px solid rgba(255,255,255,.35)}
+@media (max-width:640px){.rfo-status{padding-right:9.5rem!important}.rfo-status>span+span{display:none}}
 """.replace("§", _M)
