@@ -64,7 +64,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.19"
+APP_VERSION = "4.20"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -11151,12 +11151,10 @@ if _stage_no == 3:
 if page == "Dashboard":
     # v4.15 (owner mockup): dark green header bar on top of the Dashboard too.
     _render_app_header()
-    rf.render_banner(
-        current_project(),
-        T("From brief to evidence-backed report.",
-          "Brief ကနေ evidence ရှိတဲ့ report အထိ။"),
-        eyebrow=T("Project dashboard", "Project ပင်မစာမျက်နှာ"),
-    )
+    # v4.20 (owner: "ဖြုတ် / မလိုဘူး"): the PROJECT DASHBOARD banner is
+    # gone entirely — it flashed twice on the Dashboard → Stage 1
+    # transition (stale DOM during the rerun) and the owner does not
+    # need it. The header bar above stays; nothing else renders it.
     _projects = st.session_state.get("project_list", ["Default"])
     _transcripts = get_transcript_files()
     _reports = list(REPORTS_DIR.glob("*.pptx")) + list(REPORTS_DIR.glob("*.docx"))
