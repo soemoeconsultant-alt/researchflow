@@ -1333,7 +1333,7 @@ def shell_css(mode: str | None = None) -> str:
     mode = "dark" if str(mode or "").lower() == "dark" else "light"
     app_vars = ":root,.stApp{" + "".join(f"--rfd-{k}:{v};" for k, v in _SHELL_APP_VARS[mode].items()) + "}"
     return (_vars_css(mode) + app_vars + _CSS + _SHELL_CSS + _SHELL5_CSS
-            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", ""))
+            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", "") + globals().get("_SHELL7_CSS", ""))
 
 
 def shell_title(project: str, user: str = "", version: str = "", app_name: str = "ResearchFlow Master",
@@ -1786,3 +1786,93 @@ def fit_columns(widths, labels=None, skip=()):
         except Exception:
             pass
     return out
+
+
+# ============================ office7 ============================
+# Ribbon "Actions": a ribbon tool does not copy any page logic. It only
+# ARMS an action id; in the very next run the page's own button line
+#     if st.button(...) or rfo.act_take("id", <same enabled-condition>):
+# runs its own body, with its own guards and confirms. If the page button
+# is not drawn in that run (a prerequisite is missing), nothing runs and
+# act_end() says so.
+_ACT_KEY = "_rfo_act"
+
+
+def act_arm(act_id) -> None:
+    """Ribbon callback: ask for one page action in the next run."""
+    st.session_state[_ACT_KEY] = str(act_id)
+
+
+def act_begin() -> None:
+    """Call once at the top of every run: the armed id lives for this run only."""
+    st.session_state["_rfo_act_now"] = st.session_state.pop(_ACT_KEY, None)
+    st.session_state["_rfo_act_seen"] = False
+    st.session_state["_rfo_act_blocked"] = False
+
+
+def act_take(act_id, ok=True) -> bool:
+    """True once, in the run right after the ribbon click, at the page's own
+    button. ok = the same condition that enables the page button."""
+    if st.session_state.get("_rfo_act_now") != str(act_id):
+        return False
+    st.session_state["_rfo_act_seen"] = True
+    st.session_state["_rfo_act_now"] = None
+    if not ok:
+        st.session_state["_rfo_act_blocked"] = True
+        return False
+    return True
+
+
+def act_end() -> None:
+    """Call once at the end of the run: tell the user when a ribbon action
+    could not run (never silent)."""
+    pending = st.session_state.get("_rfo_act_now")
+    if st.session_state.get("_rfo_act_blocked") or pending:
+        st.session_state["_rfo_act_now"] = None
+        st.session_state["_rfo_act_blocked"] = False
+        msg = L("This action is not available yet — the page shows what is still missing.",
+                "ဒီလုပ်ဆောင်ချက်ကို အခု မလုပ်နိုင်သေးဘူး — ဘာလိုသေးလဲ စာမျက်နှာမှာ ပြထားတယ်။")
+        try:
+            st.toast(msg, icon=":material/info:")
+        except Exception:
+            st.warning(msg)
+
+
+def shell_ribbon(groups, key: str = "rfo_rib") -> None:
+    """office7: same ribbon; a tool may carry "act": True (an action of the
+    open page) and "ai": True (it spends AI quota — gold icon)."""
+    with st.container(key="rfo_rib", horizontal=True):
+        for gi, g in enumerate(groups):
+            tools = [t for t in (g.get("tools") or []) if t.get("on_click")]
+            if not tools:
+                continue
+            with st.container(key=f"rfo_rg_{gi}"):
+                with st.container(key=f"rfo_rgt_{gi}", horizontal=True):
+                    for t in tools:
+                        if t.get("act"):
+                            pre = "rfo_rtai_" if t.get("ai") else "rfo_rtac_"
+                        else:
+                            pre = ("rfo_rton_" if t.get("on") else "rfo_rtgo_" if t.get("go")
+                                   else "rfo_rtdn_" if t.get("done") else "rfo_rt_")
+                        st.button(str(t["label"]), key=pre + _key(t["id"]), icon=t.get("icon") or None,
+                                  on_click=t["on_click"], args=tuple(t.get("args") or ()),
+                                  help=t.get("help") or None)
+                st.markdown('<div class="rfo-gl">' + _esc(g.get("label", "")) + "</div>", unsafe_allow_html=True)
+
+
+_SHELL7_CSS = """
+/* office7 · ribbon action tools (blue icon; AI = gold) + compact ribbon so two more groups fit at 1280px */
+.st-key-rfo_rib [class*="st-key-rfo_rtac_"] button [data-testid="stIconMaterial"]{color:var(--rfo-kpi-blue,#2563a8)!important}
+.st-key-rfo_rib [class*="st-key-rfo_rtai_"] button [data-testid="stIconMaterial"]{color:var(--rfo-kpi-gold,#d4af37)!important}
+.st-key-rfo_rib{overflow-x:auto!important;overflow-y:hidden!important;flex-wrap:nowrap!important}
+.st-key-rfo_rib [class*="st-key-rfo_rg_"]{padding:0 .3rem .25rem!important;flex:0 1 auto!important}
+.st-key-rfo_rib button{min-width:3.9rem!important;max-width:6.4rem!important;padding:.3rem .25rem!important}
+.st-key-rfo_rib button p{max-width:5.9rem}
+/* office7 · "← Back" in the pane is a quiet link, like "Back to Dashboard" */
+.st-key-rfo_side_btns .st-key-rfo_prev button{border:0!important;background:transparent!important;min-height:0!important;padding:.1rem!important}
+.st-key-rfo_side_btns .st-key-rfo_prev button p{color:var(--rfo-muted)!important;font-weight:400!important;text-decoration:underline;font-size:.84rem}
+"""
+_SHELL7_CSS += """
+/* office7 · a long (renamed) sub-step name never makes the ribbon taller: two lines, then … */
+.st-key-rfo_rib button p{display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden!important}
+"""

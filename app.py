@@ -71,12 +71,13 @@ st.set_page_config(
 # office6: one (usually empty) style element; after a page change it hides the previous page's leftovers
 try:
     rfo.nav_veil()
+    rfo.act_begin()  # office7: a ribbon action lives for one run only
 except Exception:
     pass
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.12-office6b"
+APP_VERSION = "4.18-office7"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -489,7 +490,9 @@ def refresh_project_dirs(project):
 
 
 def _drive_root_id():
-    """The ResearchFlow root folder id (pinned DRIVE_ROOT_ID, else lookup)."""
+    """The Office version's own root folder ("ResearchFlow Office" in the
+    signed-in Drive's My Drive; created on first use). DRIVE_ROOT_ID is empty
+    on purpose, so the main app's folder is never opened from here."""
     if DRIVE_ROOT_ID:
         try:
             info = _drive_service().files().get(fileId=DRIVE_ROOT_ID, fields="id,mimeType").execute()
@@ -8162,6 +8165,16 @@ def _clear_project_editor_state():
         st.session_state.pop(_k, None)
     for _k in [k for k in list(st.session_state.keys()) if k.startswith("q_editor_v")]:
         st.session_state.pop(_k, None)
+    # v4.13: customization state is per-project — never show another
+    # project's layout, view-mode widget value, open custom step, or
+    # pending delete/reset confirm after a switch. The cache itself is
+    # keyed by project name, but the widget keys below are not.
+    for _k in [k for k in list(st.session_state.keys())
+               if k.startswith(("uic_", "ui_view_mode_seg", "ui_del_",
+                                "ui_custom_reset_ask", "rf_customize",
+                                "s2_open_custom", "s3_open_custom"))
+               or k == "_ui_custom_cache"]:
+        st.session_state.pop(_k, None)
 
 
 # Project selector: list once per session (Drive call), refresh after creating one.
@@ -8370,6 +8383,566 @@ assert all(PAGE_STAGE[p] == _n for _n, _secs in _STAGE_SECTIONS.items()
            for _sec in _secs for p, _a, _b in _sec[2])
 
 
+# --- Per-project customization (v4.13, Phase 6 of the 3-stage redesign) ---
+# The guided flow felt constraining, so each project can now change how its
+# steps LOOK — reorder, rename, hide/show sub-steps, add its own note steps,
+# rename stages, and switch between three view modes — without touching
+# the work itself. TRUTHFULNESS (decided for this phase, not negotiable):
+#   (a) the "X of 10" % and the stage-bar counts ALWAYS come from the 10
+#       real sub-steps (substep_status(), script §6) — hiding, reordering,
+#       renaming, or adding custom steps never changes the count, so the %
+#       never lies; custom steps do NOT count in the 10;
+#   (b) hiding only hides from view — a hidden sub-step's pages stay
+#       directly reachable (sidebar, stage bar, direct navigation), no locks;
+#   (c) renaming changes display names ONLY — page ids, stage numbers and
+#       sub-step ids never change;
+#   (d) deleting a custom sub-step deletes only its own notes entry in
+#       ui_custom.json — never project data;
+#   (e) a project with NO customization file behaves exactly as v4.12
+#       (standard order/names, everything shown, guided view);
+#   (f) a corrupt customization file falls back to the default layout with
+#       no error banner — it is display prefs only, regenerable, and the
+#       next save overwrites it with clean data (the damaged-file guard is
+#       for research data, not for prefs).
+# Storage: notes/ui_custom.json, written by store_write_text so it is
+# uploaded to the project's Drive notes folder and pulled back by
+# sync_from_drive — it survives a redeploy/reboot, like codebook.json.
+# Never writes into any existing data file; saved-data formats unchanged.
+_UI_CUSTOM_FILE = "ui_custom.json"
+_UI_CUSTOM_VIEW_MODES = ("guided", "all", "board")
+_UI_CUSTOM_MAX_NAME = 120
+_UI_CUSTOM_MAX_NOTES = 20000
+_UI_CUSTOM_MAX_CUSTOM = 20
+_UI_CUSTOM_SUBSTEP_IDS = {
+    _sec[0].split(" ", 1)[0]
+    for _secs in _STAGE_SECTIONS.values() for _sec in _secs
+}
+_UI_CUSTOM_SUBSTEP_STAGE = {
+    _sec[0].split(" ", 1)[0]: _n
+    for _n, _secs in _STAGE_SECTIONS.items() for _sec in _secs
+}
+
+
+def _ui_custom_default():
+    """Standard layout: canonical order, no renames, nothing hidden,
+    guided view — exactly what v4.12 shows."""
+    return {"version": 1, "view_mode": "guided",
+            "stage_names": {}, "substep_names": {},
+            "order": {str(_n): [_sec[0].split(" ", 1)[0] for _sec in _secs]
+                      for _n, _secs in _STAGE_SECTIONS.items()},
+            "hidden": [], "custom": []}
+
+
+def _ui_custom_clean(data):
+    """Cleaned copy of a customization dict, or None when it is not a
+    dict at all. Unknown ids are dropped, missing real sub-steps are
+    appended in canonical order, and every field is clamped — so a
+    hand-edited or half-written file can never break the layout."""
+    if not isinstance(data, dict):
+        return None
+    _out = _ui_custom_default()
+    _mode = data.get("view_mode")
+    if _mode in _UI_CUSTOM_VIEW_MODES:
+        _out["view_mode"] = _mode
+    _sn = data.get("stage_names")
+    if isinstance(_sn, dict):
+        for _k, _v in _sn.items():
+            if str(_k) in ("1", "2", "3") and isinstance(_v, str) and _v.strip():
+                _out["stage_names"][str(_k)] = _v.strip()[:_UI_CUSTOM_MAX_NAME]
+    _ssn = data.get("substep_names")
+    if isinstance(_ssn, dict):
+        for _k, _v in _ssn.items():
+            if str(_k) in _UI_CUSTOM_SUBSTEP_IDS and isinstance(_v, str) and _v.strip():
+                _out["substep_names"][str(_k)] = _v.strip()[:_UI_CUSTOM_MAX_NAME]
+    _customs = []
+    _raw_custom = data.get("custom")
+    if isinstance(_raw_custom, list):
+        _seen_ids = set()
+        for _c in _raw_custom[:_UI_CUSTOM_MAX_CUSTOM]:
+            if not isinstance(_c, dict):
+                continue
+            _cid = str(_c.get("id") or "")
+            _stage = _c.get("stage")
+            if isinstance(_stage, str) and _stage.isdigit():
+                _stage = int(_stage)
+            _name = str(_c.get("name") or "").strip()
+            if (not re.fullmatch(r"c\d+", _cid) or _cid in _seen_ids
+                    or _stage not in (1, 2, 3) or not _name):
+                continue
+            _seen_ids.add(_cid)
+            _customs.append({"id": _cid, "stage": _stage,
+                             "name": _name[:_UI_CUSTOM_MAX_NAME],
+                             "notes": str(_c.get("notes") or "")[:_UI_CUSTOM_MAX_NOTES]})
+    _out["custom"] = _customs
+    _custom_ids = {_c["id"] for _c in _customs}
+    _hidden = data.get("hidden")
+    if isinstance(_hidden, list):
+        for _h in _hidden:
+            if str(_h) in _UI_CUSTOM_SUBSTEP_IDS or str(_h) in _custom_ids:
+                if str(_h) not in _out["hidden"]:
+                    _out["hidden"].append(str(_h))
+    _raw_order = data.get("order") if isinstance(data.get("order"), dict) else {}
+    for _n in (1, 2, 3):
+        _kept = []
+        _ord_n = _raw_order.get(str(_n))
+        if not isinstance(_ord_n, list):
+            _ord_n = []
+        for _rid in _ord_n:
+            _rid = str(_rid)
+            if ((_rid in _UI_CUSTOM_SUBSTEP_IDS
+                 and _UI_CUSTOM_SUBSTEP_STAGE[_rid] == _n)
+                    or any(_c["id"] == _rid and _c["stage"] == _n for _c in _customs)):
+                if _rid not in _kept:
+                    _kept.append(_rid)
+        for _sec in _STAGE_SECTIONS[_n]:
+            _sid = _sec[0].split(" ", 1)[0]
+            if _sid not in _kept:
+                _kept.append(_sid)
+        for _c in _customs:
+            if _c["stage"] == _n and _c["id"] not in _kept:
+                _kept.append(_c["id"])
+        _out["order"][str(_n)] = _kept
+    return _out
+
+
+def _ui_custom_path():
+    return _safe_storage_path("notes", _UI_CUSTOM_FILE)
+
+
+def load_ui_custom():
+    """This project's customization: local file first; if it is missing
+    and Drive is on, try the Drive copy (so it survives a redeploy).
+    Missing or corrupt -> the default layout (exactly v4.12). Cached
+    per project in session state; the cache key is the project name, so
+    switching projects never shows another project's layout."""
+    _proj = current_project()
+    _cached = st.session_state.get("_ui_custom_cache")
+    if (isinstance(_cached, dict) and _cached.get("project") == _proj
+            and isinstance(_cached.get("data"), dict)):
+        return _cached["data"]
+    _data = None
+    try:
+        _data = _ui_custom_clean(json.loads(_ui_custom_path().read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        pass
+    except Exception:
+        _data = None
+    if _data is None and drive_available():
+        try:
+            _found = _drive_find_file("notes", _UI_CUSTOM_FILE)
+            if _found:
+                _tmp = _ui_custom_path().with_name(f".{_UI_CUSTOM_FILE}.dl")
+                drive_download(_found["id"], _tmp)
+                _data = _ui_custom_clean(json.loads(_tmp.read_text(encoding="utf-8")))
+                _tmp.unlink()
+                if _data is not None:
+                    _atomic_write_text(_ui_custom_path(),
+                                       json.dumps(_data, ensure_ascii=False, indent=1))
+        except Exception:
+            _data = None
+    if _data is None:
+        _data = _ui_custom_default()
+    st.session_state["_ui_custom_cache"] = {"project": _proj, "data": _data}
+    return _data
+
+
+def save_ui_custom(data):
+    """Save customization locally AND to Drive (project notes folder) via
+    store_write_text. A failed Drive upload goes into the app's retry
+    queue; the local file is the working copy either way. Never touches
+    transcripts, audio, or any other project data."""
+    _cleaned = _ui_custom_clean(data)
+    if _cleaned is None:
+        raise ValueError("Invalid customization data")
+    st.session_state["_ui_custom_cache"] = {"project": current_project(), "data": _cleaned}
+    return store_write_text("notes", _UI_CUSTOM_FILE,
+                            json.dumps(_cleaned, ensure_ascii=False, indent=1))
+
+
+def _ui_custom():
+    return load_ui_custom()
+
+
+def _ui_stage_display(n, short=False):
+    """Display name of stage n: the rename override when set (same text
+    in EN and MM — the user typed it), else the standard name. `short`
+    is the sidebar / stage-bar form; the long form is the page header."""
+    _ov = (_ui_custom().get("stage_names") or {}).get(str(n))
+    if _ov:
+        return _ov
+    if short:
+        return T(_STAGE_SHORT[n], _STAGE_SHORT_MM[n])
+    return T(_STAGE_NAME_EN[n], _STAGE_MM.get(_STAGE_NAME_EN[n]))
+
+
+def _ui_stage_label(n, default_en):
+    """Stage label for stage_status() ('1 · Brief'): the rename override
+    when set, else the standard translated label. The % behind it never
+    changes — this is display only."""
+    _ov = (_ui_custom().get("stage_names") or {}).get(str(n))
+    if _ov:
+        return f"{n} · {_ov}"
+    return _sl(f"{n} · {default_en}")
+
+
+def _ui_apply_order(custom, stage_no):
+    """Display rows for one stage, in the saved order: real sub-steps
+    (with rename overrides applied, hidden flag kept) plus this stage's
+    custom steps. Rows missing from the saved order are appended in
+    canonical order, so a stale order can never lose a step. Pure given
+    (custom, stage_no) — no file or session reads, so it is unit-testable."""
+    _secs = _STAGE_SECTIONS.get(stage_no, [])
+    _canon = {}
+    for _ci, (_sec_en, _sec_mm, _pages) in enumerate(_secs):
+        _sid = _sec_en.split(" ", 1)[0]
+        _num, _name = _sec_en.split(" ", 1)
+        _mm_name = _sec_mm.split(" ", 1)[1] if " " in _sec_mm else _sec_mm
+        _ov = (custom.get("substep_names") or {}).get(_sid)
+        _canon[_sid] = {"id": _sid, "num": _num,
+                        "name_en": _ov or _name, "name_mm": _ov or _mm_name,
+                        "pages": [p for p, _a, _b in _pages],
+                        "custom": False, "hidden": _sid in (custom.get("hidden") or []),
+                        "canon": _ci, "notes": ""}
+    _customs = {}
+    for _c in (custom.get("custom") or []):
+        if _c.get("stage") == stage_no:
+            _customs[_c["id"]] = {"id": _c["id"], "num": "",
+                                  "name_en": _c["name"], "name_mm": _c["name"],
+                                  "pages": [], "custom": True,
+                                  "hidden": _c["id"] in (custom.get("hidden") or []),
+                                  "canon": None, "notes": _c.get("notes") or ""}
+    _order = (custom.get("order") or {}).get(str(stage_no)) or []
+    _rows, _seen = [], set()
+    for _rid in _order:
+        _row = _canon.get(_rid) or _customs.get(_rid)
+        if _row is not None and _rid not in _seen:
+            _rows.append(_row)
+            _seen.add(_rid)
+    for _sid in _canon:
+        if _sid not in _seen:
+            _rows.append(_canon[_sid])
+            _seen.add(_sid)
+    for _cid in _customs:
+        if _cid not in _seen:
+            _rows.append(_customs[_cid])
+            _seen.add(_cid)
+    return _rows
+
+
+def _ui_display_rows(stage_no):
+    return _ui_apply_order(_ui_custom(), stage_no)
+
+
+_UI_CUSTOM_OFFICE_VIEW_MODES = False  # office-merge: accordion view modes not used
+
+
+def _ui_view_mode():
+    if not _UI_CUSTOM_OFFICE_VIEW_MODES:
+        return "guided"
+    _m = _ui_custom().get("view_mode") or "guided"
+    return _m if _m in _UI_CUSTOM_VIEW_MODES else "guided"
+
+
+def _ui_view_mode_changed():
+    """Segmented-control callback: persist the picked view mode for this
+    project. Switching modes never loses work — it only changes how the
+    steps are shown."""
+    _v = st.session_state.get("ui_view_mode_seg")
+    if _v in _UI_CUSTOM_VIEW_MODES:
+        _c = _ui_custom()
+        _c["view_mode"] = _v
+        save_ui_custom(_c)
+
+
+def _ui_next_visible(stage_no, canon_i):
+    """Canonical index of the next VISIBLE real sub-step after canon_i in
+    display order, or None when canon_i is the last visible one. Custom
+    steps are notes, not steps — the guided next-button skips them.
+    A canon_i that is hidden (or -1) yields the first visible step."""
+    _vis = [r["canon"] for r in _ui_display_rows(stage_no)
+            if not r["custom"] and not r["hidden"]]
+    if canon_i not in _vis:
+        return _vis[0] if _vis else None
+    _pos = _vis.index(canon_i)
+    return _vis[_pos + 1] if _pos + 1 < len(_vis) else None
+
+
+def _ui_prev_visible(stage_no, canon_i):
+    """Mirror of _ui_next_visible (v4.15, Back button): canonical index
+    of the previous VISIBLE real sub-step before canon_i, or None when
+    canon_i is the first visible one. A canon_i that is hidden yields
+    the last visible step."""
+    _vis = [r["canon"] for r in _ui_display_rows(stage_no)
+            if not r["custom"] and not r["hidden"]]
+    if canon_i not in _vis:
+        return _vis[-1] if _vis else None
+    _pos = _vis.index(canon_i)
+    return _vis[_pos - 1] if _pos > 0 else None
+
+
+def _ui_last_visible(stage_no):
+    """Canonical index of the last VISIBLE real sub-step in display
+    order, or None when the stage has none visible (v4.15, Back button)."""
+    _vis = [r["canon"] for r in _ui_display_rows(stage_no)
+            if not r["custom"] and not r["hidden"]]
+    return _vis[-1] if _vis else None
+
+
+# --- Customization mutators: load, change one thing, save. ---
+def _ui_move(stage_no, rid, delta):
+    _c = _ui_custom()
+    _order = list((_c.get("order") or {}).get(str(stage_no)) or [])
+    if rid not in _order:
+        return False
+    _i = _order.index(rid)
+    _j = _i + delta
+    if _j < 0 or _j >= len(_order):
+        return False
+    _order[_i], _order[_j] = _order[_j], _order[_i]
+    _c.setdefault("order", {})[str(stage_no)] = _order
+    save_ui_custom(_c)
+    return True
+
+
+def _ui_rename_substep(rid, name):
+    if rid not in _UI_CUSTOM_SUBSTEP_IDS:
+        return False
+    _c = _ui_custom()
+    _name = str(name or "").strip()
+    if _name:
+        _c.setdefault("substep_names", {})[rid] = _name[:_UI_CUSTOM_MAX_NAME]
+    else:
+        _c.get("substep_names", {}).pop(rid, None)
+    save_ui_custom(_c)
+    return True
+
+
+def _ui_rename_stage(n, name):
+    _c = _ui_custom()
+    _name = str(name or "").strip()
+    if _name:
+        _c.setdefault("stage_names", {})[str(n)] = _name[:_UI_CUSTOM_MAX_NAME]
+    else:
+        _c.get("stage_names", {}).pop(str(n), None)
+    save_ui_custom(_c)
+    return True
+
+
+def _ui_toggle_hidden(rid):
+    _c = _ui_custom()
+    _hidden = list(_c.get("hidden") or [])
+    if rid in _hidden:
+        _hidden.remove(rid)
+    else:
+        _hidden.append(rid)
+    _c["hidden"] = _hidden
+    save_ui_custom(_c)
+    return rid not in _hidden
+
+
+def _ui_add_custom(stage_no, name):
+    _c = _ui_custom()
+    _name = str(name or "").strip()
+    if not _name or len(_c.get("custom") or []) >= _UI_CUSTOM_MAX_CUSTOM:
+        return None
+    _nums = [int(_cc["id"][1:]) for _cc in _c["custom"]
+             if re.fullmatch(r"c\d+", str(_cc.get("id") or ""))]
+    _cid = f"c{(max(_nums) + 1) if _nums else 1}"
+    _c.setdefault("custom", []).append({"id": _cid, "stage": stage_no,
+                                        "name": _name[:_UI_CUSTOM_MAX_NAME], "notes": ""})
+    _c.setdefault("order", {}).setdefault(str(stage_no), []).append(_cid)
+    save_ui_custom(_c)
+    return _cid
+
+
+def _ui_delete_custom(cid):
+    """Delete a custom step: only its own entry (name + notes) in
+    ui_custom.json goes — project data is never touched."""
+    _c = _ui_custom()
+    _c["custom"] = [_cc for _cc in (_c.get("custom") or []) if _cc.get("id") != cid]
+    for _n in ("1", "2", "3"):
+        _c.setdefault("order", {}).setdefault(_n, [])
+        if cid in _c["order"][_n]:
+            _c["order"][_n].remove(cid)
+    if cid in (_c.get("hidden") or []):
+        _c["hidden"].remove(cid)
+    save_ui_custom(_c)
+    return True
+
+
+def _ui_reset():
+    """Back to the standard layout: canonical order, standard names,
+    everything shown, custom steps (and their notes) removed. Project
+    data is never touched."""
+    save_ui_custom(_ui_custom_default())
+
+
+def _render_ui_custom_notes(row, prefix):
+    """Notes editor for one custom sub-step. Labelled plainly: this is
+    the user's own notes/tasks — not a research page, and nothing here
+    counts toward progress."""
+    _cid = row["id"]
+    st.caption(T("Your own notes — a place for your own notes and tasks. Not a research page; nothing here counts toward progress.",
+                 "ကိုယ့်မှတ်စု — ကိုယ့်မှတ်စု / လုပ်စရာတွေ ထားတဲ့နေရာ။ သုတေသန စာမျက်နှာ မဟုတ်ဘူး — တိုးတက်မှု ရာခိုင်နှုန်းမှာ ဘာမှ မပါဘူး။"))
+    _key = f"{prefix}_notes_{_cid}"
+    st.text_area(T("Notes", "မှတ်စု"), value=row["notes"], key=_key, height=150)
+    if st.button(T("Save notes", "မှတ်စု သိမ်းမယ်"), key=f"{prefix}_notes_save_{_cid}"):
+        _c = _ui_custom()
+        for _cc in _c.get("custom") or []:
+            if _cc.get("id") == _cid:
+                _cc["notes"] = str(st.session_state.get(_key) or "")[:_UI_CUSTOM_MAX_NOTES]
+        save_ui_custom(_c)
+        _flash(T("Notes saved.", "မှတ်စု သိမ်းပြီးပြီ။"))
+        st.rerun()
+
+
+def _render_ui_row_controls(stage_no, row, prefix):
+    """Move ↑↓ / rename / hide-show for one display row (and delete for a
+    custom row). Shown only while Customize is on. Display only: renaming
+    never changes a page id, hiding never changes the X-of-10 count."""
+    _rid = row["id"]
+    _c1, _c2, _c3 = st.columns(3)
+    with _c1:
+        if st.button("↑", key=f"{prefix}_mvup_{_rid}", use_container_width=True):
+            _ui_move(stage_no, _rid, -1)
+            st.rerun()
+    with _c2:
+        if st.button("↓", key=f"{prefix}_mvdn_{_rid}", use_container_width=True):
+            _ui_move(stage_no, _rid, 1)
+            st.rerun()
+    with _c3:
+        if st.button(T("Show", "ပြမယ်") if row["hidden"] else T("Hide", "ဖျောက်မယ်"),
+                     key=f"{prefix}_hide_{_rid}", use_container_width=True):
+            _ui_toggle_hidden(_rid)
+            st.rerun()
+    _rc1, _rc2 = st.columns([4, 1])
+    with _rc1:
+        st.text_input(T("Name", "နာမည်"), value=T(row["name_en"], row["name_mm"]),
+                      key=f"{prefix}_rename_{_rid}", label_visibility="collapsed")
+    with _rc2:
+        if st.button("✓", key=f"{prefix}_rename_go_{_rid}", use_container_width=True):
+            _v = str(st.session_state.get(f"{prefix}_rename_{_rid}") or "").strip()
+            if row["custom"]:
+                if _v:
+                    _c = _ui_custom()
+                    for _cc in _c.get("custom") or []:
+                        if _cc.get("id") == _rid:
+                            _cc["name"] = _v[:_UI_CUSTOM_MAX_NAME]
+                    save_ui_custom(_c)
+            else:
+                _ui_rename_substep(_rid, _v)
+            st.rerun()
+    if row["custom"]:
+        if st.session_state.get(f"uic_del_{_rid}"):
+            st.warning(T("Delete this note? Only its own notes are deleted — project data is never touched.",
+                         "ဒီမှတ်စု ဖျက်မလား — သူ့မှတ်စုပဲ ပျက်မယ်၊ project data ဘာမှ မထိဘူး။"))
+            _dc1, _dc2 = st.columns(2)
+            if _dc1.button(T("Yes, delete", "သေချာ ဖျက်မယ်"), key=f"{prefix}_del_yes_{_rid}", type="primary"):
+                _ui_delete_custom(_rid)
+                st.session_state.pop(f"uic_del_{_rid}", None)
+                st.session_state.pop("s2_open_custom", None)
+                st.session_state.pop("s3_open_custom", None)
+                st.rerun()
+            if _dc2.button(T("Cancel", "မဖျက်တော့ဘူး"), key=f"{prefix}_del_no_{_rid}"):
+                st.session_state.pop(f"uic_del_{_rid}", None)
+                st.rerun()
+        elif st.button(T("Delete this note", "ဒီမှတ်စု ဖျက်မယ်"), key=f"{prefix}_del_{_rid}"):
+            st.session_state[f"uic_del_{_rid}"] = True
+            st.rerun()
+
+
+def _render_customize_bar(stage_no):
+    """'✎ Customize' toggle + view-mode switcher. Always visible, on the
+    Dashboard (stage_no None) and on every stage page; the editing
+    controls below appear only while Customize is on. The view mode is
+    per-project and persisted; the Customize toggle itself is session-only
+    (an editing mode, not a project setting)."""
+    _customizing = bool(st.session_state.get("rf_customize"))
+    _tc1, _tc2 = st.columns([1, 2])
+    with _tc1:
+        if st.button(T("✎ Customize", "✎ စိတ်ကြိုက် ပြင်မယ်") if not _customizing
+                     else T("✓ Done", "✓ ပြီးပြီ"),
+                     key=f"uic_toggle_{stage_no or 'dash'}", use_container_width=True):
+            st.session_state["rf_customize"] = not _customizing
+            st.rerun()
+    if _UI_CUSTOM_OFFICE_VIEW_MODES:
+        with _tc2:
+            st.segmented_control(
+                T("View", "ပုံစံ"),
+                options=list(_UI_CUSTOM_VIEW_MODES), selection_mode="single",
+                format_func=lambda _v: {"guided": T("One at a time", "တစ်ဆင့်ချင်း"),
+                                        "all": T("All open", "အကုန်ဖွင့်"),
+                                        "board": T("Board", "Board")}[_v],
+                default=_ui_view_mode(), key="ui_view_mode_seg",
+                on_change=_ui_view_mode_changed)
+    if not _customizing:
+        return
+    st.caption(T("Custom layout for this project only. Order, names and hiding change how the steps look — never the work, the pages, or the progress count.",
+                 "ဒီ project အတွက်ပဲ စိတ်ကြိုက် ပြင်တာပါ။ အစဉ်၊ နာမည်၊ ဖျောက်တာတွေက အဆင့်တွေ ပြပုံပဲ ပြောင်းတယ် — အလုပ်၊ စာမျက်နှာ၊ တိုးတက်မှု ရာခိုင်နှုန်းကို ဘာမှ မထိဘူး။"))
+    _stages = (1, 2, 3) if stage_no is None else (stage_no,)
+    for _n in _stages:
+        _sc1, _sc2 = st.columns([4, 1])
+        with _sc1:
+            st.text_input(T(f"Stage {_n} name", f"အဆင့် {_n} နာမည်"),
+                          value=_ui_stage_display(_n),
+                          key=f"uic_stage_{stage_no or 'dash'}_{_n}")
+        with _sc2:
+            if st.button("✓", key=f"uic_stage_go_{stage_no or 'dash'}_{_n}", use_container_width=True):
+                _ui_rename_stage(_n, st.session_state.get(f"uic_stage_{stage_no or 'dash'}_{_n}"))
+                st.rerun()
+    _add_stage = stage_no
+    if stage_no is None:
+        _add_stage = int(st.selectbox(T("Add to stage", "ဘယ်အဆင့်မှာ ထည့်မလဲ"),
+                                      options=[1, 2, 3],
+                                      format_func=lambda _n: f"{_n} · {_ui_stage_display(_n)}",
+                                      key="uic_add_stage"))
+    _ac1, _ac2 = st.columns([4, 1])
+    with _ac1:
+        st.text_input(T("New step name", "အဆင့်သစ် နာမည်"), value="",
+                      key=f"uic_add_name_{stage_no or 'dash'}", label_visibility="collapsed",
+                      placeholder=T("e.g. My checklist", "ဥပမာ — ကိုယ့် checklist"))
+    with _ac2:
+        if st.button(T("Add", "ထည့်မယ်"), key=f"uic_add_go_{stage_no or 'dash'}", use_container_width=True):
+            _nm = str(st.session_state.get(f"uic_add_name_{stage_no or 'dash'}") or "").strip()
+            if _nm and _ui_add_custom(_add_stage, _nm):
+                _flash(T("Step added — it is your own notes space; it never counts toward progress.",
+                         "အဆင့်သစ် ထည့်ပြီးပြီ — ကိုယ့်မှတ်စု ထားတဲ့နေရာပါ၊ တိုးတက်မှု ရာခိုင်နှုန်းမှာ ဘာမှ မပါဘူး။"))
+            elif not _nm:
+                _flash(T("Type a name first.", "နာမည် အရင် ရိုက်ပါ။"), kind="warning")
+            st.rerun()
+    if st.session_state.get("ui_custom_reset_ask"):
+        st.warning(T("Reset to the standard layout? Your custom order, names, hidden steps and custom notes are removed. Project data is never touched.",
+                     "ပုံမှန် ပုံစံကို ပြန်ထားမလား — စိတ်ကြိုက် အစဉ်၊ နာမည်၊ ဖျောက်ထားတာနဲ့ ကိုယ့်မှတ်စုတွေ ပျက်မယ်။ Project data ဘာမှ မထိဘူး။"))
+        _rc1, _rc2 = st.columns(2)
+        if _rc1.button(T("Yes, reset", "သေချာ ပြန်ထားမယ်"), key="uic_reset_yes", type="primary"):
+            _ui_reset()
+            st.session_state.pop("ui_custom_reset_ask", None)
+            st.session_state.pop("rf_customize", None)
+            _flash(T("Standard layout restored.", "ပုံမှန် ပုံစံအတိုင်း ပြန်ဖြစ်ပြီ။"))
+            st.rerun()
+        if _rc2.button(T("Cancel", "မလုပ်တော့ဘူး"), key="uic_reset_no"):
+            st.session_state.pop("ui_custom_reset_ask", None)
+            st.rerun()
+    elif st.button(T("Reset to default", "ပုံမှန်အတိုင်း ပြန်ထားမယ်"), key="uic_reset"):
+        st.session_state["ui_custom_reset_ask"] = True
+        st.rerun()
+
+
+def _render_ui_custom_row_list(stage_no, prefix):
+    """Compact list of one stage's rows with their controls — used on the
+    Dashboard (all 3 stages) and on Stage 1 pages (no accordion there).
+    Stages 2/3 show the same controls inside their accordion rows."""
+    for _row in _ui_display_rows(stage_no):
+        _nm = T(_row["name_en"], _row["name_mm"])
+        _tag = T(" · hidden", " · ဖျောက်ထားတယ်") if _row["hidden"] else ""
+        _tag += T(" · your notes", " · ကိုယ့်မှတ်စု") if _row["custom"] else ""
+        st.markdown(f"**{(_row['num'] + ' · ') if _row['num'] else ''}{_nm}**{_tag}")
+        _render_ui_row_controls(stage_no, _row, f"{prefix}_{stage_no}")
+        if _row["custom"]:
+            _render_ui_custom_notes(_row, f"{prefix}_{stage_no}")
+        st.divider()
+
+
 def _section_index(stage_no, page_id):
     for _i, _sec in enumerate(_STAGE_SECTIONS.get(stage_no, [])):
         if any(p == page_id for p, _a, _b in _sec[2]):
@@ -8450,7 +9023,7 @@ def _rfo_toggle_theme():
 
 with _rfo_chrome:
     st.session_state["page"] = rfo.render_top_nav(
-        [{"label": T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]), "pages": _rf_stage_pages(_n)} for _n in range(1, 4)],
+        [{"label": _ui_stage_display(_n, short=True), "pages": _rf_stage_pages(_n)} for _n in range(1, 4)],
         st.session_state["page"],
         top_items=[("Dashboard", page_label("Dashboard"))],
         bottom_items=[("New Project", T("New project", "Project အသစ်")),
@@ -8773,6 +9346,175 @@ _CODEBOOK_DEFAULT_RATINGS = [
 ]
 
 
+# --- Coded quotes (office-merge; per project, notes/coded_quotes.json) ---
+# Which codebook codes the researcher attached to which quote. Only rows
+# that carry a code, a rating or a note are saved. Each row keeps a copy of
+# the quote text + source, so a re-run analysis never silently drops coding:
+# a row whose quote is no longer in the saved analysis files stays in the
+# file and is counted as "orphan" for the researcher to see.
+CODED_QUOTES_FILE = "coded_quotes.json"
+_CODED_QUOTES_MAX_CODES = 3
+
+
+def _coded_quotes_path():
+    return _safe_storage_path("notes", CODED_QUOTES_FILE)
+
+
+def _coded_quotes_clean(data):
+    """Validated copy, or None when the data is not a coded-quotes file."""
+    if not isinstance(data, dict) or not isinstance(data.get("quotes"), list):
+        return None
+    _out, _seen = [], set()
+    for _q in data["quotes"]:
+        if not isinstance(_q, dict):
+            continue
+        _id = str(_q.get("id") or "").strip()
+        _codes = [str(c).strip() for c in (_q.get("codes") or []) if str(c or "").strip()]
+        _codes = list(dict.fromkeys(_codes))[:_CODED_QUOTES_MAX_CODES]
+        _rating = str(_q.get("rating") or "").strip()
+        _note = str(_q.get("note") or "").strip()
+        if not _id or _id in _seen or not (_codes or _rating or _note):
+            continue
+        _seen.add(_id)
+        _out.append({"id": _id, "quote": str(_q.get("quote") or ""),
+                     "speaker": str(_q.get("speaker") or ""), "source": str(_q.get("source") or ""),
+                     "analysis_file": str(_q.get("analysis_file") or ""),
+                     "finding": str(_q.get("finding") or ""), "section": str(_q.get("section") or ""),
+                     "codes": _codes, "rating": _rating, "note": _note})
+    return {"version": 1, "quotes": _out}
+
+
+def load_coded_quotes():
+    """(data, corrupt) for this project — local file first, then the Drive
+    copy when Drive is on (same rule as load_codebook). Missing -> empty."""
+    _corrupt = False
+    try:
+        _data = _coded_quotes_clean(json.loads(_coded_quotes_path().read_text(encoding="utf-8")))
+        if _data is not None:
+            return _data, False
+        _corrupt = True
+    except FileNotFoundError:
+        pass
+    except Exception:
+        _corrupt = True
+    # office7: ask Drive at most once per session and project when there is no file (the Dashboard reads this every run)
+    _miss_key = "_rfo_cq_miss::" + str(current_project())
+    if drive_available() and not st.session_state.get(_miss_key):
+        try:
+            _found = _drive_find_file("notes", CODED_QUOTES_FILE)
+            if not _found:
+                st.session_state[_miss_key] = True
+            if _found:
+                _tmp = _coded_quotes_path().with_name(f".{CODED_QUOTES_FILE}.dl")
+                drive_download(_found["id"], _tmp)
+                _data = _coded_quotes_clean(json.loads(_tmp.read_text(encoding="utf-8")))
+                _tmp.unlink()
+                if _data is not None:
+                    _atomic_write_text(_coded_quotes_path(), json.dumps(_data, ensure_ascii=False, indent=1))
+                    return _data, False
+                _corrupt = True
+        except Exception:
+            pass
+    return {"version": 1, "quotes": []}, _corrupt
+
+
+def save_coded_quotes(data):
+    """Save locally AND to Drive (project notes folder) via store_write_text.
+    Never overwrites a damaged file; never touches transcripts or analysis."""
+    _stop_if_damaged(CODED_QUOTES_FILE)
+    _clean = _coded_quotes_clean(data)
+    if _clean is None:
+        raise ValueError("Invalid coded-quotes data")
+    _clean["updated_at"] = _batch_now().isoformat(timespec="seconds")
+    return store_write_text("notes", CODED_QUOTES_FILE, json.dumps(_clean, ensure_ascii=False, indent=1))
+
+
+def coded_quote_counts():
+    """[(code name, number of coded quotes), ...] for the Dashboard bars,
+    largest first. Counted from the saved file only. A code that is no
+    longer in the codebook is shown by its id."""
+    _data, _corrupt = load_coded_quotes()
+    _cb, _cb_bad = load_codebook()
+    _names = {c["id"]: T(c["name_en"], c.get("name_mm") or c["name_en"]) for c in _cb.get("codes", [])}
+    _n = {}
+    for _q in _data["quotes"]:
+        for _c in _q["codes"]:
+            _n[_c] = _n.get(_c, 0) + 1
+    return sorted(((_names.get(_c, _c), _k) for _c, _k in _n.items()), key=lambda r: (-r[1], r[0]))
+
+
+def _render_coded_quotes_editor(rows):
+    """The Quotes grid on 3.3 Coding. rows = rfo.findings_to_rows() of
+    the SAVED analysis files. Quote columns are locked; Code 1–3, Rating
+    and Note are editable. Nothing is saved until "Save codes"."""
+    _cb, _cb_bad = load_codebook()
+    _data, _corrupt = load_coded_quotes()
+    if _corrupt:
+        st.warning(T("The saved coding file could not be read. It will not be overwritten — see the message when you save.",
+                     "သိမ်းထားတဲ့ coding ဖိုင်ကို ဖတ်မရဘူး။ အပေါ်ကနေ ထပ်မရေးပါ — သိမ်းတဲ့အခါ ပြတဲ့စာကို ကြည့်ပါ။"))
+    _code_name = {c["id"]: c["name_en"] for c in _cb.get("codes", [])}
+    _code_id = {v: k for k, v in _code_name.items()}
+    _rate_name = {r["id"]: r["name_en"] for r in _cb.get("rating_tags", [])}
+    _rate_id = {v: k for k, v in _rate_name.items()}
+    _saved = {q["id"]: q for q in _data["quotes"]}
+    _rows = [r for r in rows if r.get("evidence")]
+    _live = {r["id"] for r in _rows}
+    _orphans = [q for q in _data["quotes"] if q["id"] not in _live]
+    _recs = []
+    for _r in _rows:
+        _s = _saved.get(_r["id"], {})
+        _cs = [_code_name.get(c, c) for c in _s.get("codes", [])] + [None] * _CODED_QUOTES_MAX_CODES
+        _recs.append({"Quote": _r["quote"], "Speaker": _r["speaker"], "Transcript": _r["source"],
+                      "Finding": _r["finding"], "Code 1": _cs[0], "Code 2": _cs[1], "Code 3": _cs[2],
+                      "Rating": _rate_name.get(_s.get("rating", ""), _s.get("rating") or None),
+                      "Note": _s.get("note", "")})
+    if not _recs:
+        st.info(T("No quotes in the saved analysis files yet — run and save an analysis first.",
+                  "သိမ်းထားတဲ့ analysis ဖိုင်တွေထဲမှာ quote မရှိသေးဘူး — analysis အရင် လုပ်ပြီး သိမ်းပါ။"))
+        return
+    _locked = ["Quote", "Speaker", "Transcript", "Finding"]
+    _opts = sorted(set(_code_name.values()) | {c for r in _recs for c in (r["Code 1"], r["Code 2"], r["Code 3"]) if c})
+    _ropts = sorted(set(_rate_name.values()) | {r["Rating"] for r in _recs if r["Rating"]})
+    _edited = st.data_editor(
+        pd.DataFrame(_recs), key="rfo_coded_quotes_editor", use_container_width=True, hide_index=True,
+        num_rows="fixed", disabled=_locked, height=min(520, 74 + 35 * len(_recs)),
+        column_config={
+            "Quote": st.column_config.TextColumn(T("Quote", "Quote"), width="large"),
+            "Code 1": st.column_config.SelectboxColumn(T("Code 1", "Code ၁"), options=_opts),
+            "Code 2": st.column_config.SelectboxColumn(T("Code 2", "Code ၂"), options=_opts),
+            "Code 3": st.column_config.SelectboxColumn(T("Code 3", "Code ၃"), options=_opts),
+            "Rating": st.column_config.SelectboxColumn(T("Rating", "Rating"), options=_ropts),
+            "Note": st.column_config.TextColumn(T("Note", "မှတ်စု")),
+        })
+    _n_coded = sum(1 for q in _data["quotes"] if q["id"] in _live and q["codes"])
+    st.caption(T(f"{_n_coded} of {len(_recs)} quotes coded (saved). Codes come from this project's codebook (3.3).",
+                 f"Quote {len(_recs)} ခုအနက် {_n_coded} ခု code တပ်ပြီး (သိမ်းပြီးသား)။ Code တွေက ဒီ project ရဲ့ codebook (3.3) ကပါ။"))
+    if _orphans:
+        st.caption(T(f"{len(_orphans)} coded quote(s) are no longer in the saved analysis files — kept in the file, not shown in the grid.",
+                     f"Code တပ်ထားတဲ့ quote {len(_orphans)} ခုက သိမ်းထားတဲ့ analysis ဖိုင်တွေထဲ မရှိတော့ဘူး — ဖိုင်ထဲမှာ ဆက်ထားတယ်၊ ဇယားမှာ မပြဘူး။"))
+    if st.button(T("Save codes", "Code တွေ သိမ်းမယ်"), key="rfo_coded_quotes_save", type="primary") or rfo.act_take("rfo_coded_quotes_save"):
+        _new = list(_orphans)
+        for _r, (_ix, _e) in zip(_rows, _edited.iterrows()):
+            _codes = []
+            for _col in ("Code 1", "Code 2", "Code 3"):
+                _v = _e.get(_col)
+                if isinstance(_v, str) and _v.strip():
+                    _codes.append(_code_id.get(_v.strip(), _v.strip()))
+            _rt = _e.get("Rating")
+            _rt = _rate_id.get(_rt.strip(), _rt.strip()) if isinstance(_rt, str) and _rt.strip() else ""
+            _nt = _e.get("Note")
+            _nt = _nt.strip() if isinstance(_nt, str) else ""
+            if _codes or _rt or _nt:
+                _new.append({"id": _r["id"], "quote": _r["quote"], "speaker": _r["speaker"],
+                             "source": _r["source"], "analysis_file": _r.get("analysis_file", ""),
+                             "finding": _r["finding"], "section": _r.get("section", ""),
+                             "codes": _codes, "rating": _rt, "note": _nt})
+        save_coded_quotes({"version": 1, "quotes": _new})
+        _flash(T(f"Codes saved — {sum(1 for q in _new if q['codes'])} quotes coded.",
+                 f"Code တွေ သိမ်းပြီးပြီ — quote {sum(1 for q in _new if q['codes'])} ခု code တပ်ပြီး။"))
+        st.rerun()
+
+
 def _codebook_default():
     """The default codebook (a fresh deep copy every time): the 5
     dimensions, the default codes, and the rating tags."""
@@ -8967,17 +9709,17 @@ def stage_status():
     count as 0%."""
     _subs = substep_status()
     return [
-        (_sl("1 · Brief"),
+        (_ui_stage_label(1, "Brief"),
          T("Define objectives & scope", "ရည်ရွယ်ချက်နဲ့ scope သတ်မှတ်ခြင်း"),
          all(_d for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[1][0]:_SUBSTEP_STAGE[1][1]]),
          [_stage_item(_e, _m, "done" if _d else "todo")
           for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[1][0]:_SUBSTEP_STAGE[1][1]]]),
-        (_sl("2 · Fieldwork"),
+        (_ui_stage_label(2, "Fieldwork"),
          T("Design instruments & collect data", "ဒီဇိုင်းဆွဲပြီး ကွင်းဆင်း ဒေတာ ကောက်ယူခြင်း"),
          all(_d for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[2][0]:_SUBSTEP_STAGE[2][1]]),
          [_stage_item(_e, _m, "done" if _d else "todo")
           for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[2][0]:_SUBSTEP_STAGE[2][1]]]),
-        (_sl("3 · Analysis + Report"),
+        (_ui_stage_label(3, "Analysis + Report"),
          T("Generate insights & reports", "Insight နဲ့ report ထုတ်လုပ်ခြင်း"),
          all(_d for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[3][0]:_SUBSTEP_STAGE[3][1]]),
          [_stage_item(_e, _m, "done" if _d else "todo")
@@ -9001,7 +9743,8 @@ def _stage_badge(stage):
 def _mobile_stage_label(n):
     """'အဆင့် X / 3 · <stage name>' (MM) / 'Stage X / 3 · <name>' (EN) —
     v4.12 (Phase 5, script §4): the narrow-screen stage-lines text."""
-    return T(f"Stage {n} / 3 · {_STAGE_SHORT[n]}", f"အဆင့် {n} / 3 · {_STAGE_SHORT_MM[n]}")
+    return T(f"Stage {n} / 3 · {_ui_stage_display(n, short=True)}",
+             f"အဆင့် {n} / 3 · {_ui_stage_display(n, short=True)}")
 
 
 def _render_stage_bar(current_stage=None):
@@ -9039,7 +9782,7 @@ def _render_stage_bar(current_stage=None):
         _state = "done" if _stage_done else ("current" if _n == current_stage else "todo")
         _d_n = sum(1 for _s in _stage_subs if _s[3])
         _t_n = len(_stage_subs)
-        _nm = T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n])
+        _nm = _ui_stage_display(_n, short=True)
         _labels[_n] = (("✓ " if _state == "done" else "") + f"{_n} · {_nm}  \n"
                        f"{_d_n}/{_t_n}" + (f" {T('done', 'ပြီးပြီ')}" if _state == "done" else ""))
         if _state == "done":
@@ -9322,7 +10065,9 @@ def _render_s3_nav_buttons():
     _state = _s3_substep_state()
     _done, _started, _sum_en, _sum_mm = _state[_open]
     _sec_en = _STAGE_SECTIONS[3][_open][0]
-    _is_last = _open == 4
+    # v4.13: "next" is the next VISIBLE sub-step in display order.
+    _next = _ui_next_visible(3, _open)
+    _is_last = _next is None
     _main_en = "Generate the report" if _is_last else "Save and go to next step →"
     _main_mm = "Report ထုတ်မယ်" if _is_last else "သိမ်းပြီး နောက်တစ်ဆင့် →"
     st.markdown(
@@ -9346,7 +10091,7 @@ def _render_s3_nav_buttons():
                                  "အပေါ်မှာ analysis နဲ့ report type ရွေးပြီး export လုပ်ပါ — ဖိုင်တွေ deliverable စာရင်းမှာ ပေါ်မယ်။"), kind="info")
                     st.rerun()
                 else:
-                    _s3_go_substep(_open + 1)
+                    _s3_go_substep(_next)
                     st.rerun()
         with _c2:
             if st.button(T("Save only", "သိမ်းရုံပဲ"), key="rf_s3_save_only", use_container_width=True):
@@ -9659,6 +10404,101 @@ def _render_s2_accordion():
                 st.rerun()
 
 
+def _stage_nav_back(stage_no, canon_i):
+    """Where Back goes (v4.15, owner mockup): the previous visible
+    sub-step in this stage; from the first sub-step, the previous stage's
+    last visible sub-step; from 1.1, the Dashboard. Returns
+    ("dashboard",) or ("stage", n, i). Custom steps are notes, never a
+    Back destination."""
+    _prev = _ui_prev_visible(stage_no, canon_i)
+    if _prev is not None:
+        return ("stage", stage_no, _prev)
+    if stage_no == 1:
+        return ("dashboard",)
+    _last = _ui_last_visible(stage_no - 1)
+    return ("stage", stage_no - 1, _last if _last is not None else 0)
+
+
+# --- Stage 1 accordion (v4.15, owner mockup) ---
+# Same pattern as Stage 2 (v4.11) and Stage 3 (v4.10): one sub-step open
+# at a time, the rest one line each, yellow warning (never a lock) when a
+# requirement is unmet, and save-and-next / save-only buttons at the
+# bottom. The open row shows its title in a green-bordered card with a
+# gold number circle (owner mockup); the page below is the work area.
+# Page ids and saved data formats are unchanged.
+_S1_WHAT_EN = {
+    0: "Fill the client brief — or let AI fill it from pasted text.",
+    1: "Draft the proposal and quotation, and record the client's approval.",
+}
+_S1_WHAT_MM = {
+    0: "Client brief ဖြည့် — Brief စာသား ကူးထည့်ပြီး AI နဲ့ ဖြည့်ခိုင်းလို့ရတယ်။",
+    1: "Proposal နဲ့ Quotation ရေး၊ Client အတည်ပြုချက် မှတ်မယ်။",
+}
+
+
+def _s1_substep_state():
+    """[(done, started, summary EN, summary MM), ...] for 1.1–1.2.
+    Done rules are substep_status() (§6, unchanged). Summaries are one
+    line from real files only."""
+    _subs = substep_status()
+    _done = {s[0]: s[3] for s in _subs}
+    _brief = load_brief()
+    _design = load_design()
+    _bf_done, _bf_total, _bf_missing = brief_completeness(_brief)
+    _bf_pct = int(round(100 * _bf_done / _bf_total)) if _bf_total else 0
+    _prop_saved = (NOTES_DIR / "proposal.docx").exists()
+    _quote_saved = bool(_quotation_versions())
+    _plan_saved = bool(_design.get("approach") in DESIGN_APPROACHES and _design.get("methods"))
+    return [
+        (_done["1.1"], _done["1.1"],
+         f"Completeness: {_bf_done} of {_bf_total} required fields filled ({_bf_pct}%)",
+         f"ပြည့်စုံမှု: မဖြစ်မနေ ဖြည့်ရမယ့် {_bf_total} ခုမှာ {_bf_done} ခု ဖြည့်ပြီး ({_bf_pct}%)"),
+        (_done["1.2"], _prop_saved or _quote_saved or _plan_saved,
+         "Proposal saved" if _prop_saved else
+         ("Quotation saved" if _quote_saved else
+          ("Plan saved" if _plan_saved else "No proposal yet")),
+         "Proposal သိမ်းပြီးပြီ" if _prop_saved else
+         ("Quotation သိမ်းပြီးပြီ" if _quote_saved else
+          ("Plan သိမ်းပြီးပြီ" if _plan_saved else "Proposal မရှိသေးဘူး"))),
+    ]
+
+
+def _s1_warning(open_i):
+    """(warning EN, warning MM, target page) when the open sub-step's
+    requirement is unmet — warning only, never a lock. None when met.
+    1.2 points back at 1.1 when no Brief is saved."""
+    if open_i == 1 and not substep_status()[0][3]:
+        return ("Proposal needs the Brief first — go to 1.1.",
+                "Proposal လုပ်ဖို့ Brief အရင်လိုတယ် — 1.1 ကိုသွားပါ။",
+                "Client Brief")
+    return None
+
+
+def _s1_go_substep(i):
+    """Open sub-step i (0–1): its page. Stage 1 pages map 1:1, so no tab
+    or last-used-page logic is needed."""
+    _ids = [p for p, _a, _b in _STAGE_SECTIONS[1][i][2]]
+    st.session_state["s1_open"] = i
+    st.session_state["page"] = _ids[0]
+
+
+def _s1_open_index():
+    """Which Stage 1 sub-step is open. The two pages map 1:1 to the
+    sub-steps, so the page itself decides. Also records sec_last_1_<i>."""
+    _secs = _STAGE_SECTIONS[1]
+    _page = st.session_state.get("page")
+    _hits = [i for i, _sec in enumerate(_secs)
+             if any(p == _page for p, _a, _b in _sec[2])]
+    if len(_hits) == 1:
+        st.session_state["s1_open"] = _hits[0]
+    _open = st.session_state.get("s1_open", _hits[0] if _hits else 0)
+    if not isinstance(_open, int) or _open < 0 or _open > 1:
+        _open = 0
+    if _page in [p for p, _a, _b in _secs[_open][2]]:
+        st.session_state[f"sec_last_1_{_open}"] = _page
+    return _open
+
+
 def _render_s2_nav_buttons():
     """Sticky bottom buttons for Stage 2 (script §3(ဃ)). The main button
     moves to the next sub-step — from 2.3 it goes to 3.1, the next stage's
@@ -9674,7 +10514,9 @@ def _render_s2_nav_buttons():
     _state = _s2_substep_state()
     _done, _started, _sum_en, _sum_mm = _state[_open]
     _sec_en = _STAGE_SECTIONS[2][_open][0]
-    _is_last = _open == 2
+    # v4.13: "next" is the next VISIBLE sub-step in display order.
+    _next = _ui_next_visible(2, _open)
+    _is_last = _next is None
     st.markdown(
         "<style>"
         '[class*="st-key-rf_s2_nav"] { position: sticky; bottom: 0; z-index: 999; '
@@ -9689,9 +10531,10 @@ def _render_s2_nav_buttons():
         with _c1:
             if st.button(T("Save and go to next step →", "သိမ်းပြီး နောက်တစ်ဆင့် →"), key="rf_s2_next", use_container_width=True, type="primary"):
                 if _is_last:
-                    _s3_go_substep(0)
+                    _first3 = _ui_next_visible(3, -1)
+                    _s3_go_substep(_first3 if _first3 is not None else 0)
                 else:
-                    _s2_go_substep(_open + 1)
+                    _s2_go_substep(_next)
                 st.rerun()
         with _c2:
             if st.button(T("Save only", "သိမ်းရုံပဲ"), key="rf_s2_save_only", use_container_width=True):
@@ -9779,7 +10622,7 @@ if _stage_no:
     st.session_state[f"stage_last_{_stage_no}"] = page
     _stg = stage_status()[_stage_no - 1]
     _sh_txt, _sh_cls = _stage_badge(_stg)
-    _sh_nm = _STAGE_NAME_EN[_stage_no]
+    _sh_nm = _ui_stage_display(_stage_no)
     # Design copy: 3-step tracker (real status) + one quiet line; the page's own
     # title follows. The section / step radio rows are gone — the sidebar lists the
     # pages of the open stage instead.
@@ -9789,7 +10632,7 @@ if _stage_no:
         pass  # office-ui: the shell draws the tabs (rfo.render_top_nav)
     st.markdown(
         '<div class="rf-stage-line"><span>' + T("Stage", "အဆင့်") + f" {_stage_no} / 3</span><b>"
-        + html.escape(T(_sh_nm, _STAGE_MM.get(_sh_nm))) + "</b>"
+        + html.escape(_sh_nm) + "</b>"
         '<span class="rf-pill ' + _sh_cls + '">' + html.escape(_sh_txt.split(" ", 1)[-1]) + "</span>"
         "<span>" + html.escape(current_project()) + "</span></div>",
         unsafe_allow_html=True,
@@ -10126,6 +10969,41 @@ def _rfo_set_tab(_key, _val):
     st.session_state[_key] = _val
 
 
+# office7: ribbon "Actions". A tool only opens the page/section that holds the
+# button and ARMS its id; the page's own button line then runs its own body
+# (rfo.act_take) — no logic is copied here. (id = the page button's key.)
+def _rfo_do(_act, _page=None, _tabkey=None, _tab=None):
+    if _tabkey:
+        st.session_state[_tabkey] = _tab
+    if _page and st.session_state.get("page") != _page:
+        rfo.nav_flag()
+        st.session_state["page"] = _page
+    rfo.act_arm(_act)
+
+
+# sub-step -> [(button key, EN, MM, icon, (page, tab key, tab), spends AI quota)]
+_RFO_ACTIONS = {
+    "1.1": [("brief_ai_fill_btn", "AI fill", "AI ဖြည့်", ":material/auto_awesome:", ("Client Brief",), True)],
+    "1.2": [("proposal_generate", "Proposal DOCX", "Proposal DOCX", ":material/article:", ("Proposal & Quotation", "rfo_p12_tab", 1), False),
+            ("quote_save", "Save quotation", "Quotation သိမ်း", ":material/save:", ("Proposal & Quotation", "rfo_p12_tab", 2), False)],
+    "2.1": [("q_draft", "AI draft", "AI ရေး", ":material/auto_awesome:", ("Research Design", "rd_tab_request", 0), True),
+            ("q_ai_review_btn", "AI review", "AI စစ်", ":material/rate_review:", ("Research Design", "rd_tab_request", 0), True),
+            ("q_save", "Save", "သိမ်း", ":material/save:", ("Research Design", "rd_tab_request", 0), False),
+            ("q_export_kobo", "Kobo XLSForm", "Kobo XLSForm", ":material/download:", ("Research Design", "rd_tab_request", 0), False)],
+    "2.2": [("fw_im_save", "Save participants", "ပါဝင်သူ သိမ်း", ":material/save:", ("Fieldworks", "fw_tab_request", 1), False),
+            ("fw_sp_export", "Seating plan", "ထိုင်ခုံစီစဉ်", ":material/event_seat:", ("Fieldworks", "fw_tab_request", 1), False)],
+    "2.3": [("dg_draft", "AI draft", "AI ရေး", ":material/auto_awesome:", ("Research Design", "rd_tab_request", 1), True),
+            ("dg_ai_review_btn", "AI review", "AI စစ်", ":material/rate_review:", ("Research Design", "rd_tab_request", 1), True),
+            ("dg_save", "Save guide", "Guide သိမ်း", ":material/save:", ("Research Design", "rd_tab_request", 1), False),
+            ("dg_export", "Export DOCX", "DOCX ထုတ်", ":material/download:", ("Research Design", "rd_tab_request", 1), False)],
+    "3.1": [("tr_merge_all", "Merge", "Merge", ":material/merge:", ("Transcripts",), False)],
+    "3.2": [("qc_run_all", "Run checks", "စစ်ဆေး", ":material/rule:", ("Data Cleansing", "dc_tab_request", 0), False)],
+    "3.3": [("rfo_coded_quotes_save", "Save codes", "Code သိမ်း", ":material/save:", ("Data Cleansing", "rfo_s33_tab", 1), False)],
+    "3.4": [("ma_verify_evidence", "Verify evidence", "Evidence စစ်", ":material/verified:", ("Market Analysis",), False)],
+    "3.5": [("report_precheck_btn", "Pre-export checks", "ထုတ်ခင် စစ်", ":material/checklist:", ("Reports",), False)],
+}
+
+
 _RFO_P12_TABS = [("1 · Plan & fieldwork", "၁ · Plan နဲ့ Fieldwork"), ("2 · Proposal", "၂ · Proposal"),
                  ("3 · Quotation", "၃ · Quotation"), ("4 · Client approval", "၄ · Client အတည်ပြုချက်")]
 _RFO_RD_TABS = [("Screener", "Screener"), ("Discussion Guide", "Discussion Guide")]
@@ -10151,6 +11029,15 @@ _rfo_all_subs = substep_status()
 _rfo_done_n = sum(1 for _s in _rfo_all_subs if _s[3])
 _rfo_n_txt = T(f"{_rfo_done_n} / {len(_rfo_all_subs)} done", f"{_rfo_done_n} / {len(_rfo_all_subs)} ပြီး")
 _rfo_by_sid = {str(_s[0]): _s for _s in _rfo_all_subs}
+
+
+def _rfo_nm(_sid):
+    """office-merge: sub-step display name — this project's rename
+    override (main v4.13) when set, else the standard name."""
+    _ov = (_ui_custom().get("substep_names") or {}).get(str(_sid))
+    return _ov or T(_rfo_by_sid[str(_sid)][1], _rfo_by_sid[str(_sid)][2])
+
+
 _rfo_order = [str(_s[0]) for _s in _rfo_all_subs]
 _rfo_first_open = next((_x for _x in _rfo_order if not _rfo_by_sid[_x][3]), None)
 rfo.mark_stage_done([all(_s[3] for _s in _rfo_all_subs if str(_s[0]).startswith(f"{_n}.")) for _n in (1, 2, 3)])
@@ -10168,20 +11055,50 @@ if _stage_no:
     if not isinstance(_rfo_cur_i, int) or not 0 <= _rfo_cur_i < len(_rfo_stage_subs):
         _rfo_cur_i = 0
     _rfo_cur_sid = str(_rfo_stage_subs[_rfo_cur_i][0])
-    _rfo_cur_nm = T(_rfo_by_sid[_rfo_cur_sid][1], _rfo_by_sid[_rfo_cur_sid][2])
+    _rfo_cur_nm = _rfo_nm(_rfo_cur_sid)
     _rfo_pos = _rfo_order.index(_rfo_cur_sid)
-    _rfo_next_sid = _rfo_order[_rfo_pos + 1] if _rfo_pos + 1 < len(_rfo_order) else None
+    # office-merge: next = next VISIBLE sub-step of this project (main v4.13 rule)
+    _rfo_nv = _ui_next_visible(_stage_no, _rfo_cur_i)
+    _rfo_next_sid = None
+    if _rfo_nv is not None:
+        _rfo_next_sid = str(_rfo_stage_subs[_rfo_nv][0])
+    else:
+        for _rfo_nn in range(_stage_no + 1, 4):
+            _rfo_fv = _ui_next_visible(_rfo_nn, -1)
+            if _rfo_fv is not None:
+                _rfo_next_sid = f"{_rfo_nn}.{_rfo_fv + 1}"
+                break
+    _rfo_hidden = set(_ui_custom().get("hidden") or [])
+    _rfo_disp = [_r["id"] for _r in _ui_display_rows(_stage_no) if not _r["custom"]]
+    _rfo_gdef = (_RFO_GROUPS[_stage_no] if _rfo_disp == [str(_s[0]) for _s in _rfo_stage_subs]
+                 else [(_ui_stage_display(_stage_no, short=True), _rfo_disp)])
     _rfo_groups = [
         {"label": _gl, "tools": [
-            {"id": _sid, "label": T(_rfo_by_sid[_sid][1], _rfo_by_sid[_sid][2]), "icon": _RFO_ICON.get(_sid),
+            {"id": _sid, "label": _rfo_nm(_sid), "icon": _RFO_ICON.get(_sid),
              "on_click": _rfo_open_substep, "args": (_sid,), "on": _sid == _rfo_cur_sid,
-             "done": bool(_rfo_by_sid[_sid][3])} for _sid in _gs if _sid in _rfo_by_sid]}
-        for _gl, _gs in _RFO_GROUPS[_stage_no]]
+             "done": bool(_rfo_by_sid[_sid][3])} for _sid in _gs
+            if _sid in _rfo_by_sid and (_sid not in _rfo_hidden or _sid == _rfo_cur_sid)]}
+        for _gl, _gs in _rfo_gdef]
+    _rfo_groups = [_g for _g in _rfo_groups if _g["tools"]]
     _rfo_go_tools = [{"id": "dash", "label": "Dashboard", "icon": ":material/home:",
                       "on_click": _rfo_goto, "args": ("Dashboard",)}]
     if _rfo_next_sid:
         _rfo_go_tools.append({"id": "next", "label": T("Next step", "နောက်တစ်ဆင့်"), "icon": ":material/arrow_forward:",
                               "on_click": _rfo_open_substep, "args": (_rfo_next_sid,), "go": True})
+    # office7: Actions of the open sub-step (only where the page really has that button)
+    _rfo_acts = list(_RFO_ACTIONS.get(_rfo_cur_sid, []))
+    if _rfo_cur_sid == "2.3" and not any(_w[0] == "Research Design" for _w in _s2_ways(2)):
+        _rfo_acts = []  # survey-only project: no Discussion Guide in this sub-step
+    if _rfo_cur_sid == "3.4" and "Market Analysis" not in _s34_visible_pages(
+            [_p for _p, _a, _b in _STAGE_SECTIONS[3][3][2]]):
+        _rfo_acts = []
+    if _rfo_acts:
+        _rfo_groups.append({"label": T("Actions", "လုပ်ဆောင်ချက်"), "tools": [
+            {"id": "a_" + _x[0], "label": T(_x[1], _x[2]), "icon": _x[3], "on_click": _rfo_do,
+             "args": (_x[0],) + tuple(_x[4]), "act": True, "ai": _x[5],
+             "help": (T("Uses AI quota. Same as the button on the page.", "AI quota သုံးတယ်။ စာမျက်နှာပေါ်က ခလုတ်နဲ့ အတူတူပဲ။") if _x[5]
+                      else T("Same as the button on the page.", "စာမျက်နှာပေါ်က ခလုတ်နဲ့ အတူတူပဲ။"))}
+            for _x in _rfo_acts]})
     _rfo_groups.append({"label": T("Go to", "သွားရန်"), "tools": _rfo_go_tools})
     # real state of the open sub-step (same functions the accordion uses)
     if _stage_no == 3:
@@ -10191,8 +11108,9 @@ if _stage_no:
         _rfo_done, _rfo_started, _rfo_sum_en, _rfo_sum_mm = _s2_substep_state()[_rfo_cur_i]
         _rfo_what = T(*_s2_what(_rfo_cur_i))
     else:
-        _rfo_done = bool(_rfo_by_sid[_rfo_cur_sid][3])
-        _rfo_started, _rfo_sum_en, _rfo_sum_mm, _rfo_what = _rfo_done, "", "", ""
+        # office-merge: real Stage 1 state (main v4.15 _s1_substep_state)
+        _rfo_done, _rfo_started, _rfo_sum_en, _rfo_sum_mm = _s1_substep_state()[_rfo_cur_i]
+        _rfo_what = T(_S1_WHAT_EN[_rfo_cur_i], _S1_WHAT_MM[_rfo_cur_i])
     _rfo_st = ((T("Done", "ပြီး"), "done") if _rfo_done else
                ((T("In progress", "လုပ်နေဆဲ"), "now") if _rfo_started else (T("Not started", "မစရသေး"), "todo")))
     with _rfo_ribslot:
@@ -10211,6 +11129,11 @@ if _stage_no:
             _rfo_ct = st.session_state.get("dc_tab_request", st.session_state.get("dc_tab_radio", 0))
             _rfo_sheets = [(T(_en, _mm), _rfo_ct == _ti, _rfo_set_tab, ("dc_tab_request", _ti))
                            for _ti, (_en, _mm) in enumerate(_RFO_DC_TABS)]
+        elif page == "Data Cleansing" and _rfo_cur_i == 2:
+            # office7: 3.3's two sheets (clone: Codebook / Quotes)
+            _rfo_ct = 1 if st.session_state.get("rfo_s33_tab") == 1 else 0
+            _rfo_sheets = [(T(_en, _mm), _rfo_ct == _ti, _rfo_set_tab, ("rfo_s33_tab", _ti))
+                           for _ti, (_en, _mm) in enumerate([("Codebook", "Codebook"), ("Quotes", "Quote များ")])]
     elif _stage_no == 2:
         # office6: the sheet tabs are the only section control now (the page's "Section" radio is hidden):
         # first the ways this sub-step offers, then the open page's other sections, so nothing is unreachable.
@@ -10240,9 +11163,9 @@ if _stage_no:
         _rfo_summary.append((T("Saved so far", "သိမ်းပြီးသား"), T(_rfo_sum_en, _rfo_sum_mm)))
     if _rfo_next_sid:
         _rfo_summary.append((T("Next step", "နောက်တစ်ဆင့်"),
-                             f"{_rfo_next_sid} " + T(_rfo_by_sid[_rfo_next_sid][1], _rfo_by_sid[_rfo_next_sid][2])))
+                             f"{_rfo_next_sid} " + _rfo_nm(_rfo_next_sid)))
     # office6: "Overall progress" row not drawn here — the formula line and the status bar already show N / 10
-    _rfo_stage_nm = T(_STAGE_SHORT[_stage_no], _STAGE_SHORT_MM[_stage_no])
+    _rfo_stage_nm = _ui_stage_display(_stage_no, short=True)
     _rfo_status_left = f"{_rfo_cur_sid} {_rfo_cur_nm}"
     _rfo_frame = rfo.frame_begin(
         crumb=f"{_stage_no} · {_rfo_stage_nm} › {_rfo_cur_sid} {_rfo_cur_nm} · {current_project()}",
@@ -10256,7 +11179,7 @@ else:
             {"id": "new", "label": T("New project", "Project အသစ်"), "icon": ":material/add_circle:",
              "on_click": _rfo_goto, "args": ("New Project",), "on": page == "New Project"}]},
         {"label": T("Stages", "အဆင့်များ"), "tools": [
-            {"id": f"st{_n}", "label": f"{_n} · " + T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]),
+            {"id": f"st{_n}", "label": f"{_n} · " + _ui_stage_display(_n, short=True),
              "icon": {1: ":material/description:", 2: ":material/groups:", 3: ":material/bar_chart:"}[_n],
              "on_click": _rfo_goto, "args": (st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n]),)}
             for _n in (1, 2, 3)]},
@@ -10313,6 +11236,10 @@ if page == "Dashboard":
     _rfo_subs = substep_status()
     _rfo_sum = rfo.progress_summary(_rfo_subs)
     _rfo_themes, _rfo_theme_files = cross_interview_themes()
+    try:
+        _rfo_coded = coded_quote_counts()  # office7: [] until the researcher saves codes
+    except Exception:
+        _rfo_coded = []
     rfo.render_dashboard(
         current_project(), _rfo_subs,
         kpis=[
@@ -10321,19 +11248,20 @@ if page == "Dashboard":
             (len(_reports), T("Reports ready", "Report အဆင်သင့်ဖြစ်မှု"), "blue"),
             (len(_audio), T("Audio files", "အသံဖိုင်"), "orange", "audio"),
         ],
-        code_rows=[(_t, sum(_c.values())) for _t, _c in _rfo_themes.items()],
+        code_rows=(_rfo_coded or [(_t, sum(_c.values())) for _t, _c in _rfo_themes.items()]),
         file_rows=[{"time": _a[0], "file": _a[1], "what": _a[2], "status": (_a[3], "done")}
                    for _a in recent_activity(limit=6)],
         file_columns=[("file", T("File", "ဖိုင်")), ("what", T("Activity", "လုပ်ဆောင်ချက်")),
                       ("time", T("When", "အချိန်")), ("status", T("Status", "အခြေအနေ"))],
         file_status_col="status",
-        stage_names={_n: T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]) for _n in (1, 2, 3)},
+        stage_names={_n: _ui_stage_display(_n, short=True) for _n in (1, 2, 3)},
         on_open=_rfo_open_substep,
         note=f"{_storage_label} · v{APP_VERSION}",
         show_title=False,
         sub=T("Every number below is counted from this project's saved files.",
               "အောက်က ကိန်းဂဏန်းအားလုံး ဒီ project ရဲ့ သိမ်းထားတဲ့ ဖိုင်တွေကနေ ရေတွက်ထားတာပါ။"),
-        code_title=T("Themes across interviews", "Theme အကျဉ်းချုပ်"),
+        code_title=(T("Coded quotes by code", "Code အလိုက် quote အရေအတွက်") if _rfo_coded
+                    else T("Themes across interviews", "Theme အကျဉ်းချုပ်")),
     )
     # office-ui end
 
@@ -10357,6 +11285,18 @@ if page == "Dashboard":
                 ):
                     st.session_state["page"] = _STAGE_HOME[_stage_no]
                     st.rerun()
+
+    # office-merge (main v4.13, Phase 6): per-project customization — rename /
+    # reorder / hide sub-steps, rename stages, add own note steps, reset.
+    # Main draws these controls inside its accordions; the Office shell has
+    # none, so the whole editor lives here.
+    with st.expander(T("✎ Customize", "✎ စိတ်ကြိုက် ပြင်မယ်"),
+                     expanded=bool(st.session_state.get("rf_customize"))):
+        _render_customize_bar(None)
+        if st.session_state.get("rf_customize"):
+            for _n in (1, 2, 3):
+                st.markdown(f"**{_n} · {_ui_stage_display(_n)}**")
+                _render_ui_custom_row_list(_n, "uic_dash")
 
     # v3.96: hide a project from the app list (NOT a delete — Drive files
     # stay exactly as they are). Two clicks: Hide, then confirm.
@@ -10603,7 +11543,7 @@ elif page == "Client Brief":
                  key="brief_paste_text",
                  help=T("Paste the client brief, proposal or email text here.",
                         "Client brief / proposal / email စာသား ဒီမှာ ကူးထည့်ပါ။"))
-    if st.button(T("Fill with AI", "AI နဲ့ ဖြည့်မယ်"), key="brief_ai_fill_btn"):
+    if st.button(T("Fill with AI", "AI နဲ့ ဖြည့်မယ်"), key="brief_ai_fill_btn") or rfo.act_take("brief_ai_fill_btn"):
         _paste_text = st.session_state.get("brief_paste_text", "")
         if not str(_paste_text or "").strip():
             st.warning(T("Paste some brief text first.", "Brief စာသား အရင် ကူးထည့်ပါ။"))
@@ -10826,7 +11766,7 @@ elif page == "Proposal & Quotation":
         if _pmissing:
             st.info(T("To draft a proposal, save first: " + " + ".join(_pmissing) + ".", "Proposal ရေးဖို့ အရင်သိမ်းပါ: " + " + ".join(_pmissing) + "။"))
         else:
-            if st.button(T("Generate proposal (DOCX)", "Proposal (DOCX) ထုတ်မယ်"), key="proposal_generate", type="primary"):
+            if st.button(T("Generate proposal (DOCX)", "Proposal (DOCX) ထုတ်မယ်"), key="proposal_generate", type="primary") or rfo.act_take("proposal_generate"):
                 _design.update(_draft_design)
                 save_design(_design)
                 _pblocks, _ = proposal_build(_brief, _design)
@@ -10849,7 +11789,7 @@ elif page == "Proposal & Quotation":
         _quote_df = pd.DataFrame([{"Cost item": _ed_str(row.get("item")), "Amount (manual)": _ed_str(row.get("amount"))}
                                   for row in _quote_items if isinstance(row, dict)], columns=["Cost item", "Amount (manual)"])
         _quote_edited = st.data_editor(_quote_df, num_rows="dynamic", use_container_width=True, key="quote_items_editor")
-        if st.button(T("Save quotation", "Quotation သိမ်းမယ်"), key="quote_save", type="primary"):
+        if st.button(T("Save quotation", "Quotation သိမ်းမယ်"), key="quote_save", type="primary") or rfo.act_take("quote_save"):
             _items = [{"item": _ed_str(row.get("Cost item")), "amount": _ed_str(row.get("Amount (manual)"))}
                       for row in _quote_edited.to_dict("records")
                       if _ed_str(row.get("Cost item")) or _ed_str(row.get("Amount (manual)"))]
@@ -10978,7 +11918,7 @@ elif page == "Research Design":
             st.session_state.pop("q_confirm_overwrite", None)
             st.rerun()
 
-        if st.button(T("AI Draft Questionnaire", "AI နဲ့ Questionnaire ရေးခိုင်းမယ်"), key="q_draft", type="primary", disabled=not _has_brief):
+        if st.button(T("AI Draft Questionnaire", "AI နဲ့ Questionnaire ရေးခိုင်းမယ်"), key="q_draft", type="primary", disabled=not _has_brief) or rfo.act_take("q_draft", bool(_has_brief)):
             if _qs and not st.session_state.get("q_confirm_overwrite"):
                 st.session_state["q_confirm_overwrite"] = True
                 st.rerun()
@@ -11046,7 +11986,7 @@ elif page == "Research Design":
         _q_has_saved = bool((_q_saved_q.get("questions") or [])) if isinstance(_q_saved_q, dict) else False
         st.caption(T("AI review: uses 1 AI request. Recommendations only — the saved questionnaire is never changed.",
                      "AI review: AI request 1 ခု သုံးတယ်။ အကြံပြုချက်ပဲ — သိမ်းပြီးသား questionnaire ကို မပြင်ဘူး။"))
-        if st.button(T("AI review — Questionnaire", "AI နဲ့ Questionnaire ပြန်စစ်မယ်"), key="q_ai_review_btn", disabled=not _q_has_saved):
+        if st.button(T("AI review — Questionnaire", "AI နဲ့ Questionnaire ပြန်စစ်မယ်"), key="q_ai_review_btn", disabled=not _q_has_saved) or rfo.act_take("q_ai_review_btn", bool(_q_has_saved)):
             with st.spinner(T("AI is reviewing the questionnaire…", "AI က questionnaire ပြန်စစ်နေတယ်…")):
                 _dg_other = _dg_section_titles(_design.get("dg_text") or "")
                 _q_items, _q_err = _run_ai_review("questionnaire", _brief, _draft_design, _q_compact_text(_q_saved_q), _dg_other)
@@ -11078,7 +12018,7 @@ elif page == "Research Design":
             if st.button(T("Clear AI review", "AI review ရှင်းမယ်"), key="q_ai_review_clear"):
                 st.session_state.pop("q_ai_review", None)
                 st.rerun()
-        if st.button(T("Save questionnaire", "Questionnaire သိမ်းမယ်"), key="q_save", type="primary"):
+        if st.button(T("Save questionnaire", "Questionnaire သိမ်းမယ်"), key="q_save", type="primary") or rfo.act_take("q_save"):
             _new_qs = []
             for _i, _r in enumerate(_q_edited.to_dict("records")):
                 _en = _ed_str(_r.get("Question (EN)"))
@@ -11126,7 +12066,7 @@ elif page == "Research Design":
                 st.session_state.pop("q_json_editor", None)
                 _flash(T("Questionnaire saved.", "Questionnaire သိမ်းပြီးပြီ။"))
                 st.rerun()
-        if st.button(T("Export Kobo XLSForm (.xlsx)", "Kobo XLSForm (.xlsx) ထုတ်မယ်"), key="q_export_kobo"):
+        if st.button(T("Export Kobo XLSForm (.xlsx)", "Kobo XLSForm (.xlsx) ထုတ်မယ်"), key="q_export_kobo") or rfo.act_take("q_export_kobo"):
             _q_now = _design.get("questionnaire") or {}
             if not isinstance(_q_now, dict) or not (_q_now.get("questions") or []):
                 st.warning(T("Nothing to export — save a questionnaire first.", "ထုတ်စရာ မရှိဘူး — အရင် questionnaire သိမ်းပါ။"))
@@ -11192,7 +12132,7 @@ elif page == "Research Design":
         _has_saved_screener = _saved_screener_ready
         if not _has_saved_screener:
             st.info(T("Save the Screener first. The Discussion Guide comes next.", "Discussion Guide မရေးခင် Screener ကို အရင်သိမ်းပါ။"))
-        if st.button(T("AI Draft Discussion Guide", "AI နဲ့ Discussion Guide ရေးခိုင်းမယ်"), key="dg_draft", type="primary", disabled=(not _has_brief) or _survey_only or not _has_saved_screener):
+        if st.button(T("AI Draft Discussion Guide", "AI နဲ့ Discussion Guide ရေးခိုင်းမယ်"), key="dg_draft", type="primary", disabled=(not _has_brief) or _survey_only or not _has_saved_screener) or rfo.act_take("dg_draft", not ((not _has_brief) or _survey_only or not _has_saved_screener)):
             _has_saved_dg = bool((_design.get("dg_text") or "").strip())
             if _has_saved_dg and not st.session_state.get("dg_confirm_overwrite"):
                 st.session_state["dg_confirm_overwrite"] = True
@@ -11234,7 +12174,7 @@ elif page == "Research Design":
         _dg_has_saved = bool(_dg_saved)
         st.caption(T("AI review: uses 1 AI request. Recommendations only — the saved guide is never changed.",
                      "AI review: AI request 1 ခု သုံးတယ်။ အကြံပြုချက်ပဲ — သိမ်းပြီးသား guide ကို မပြင်ဘူး။"))
-        if st.button(T("AI review — Discussion Guide", "AI နဲ့ Discussion Guide ပြန်စစ်မယ်"), key="dg_ai_review_btn", disabled=not _dg_has_saved):
+        if st.button(T("AI review — Discussion Guide", "AI နဲ့ Discussion Guide ပြန်စစ်မယ်"), key="dg_ai_review_btn", disabled=not _dg_has_saved) or rfo.act_take("dg_ai_review_btn", bool(_dg_has_saved)):
             with st.spinner(T("AI is reviewing the Discussion Guide…", "AI က Discussion Guide ပြန်စစ်နေတယ်…")):
                 _q_other = _q_compact_text(_design.get("questionnaire") or {})
                 _dg_items, _dg_err = _run_ai_review("dg", _brief, _draft_design, _dg_saved, _q_other)
@@ -11270,7 +12210,7 @@ elif page == "Research Design":
                 st.session_state.pop("dg_ai_review", None)
                 st.rerun()
         _dc1, _dc2 = st.columns(2)
-        if _dc1.button(T("Save Discussion Guide", "Discussion Guide သိမ်းမယ်"), key="dg_save", type="primary"):
+        if _dc1.button(T("Save Discussion Guide", "Discussion Guide သိမ်းမယ်"), key="dg_save", type="primary") or rfo.act_take("dg_save"):
             _dg_final = st.session_state.get("dg_editor", "")
             if not _dg_final.strip():
                 # v3.29: never destroy a draft (or a saved guide) with an empty
@@ -11291,7 +12231,7 @@ elif page == "Research Design":
                 st.session_state.pop("dg_pending_draft", None)
                 _flash(T("Discussion Guide saved.", "Discussion Guide သိမ်းပြီးပြီ။"))
                 st.rerun()
-        if _dc2.button(T("Export DOCX", "DOCX ထုတ်မယ်"), key="dg_export"):
+        if _dc2.button(T("Export DOCX", "DOCX ထုတ်မယ်"), key="dg_export") or rfo.act_take("dg_export"):
             _dg_final = st.session_state.get("dg_editor", "")
             if not _dg_final.strip():
                 st.warning(T("Nothing to export — the Discussion Guide is empty.", "ထုတ်စရာ မရှိဘူး — Discussion Guide ဗလာဖြစ်နေတယ်။"))
@@ -11593,7 +12533,7 @@ elif page == "Fieldworks":
             _im_key = "fw_im_editor_" + re.sub(r"[^\w]+", "_", _fw_sel)
             _im_edited = st.data_editor(_im_df, num_rows="dynamic", use_container_width=True, key=_im_key,
                                          column_config={"Confirmed": st.column_config.CheckboxColumn(T("Confirmed", "Confirmed"))})
-            if st.button(T("Save participants", "Participants သိမ်းမယ်"), key="fw_im_save", type="primary"):
+            if st.button(T("Save participants", "Participants သိမ်းမယ်"), key="fw_im_save", type="primary") or rfo.act_take("fw_im_save"):
                 _new_parts = []
                 for _i, _r in enumerate(_im_edited.to_dict("records")):
                     _old = _fw_sel_parts[_i] if _i < len(_fw_sel_parts) and isinstance(_fw_sel_parts[_i], dict) else {}
@@ -11677,7 +12617,7 @@ elif page == "Fieldworks":
             st.caption(T(f"Confirmed participants: {len(_sp_conf)} of {len(_sp_parts)} — seats 1–6, spares 7–8. Empty seats stay blank.",
                         f"Confirmed participants: {len(_sp_parts)} ယောက်ထဲက {len(_sp_conf)} ယောက် — ထိုင်ခုံ ၁–၆, spare ၇–၈။ လွတ်နေတဲ့ ခုံက ဗလာပဲ ထားမယ်။"))
             _sp_name = f"seating_plan_session{_sp_sess['session']}.docx"
-            if st.button(T("Export seating plan (.docx)", "Seating plan (.docx) ထုတ်မယ်"), key="fw_sp_export"):
+            if st.button(T("Export seating plan (.docx)", "Seating plan (.docx) ထုတ်မယ်"), key="fw_sp_export") or rfo.act_take("fw_sp_export"):
                 _sp_out = NOTES_DIR / _sp_name
                 seating_plan_to_docx(f"{current_project()} — FGD Seating Plan", _sp_sess, _sp_parts, _sp_out)
                 store_upload_existing("notes", _sp_name)
@@ -11982,8 +12922,8 @@ elif page == "Batch Processing":
         _addable = [f for f in _drive_audio
                     if f.get("name") not in _queued_names and Path(f["name"]).stem not in _done_stems]
         if not _drive_audio:
-            st.info(T("No audio in this project's Drive audio folder yet — upload the FGD files to Google Drive → ResearchFlow → <project> → audio, then come back.",
-                      "ဒီ project ရဲ့ Drive audio folder ထဲမှာ audio မရှိသေးဘူး — FGD ဖိုင်တွေကို Google Drive → ResearchFlow → <project> → audio ထဲ တင်ပြီးမှ ပြန်လာပါ။"))
+            st.info(T("No audio in this project's Drive audio folder yet — upload the FGD files to Google Drive → ResearchFlow Office → <project> → audio, then come back.",
+                      "ဒီ project ရဲ့ Drive audio folder ထဲမှာ audio မရှိသေးဘူး — FGD ဖိုင်တွေကို Google Drive → ResearchFlow Office → <project> → audio ထဲ တင်ပြီးမှ ပြန်လာပါ။"))
         else:
             if not _addable:
                 st.caption(T("All Drive audio files are already queued or transcribed.",
@@ -12169,7 +13109,7 @@ elif page == "Transcripts":
             with st.expander(f"{key}: {status}"):
                 for i, f in enumerate(files_in_group, start=1):
                     st.write(f"{i}. {f.name}")
-        if st.button(T("Merge all into full transcripts", "Full transcript ဖြစ်အောင် အကုန် Merge လုပ်မယ်")):
+        if st.button(T("Merge all into full transcripts", "Full transcript ဖြစ်အောင် အကုန် Merge လုပ်မယ်"), key="tr_merge_all") or rfo.act_take("tr_merge_all"):
             for key, files_in_group in sorted(multi_groups.items()):
                 parts = []
                 for i, f in enumerate(files_in_group, start=1):
@@ -12300,7 +13240,8 @@ elif page == "Data Cleansing":
     ]
     if st.session_state.get("s3_open") == 2:
         # 3.3 Coding: Codebook only — the other sections belong to 3.2.
-        _dc_tab = 4
+        # office7: + the "Quotes" sheet (bottom sheet tab, rfo_s33_tab) = section 5
+        _dc_tab = 5 if st.session_state.get("rfo_s33_tab") == 1 else 4
     else:
         _dc_req = st.session_state.pop("dc_tab_request", None)
         if isinstance(_dc_req, int) and 0 <= _dc_req < 4:
@@ -12317,7 +13258,7 @@ elif page == "Data Cleansing":
         _qc_metrics[3].metric(T("Corrected", "ပြင်ပြီး"), _qc_corrected_n)
         st.caption(T("Checks only flag possible issues such as [unclear] markers, missing speaker labels, and unusually short lines. They never change transcript text.",
                      "[unclear] အမှတ်အသား၊ speaker label မရှိခြင်း၊ အလွန်တိုတဲ့စာကြောင်း စတဲ့ ဖြစ်နိုင်တဲ့ပြဿနာတွေကိုပဲ စစ်ပါတယ်။ Transcript စာသားကို အလိုအလျောက် မပြင်ပါ။"))
-        if st.button(T("Run checks on full transcripts", "Full transcript တွေကို စစ်မယ်"), key="qc_run_all", type="primary", disabled=not _qc_full_files):
+        if st.button(T("Run checks on full transcripts", "Full transcript တွေကို စစ်မယ်"), key="qc_run_all", type="primary", disabled=not _qc_full_files) or rfo.act_take("qc_run_all", bool(_qc_full_files)):
             qc_run_all()
             _flash(T("Transcript checks completed.", "Transcript စစ်ဆေးပြီးပါပြီ။"))
             st.rerun()
@@ -12661,6 +13602,15 @@ elif page == "Data Cleansing":
                     _flash(T(f"Code added: {_new_id}.", f"Code ထည့်ပြီးပါပြီ: {_new_id}။"))
                     st.rerun()
 
+    elif _dc_tab == 5:
+        # office7: Quotes sheet of 3.3 — attach codebook codes to the quotes of the SAVED analysis files.
+        st.subheader(T("Quotes — attach codes", "Quote များ — code တပ်ရန်"))
+        st.caption(T("One row per quote from the saved analysis files (3.4). Pick up to 3 codes, a rating and a note, then Save codes. "
+                     "Transcripts and analysis files are never changed; codes are kept in this project's notes/coded_quotes.json.",
+                     "သိမ်းထားတဲ့ analysis ဖိုင်တွေ (3.4) ထဲက quote တစ်ခု တစ်ကြောင်း။ Code ၃ ခုအထိ၊ rating နဲ့ မှတ်စု ရွေးပြီး Code သိမ်းပါ။ "
+                     "Transcript နဲ့ analysis ဖိုင်တွေကို ဘယ်တော့မှ မပြင်ဘူး; code တွေကို ဒီ project ရဲ့ notes/coded_quotes.json မှာ သိမ်းတယ်။"))
+        _render_coded_quotes_editor(rfo.findings_to_rows(_ins_qual_findings()))
+
 elif page == "Market Analysis":
     st.title(T("Market Analysis", "ဈေးကွက် ခွဲခြမ်းစိတ်ဖြာမှု"))
 
@@ -12694,17 +13644,22 @@ elif page == "Market Analysis":
                  "Plan ထားတာနဲ့ ရောက်လာတဲ့ဒေတာကို တိုက်စစ်ပါ။ Data အမျိုးအစားအလိုက် သီးခြားရေတွက်ပြီး ဖိုင်နာမည်ကို session နဲ့ အလိုအလျောက် မချိတ်ဆက်ပါ။"))
     _survey_method = "Survey" in _analysis_methods
     _qual_method = any(_m in _analysis_methods for _m in ("IDI", "FGD"))
+    # v4.18: every cell below is a string on purpose. Mixing ints with the
+    # "Not applicable" / "Not set" strings made pandas infer an object column
+    # and pyarrow then failed to serialize it (ArrowInvalid: "Could not
+    # convert 'Not applicable' ... tried to convert to int64", column
+    # "Expected"). All-string columns serialize cleanly.
     _completeness_rows = [
-        {"Check": "Planned sessions", "Expected": len(_analysis_plan),
+        {"Check": "Planned sessions", "Expected": str(len(_analysis_plan)),
          "Received / done": f"{_analysis_completed} marked Completed", "Review": "Match status to the Fieldwork Plan" if _analysis_plan else "Set the plan in Proposal & Quotation"},
-        {"Check": "Survey responses", "Expected": _analysis_sample_target if _survey_method and _analysis_sample_target else ("Not set" if _survey_method else "Not applicable"),
-         "Received / done": len(_analysis_responses), "Review": "Compare with target and quotas" if _survey_method else "No Survey method in this project"},
-        {"Check": "Recruitment-list entries", "Expected": _analysis_sample_target if _qual_method and _analysis_sample_target else ("Not set" if _qual_method else "Not applicable"),
-         "Received / done": _analysis_participants, "Review": "List entries do not confirm attendance" if _qual_method else "No IDI / FGD method in this project"},
-        {"Check": "Qualitative sessions / full transcripts", "Expected": _analysis_qual_sessions,
+        {"Check": "Survey responses", "Expected": str(_analysis_sample_target) if _survey_method and _analysis_sample_target else ("Not set" if _survey_method else "Not applicable"),
+         "Received / done": str(len(_analysis_responses)), "Review": "Compare with target and quotas" if _survey_method else "No Survey method in this project"},
+        {"Check": "Recruitment-list entries", "Expected": str(_analysis_sample_target) if _qual_method and _analysis_sample_target else ("Not set" if _qual_method else "Not applicable"),
+         "Received / done": str(_analysis_participants), "Review": "List entries do not confirm attendance" if _qual_method else "No IDI / FGD method in this project"},
+        {"Check": "Qualitative sessions / full transcripts", "Expected": str(_analysis_qual_sessions),
          "Received / done": f"{len(full_files)} full transcript(s); {len(pending)} group(s) unmerged", "Review": "Match each transcript to its session" if _qual_method else "Not applicable"},
         {"Check": "Survey source files", "Expected": "As specified in plan", "Received / done": f"{len(_analysis_survey_files)} file(s), {_analysis_survey_rows} row(s)", "Review": "Confirm file coverage and duplicates"},
-        {"Check": "Transcript quality review", "Expected": len(full_files),
+        {"Check": "Transcript quality review", "Expected": str(len(full_files)),
          "Received / done": f"{_analysis_qc_checked} checked; {_analysis_qc_needs} need correction", "Review": "Resolve flagged items on Data Cleansing" if _analysis_qc_needs or _analysis_qc_checked < len(full_files) else "Review complete"},
     ]
     st.dataframe(pd.DataFrame(_completeness_rows), use_container_width=True, hide_index=True)
@@ -12921,7 +13876,7 @@ elif page == "Market Analysis":
                 st.caption("Evidence: " + _ec_score)
             else:
                 st.caption(T("Evidence: not yet verified.", "Evidence: မစစ်ရသေးဘူး။"))
-            if st.button(T("Verify evidence", "Evidence စစ်မယ်"), key="ma_verify_evidence"):
+            if st.button(T("Verify evidence", "Evidence စစ်မယ်"), key="ma_verify_evidence") or rfo.act_take("ma_verify_evidence"):
                 with st.spinner(T("Verifying quotes against transcripts... (no AI call)", "Transcript တွေနဲ့ quote တွေ တိုက်စစ်နေတယ်... (AI မသုံးဘူး)")):
                     _ev_results, _ev_score, _ev_path = run_evidence_check(saved_selected)
                 st.success(T(f"Verified: {_ev_score[0]} of {_ev_score[1]} findings",
@@ -13421,7 +14376,7 @@ elif page == "Reports":
 
         # v3.28: pre-export checks — warnings only, exports are never blocked.
         st.subheader(T("Pre-export checks", "ထုတ်ခင် စစ်ဆေးခြင်း"))
-        if st.button(T("Run pre-export checks", "ထုတ်ခင် စစ်မယ်"), key="report_precheck_btn"):
+        if st.button(T("Run pre-export checks", "ထုတ်ခင် စစ်မယ်"), key="report_precheck_btn") or rfo.act_take("report_precheck_btn"):
             _en_issues = report_english_check(_pptx_text)
             _unverified, _ev_total, _ev_note = report_evidence_warnings(_analysis_text)
             st.session_state["report_precheck"] = {"en": _en_issues, "unverified": _unverified, "total": _ev_total, "note": _ev_note, "stem": _stem}
@@ -13709,10 +14664,15 @@ with _rfo_btn_box:
             st.session_state["page"] = st.session_state.get(f"stage_last_{_nx}", _STAGE_HOME[_nx])
             st.rerun()
     if _stage_no:
+        _rfo_bk = _stage_nav_back(_stage_no, _rfo_cur_i)  # office-merge: main v4.15 Back rule
+        if _rfo_bk[0] == "stage":
+            st.button(T("← Back", "← အနောက်"), key="rfo_prev", use_container_width=True,
+                      on_click=_rfo_open_substep, args=(f"{_rfo_bk[1]}.{_rfo_bk[2] + 1}",))
         st.button(T("← Back to Dashboard", "← Dashboard ကို ပြန်သွားရန်"), key="rfo_back",
                   on_click=_rfo_goto, args=("Dashboard",))
 
 # office-ui start
+rfo.act_end()  # office7: say so when a ribbon action could not run
 if page != "Dashboard":
     rfo.status_bar(_rfo_status_left + " · " + _rfo_n_txt, f"{_storage_label} · v{APP_VERSION}")
 # office-ui end

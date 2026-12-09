@@ -6,6 +6,10 @@ google-genai
 python-pptx
 python-docx
 pandas
+# v4.18: pyarrow 26.0.1 is a known segfault (apache/arrow#50471) — Streamlit
+# Cloud itself flagged it and replaced it with 24.0.0. Pin it so no fresh
+# environment build can install the segfaulting version again.
+pyarrow==24.0.0
 openpyxl
 google-api-python-client
 google-auth
