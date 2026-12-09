@@ -1492,6 +1492,24 @@ def sheet_tabs(sheets, key: str = "rfo_sheets") -> None:
                       on_click=cb, args=args if cb else None)
 
 
+def _summary_html(title, summary) -> str:
+    """office11: the Summary pane's markup (unchanged) — one place, so the pane can be drawn again."""
+    rows = "".join('<div class="rfo-sum-row"><span>' + _esc(a) + "</span><b>" + _esc(b) + "</b></div>"
+                   for a, b in (summary or []))
+    return '<div class="rfo-side-h">' + _esc(title) + "</div>" + '<div class="rfo-side-b">' + rows + "</div>"
+
+
+def _canvas_head_html(crumb, title, desc, status) -> str:
+    """office11: the canvas header's markup (unchanged) — one place, so the pill can be drawn again."""
+    pill = ""
+    if status:
+        pill = '<span class="rfo-pill ' + (status[1] if status[1] in ("done", "now", "todo") else "todo") + '">' \
+               + _esc(status[0]) + "</span>"
+    return ('<div class="rfo-canvas-h">' + (('<div class="rfo-crumb">' + _esc(crumb) + "</div>") if crumb else "")
+            + '<div class="rfo-h">' + _esc(title) + pill + "</div>"
+            + (('<p class="rfo-d">' + _esc(desc) + "</p>") if desc else "") + "</div>")
+
+
 class Frame:
     """Handle returned by frame_begin(): the page body is written inside it
     until close(); `buttons` is the place for the pane's buttons."""
@@ -1500,6 +1518,21 @@ class Frame:
         self._open = []
         self.buttons = None
         self.body = None
+        # office11: placeholders, so the pane and the header pill can be drawn again at the end of the run
+        self._sum_box = None
+        self._sum_title = ""
+        self._head_box = None
+        self._head = None
+
+    def refresh_summary(self, summary, status=None):
+        """office11: draw the Summary pane again with new rows — and, when
+        status (text, kind) is given, the pill after the title. Same markup
+        as the first draw; nothing else on the page moves."""
+        if self._sum_box is not None:
+            self._sum_box.markdown(_summary_html(self._sum_title, summary), unsafe_allow_html=True)
+        if status and self._head_box is not None and self._head is not None:
+            self._head_box.markdown(_canvas_head_html(self._head[0], self._head[1], self._head[2], status),
+                                    unsafe_allow_html=True)
 
     def _enter(self, cm):
         cm.__enter__()
@@ -1525,19 +1558,13 @@ def frame_begin(crumb: str = "", title: str = "", desc: str = "", status=None, s
     canvas = row.container(key="rfo_canvas")
     if side:
         pane = row.container(key="rfo_side")
-        rows = "".join('<div class="rfo-sum-row"><span>' + _esc(a) + "</span><b>" + _esc(b) + "</b></div>"
-                       for a, b in (summary or []))
-        pane.markdown('<div class="rfo-side-h">' + _esc(side_title or L("Summary", "အကျဉ်းချုပ်")) + "</div>"
-                      + '<div class="rfo-side-b">' + rows + "</div>", unsafe_allow_html=True)
+        f._sum_title = side_title or L("Summary", "အကျဉ်းချုပ်")
+        f._sum_box = pane.empty()   # office11: a placeholder holding the same markdown, see Frame.refresh_summary
+        f._sum_box.markdown(_summary_html(f._sum_title, summary), unsafe_allow_html=True)
         f.buttons = pane.container(key="rfo_side_btns")
-    pill = ""
-    if status:
-        pill = '<span class="rfo-pill ' + (status[1] if status[1] in ("done", "now", "todo") else "todo") + '">' \
-               + _esc(status[0]) + "</span>"
-    canvas.markdown(
-        '<div class="rfo-canvas-h">' + (('<div class="rfo-crumb">' + _esc(crumb) + "</div>") if crumb else "")
-        + '<div class="rfo-h">' + _esc(title) + pill + "</div>"
-        + (('<p class="rfo-d">' + _esc(desc) + "</p>") if desc else "") + "</div>", unsafe_allow_html=True)
+    f._head = (crumb, title, desc)
+    f._head_box = canvas.empty()    # office11: same, for the pill after the title
+    f._head_box.markdown(_canvas_head_html(crumb, title, desc, status), unsafe_allow_html=True)
     f.body = canvas.container(key="rfo_canvas_b")
     f._enter(f.body)
     return f

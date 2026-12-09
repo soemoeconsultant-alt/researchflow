@@ -37,6 +37,26 @@ try:
         rfo._rf_src_hash = _rfo_h
 except Exception:
     pass
+# office11: Part B (rf_persona) + the helper's Parts C (rf_audit) and D (rf_infographic).
+# Each import is guarded on its own: a fault in one of these files never stops the rest of the app.
+rfp = rfc = rfd = None
+_rf_side_err = {}
+for _rf_side in ("rf_persona", "rf_audit", "rf_infographic"):
+    try:
+        _rf_side_mod = _rf_il.import_module(_rf_side)
+        with open(_rf_side_mod.__file__, "rb") as _rf_side_f:
+            _rf_side_h = _rf_hl.md5(_rf_side_f.read()).hexdigest()
+        if getattr(_rf_side_mod, "_rf_src_hash", None) != _rf_side_h:
+            _rf_side_mod = _rf_il.reload(_rf_side_mod)
+            _rf_side_mod._rf_src_hash = _rf_side_h
+        if _rf_side == "rf_persona":
+            rfp = _rf_side_mod
+        elif _rf_side == "rf_audit":
+            rfc = _rf_side_mod
+        else:
+            rfd = _rf_side_mod
+    except Exception as _rf_side_e:
+        _rf_side_err[_rf_side] = f"{type(_rf_side_e).__name__}: {str(_rf_side_e)[:200]}"
 # office-ui end
 from pathlib import Path
 from google import genai
@@ -77,7 +97,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office8"
+APP_VERSION = "4.18-office11"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -3096,19 +3116,54 @@ def get_gemini_client():
     return genai.Client(api_key=api_key)
 
 
+GEMINI_TIMEOUT_S = 180  # office11: longest wait for ONE model's answer in ask_gemini (not used by transcription)
+
+
+def _gemini_timeout_config():
+    """office11: the per-request setting that ends one ask_gemini call after
+    GEMINI_TIMEOUT_S seconds. Built from the SDK's own types, with no network
+    call. None when the installed google-genai cannot build it — the call
+    then runs without a limit, exactly as before office11."""
+    try:
+        from google.genai import types as _gt
+        return _gt.GenerateContentConfig(
+            http_options=_gt.HttpOptions(timeout=GEMINI_TIMEOUT_S * 1000))  # the SDK counts milliseconds
+    except Exception:
+        return None
+
+
 def ask_gemini(prompt):
-    """Try each model in order; return (text, model_used)."""
+    """Try each model in order; return (text, model_used), or (None, message).
+    office11: each model gets at most GEMINI_TIMEOUT_S seconds, and the
+    message lists EVERY model's error (type, first 200 characters, seconds
+    waited) instead of only the last one."""
     client = get_gemini_client()
     if client is None:
         return None, "GEMINI_API_KEY not set"
-    last_error = None
+    _cfg = _gemini_timeout_config()
+    _errors = []
     for model in MODELS:
+        _t0 = time.time()
         try:
-            response = client.models.generate_content(model=model, contents=prompt)
+            if _cfg is None:
+                response = client.models.generate_content(model=model, contents=prompt)
+            else:
+                try:
+                    response = client.models.generate_content(model=model, contents=prompt, config=_cfg)
+                except (TypeError, ValueError) as _opt_err:
+                    # Only an SDK that refuses the timeout setting itself lands here: that is a
+                    # TypeError / ValueError (pydantic's validation error is a ValueError) raised at
+                    # once, before anything is sent. API errors (quota, key, server) and timeouts are
+                    # other error types and are never tried again; a broken-JSON answer or anything
+                    # that took longer than 2 s is not treated as a refused setting either.
+                    if isinstance(_opt_err, json.JSONDecodeError) or time.time() - _t0 > 2:
+                        raise
+                    _cfg = None  # this SDK does not take the setting: call without it, once, from here on
+                    response = client.models.generate_content(model=model, contents=prompt)
             return response.text, model
         except Exception as e:
-            last_error = e
-    return None, f"All models failed: {last_error}"
+            _errors.append(f"{model}: {type(e).__name__}: {str(e)[:200]} (after {int(time.time() - _t0)} s)")
+    return None, "All models failed — " + " | ".join(_errors)
 
 
 # --- Brief AI fill (v3.95) ---
@@ -9456,6 +9511,25 @@ def _coded_quotes_path():
     return _safe_storage_path("notes", CODED_QUOTES_FILE)
 
 
+_CODED_QUOTES_CORE = ("id", "quote", "speaker", "source", "analysis_file", "finding", "section",
+                      "codes", "rating", "note")
+_CODED_QUOTES_OPT_STR = ("participant_id", "department", "chunk_file", "timestamp", "evidence",
+                         "confidence", "dimension", "evp")  # office11: optional, contract v1
+
+
+def _coded_quotes_plain(v, depth=0):
+    """True when an unknown value is plain JSON data that is safe to keep."""
+    if v is None or isinstance(v, (str, int, float, bool)):
+        return not (isinstance(v, float) and v != v)
+    if depth >= 3:
+        return False
+    if isinstance(v, list):
+        return len(v) <= 200 and all(_coded_quotes_plain(x, depth + 1) for x in v)
+    if isinstance(v, dict):
+        return len(v) <= 200 and all(isinstance(k, str) and _coded_quotes_plain(x, depth + 1) for k, x in v.items())
+    return False
+
+
 def _coded_quotes_clean(data):
     """Validated copy, or None when the data is not a coded-quotes file."""
     if not isinstance(data, dict) or not isinstance(data.get("quotes"), list):
@@ -9469,14 +9543,33 @@ def _coded_quotes_clean(data):
         _codes = list(dict.fromkeys(_codes))[:_CODED_QUOTES_MAX_CODES]
         _rating = str(_q.get("rating") or "").strip()
         _note = str(_q.get("note") or "").strip()
-        if not _id or _id in _seen or not (_codes or _rating or _note):
+        # office11: the optional persona fields (contract v1) and any other plain unknown key are KEPT,
+        # so a save from the Quotes tab never wipes the mapping data. Empty ones are left out.
+        _extra = {}
+        for _k, _v in _q.items():
+            if not isinstance(_k, str) or _k in _CODED_QUOTES_CORE:
+                continue
+            if _k in _CODED_QUOTES_OPT_STR:
+                _v = " ".join(str(_v if _v is not None else "").split())
+                if _k == "participant_id" and _v == "Unmapped":
+                    _v = ""
+                if _v:
+                    _extra[_k] = _v
+            elif _k == "unclear":
+                if _v is True:
+                    _extra[_k] = True
+            elif _v not in (None, "", [], {}) and _coded_quotes_plain(_v):
+                _extra[_k] = _v
+        if not _id or _id in _seen or not (_codes or _rating or _note or _extra):
             continue
         _seen.add(_id)
-        _out.append({"id": _id, "quote": str(_q.get("quote") or ""),
-                     "speaker": str(_q.get("speaker") or ""), "source": str(_q.get("source") or ""),
-                     "analysis_file": str(_q.get("analysis_file") or ""),
-                     "finding": str(_q.get("finding") or ""), "section": str(_q.get("section") or ""),
-                     "codes": _codes, "rating": _rating, "note": _note})
+        _row = {"id": _id, "quote": str(_q.get("quote") or ""),
+                "speaker": str(_q.get("speaker") or ""), "source": str(_q.get("source") or ""),
+                "analysis_file": str(_q.get("analysis_file") or ""),
+                "finding": str(_q.get("finding") or ""), "section": str(_q.get("section") or ""),
+                "codes": _codes, "rating": _rating, "note": _note}
+        _row.update(_extra)
+        _out.append(_row)
     return {"version": 1, "quotes": _out}
 
 
@@ -9600,15 +9693,74 @@ def _render_coded_quotes_editor(rows):
             _rt = _rate_id.get(_rt.strip(), _rt.strip()) if isinstance(_rt, str) and _rt.strip() else ""
             _nt = _e.get("Note")
             _nt = _nt.strip() if isinstance(_nt, str) else ""
-            if _codes or _rt or _nt:
-                _new.append({"id": _r["id"], "quote": _r["quote"], "speaker": _r["speaker"],
-                             "source": _r["source"], "analysis_file": _r.get("analysis_file", ""),
-                             "finding": _r["finding"], "section": _r.get("section", ""),
-                             "codes": _codes, "rating": _rt, "note": _nt})
+            _old = _saved.get(_r["id"]) or {}  # office11: a saved row keeps its own finding/section + optional fields
+            _keep = {_k: _v for _k, _v in _old.items() if _k not in _CODED_QUOTES_CORE}
+            if _codes or _rt or _nt or _keep:
+                _row = {"id": _r["id"], "quote": _r["quote"], "speaker": _r["speaker"],
+                        "source": _r["source"], "analysis_file": _old.get("analysis_file") or _r.get("analysis_file", ""),
+                        "finding": _old.get("finding") or _r["finding"],
+                        "section": _old.get("section") or _r.get("section", ""),
+                        "codes": _codes, "rating": _rt, "note": _nt}
+                _row.update(_keep)
+                _new.append(_row)
         save_coded_quotes({"version": 1, "quotes": _new})
         _flash(T(f"Codes saved — {sum(1 for q in _new if q['codes'])} quotes coded.",
                  f"Code တွေ သိမ်းပြီးပြီ — quote {sum(1 for q in _new if q['codes'])} ခု code တပ်ပြီး။"))
         st.rerun()
+
+
+# --- office11: storage + inputs for rf_persona (Part B) and the helper's C/D -----------
+def _rfp_store():
+    """notes/ files for rf_persona: local first, the Drive copy once per session when the
+    local file is missing; writes go through store_write_text (atomic + backup + Drive)."""
+    def _read(name):
+        _p = _safe_storage_path("notes", name)
+        if _p.exists():
+            return _p.read_text(encoding="utf-8")
+        _miss = f"_rfp_miss::{current_project()}::{name}"
+        if drive_available() and not st.session_state.get(_miss):
+            try:
+                _found = _drive_find_file("notes", name)
+                if not _found:
+                    st.session_state[_miss] = True
+                else:
+                    _tmp = _p.with_name(f".{name}.dl")
+                    drive_download(_found["id"], _tmp)
+                    _text = _tmp.read_text(encoding="utf-8")
+                    _tmp.unlink()
+                    json.loads(_text)
+                    _atomic_write_text(_p, _text)
+                    return _text
+            except Exception:
+                st.session_state[_miss] = True
+        return None
+
+    def _write(name, text):
+        _stop_if_damaged(name)
+        store_write_text("notes", name, text)
+
+    return rfp.Store(_read, _write, guard=_stop_if_damaged,
+                     now=lambda: _batch_now().strftime("%Y-%m-%d %H:%M"))
+
+
+def _rfp_pieces():
+    return [f.name for f in get_transcript_files()]
+
+
+def _rfp_read_piece(name):
+    for _f in get_transcript_files():
+        if _f.name == name:
+            return _f.read_text(encoding="utf-8", errors="replace")
+    return ""
+
+
+def _rfp_save_quotes(rows):
+    save_coded_quotes({"version": 1, "quotes": list(rows)})
+
+
+def _rfp_missing(name):
+    st.warning(T(f"This part is not available right now ({name}: {_rf_side_err.get(name, 'not loaded')}). The rest of the app is not affected.",
+                 f"ဒီအပိုင်းကို အခု သုံးလို့မရသေးဘူး ({name}: {_rf_side_err.get(name, 'not loaded')})။ App ရဲ့ ကျန်တဲ့အပိုင်းတွေ မထိခိုက်ဘူး။"))
 
 
 def _codebook_default():
@@ -10003,6 +10155,14 @@ def _s3_substep_state():
     _cb_n = len(_cb_data.get("codes") or []) if isinstance(_cb_data, dict) else 0
     _an_n = len(list(ANALYSIS_DIR.glob("*_analysis.txt")))
     _rep_n = len(list(REPORTS_DIR.glob("*.pptx"))) + len(list(REPORTS_DIR.glob("*.docx")))
+    # office11: wording only (Done / started rules unchanged) — how many quotes carry a code in the saved coding file
+    try:
+        _cq_n = sum(1 for _q in ((load_coded_quotes()[0] or {}).get("quotes") or [])
+                    if isinstance(_q, dict) and _q.get("codes"))
+    except Exception:
+        _cq_n = 0
+    _cq_en = f" · {_cq_n} quote(s) coded" if _cq_n else ""
+    _cq_mm = f" · Quote {_cq_n} ခု code တပ်ပြီး" if _cq_n else ""
     return [
         (_done["3.1"], len(_audio) > 0 or _queue_n > 0 or len(_trs) > 0,
          f"{len(_trs)} transcript(s)" if _trs else
@@ -10011,14 +10171,16 @@ def _s3_substep_state():
          (f"အသံ {len(_audio)} ဖိုင် · transcript မရှိသေးဘူး" if _audio else "Transcript မရှိသေးဘူး")),
         (_done["3.2"], len(_full) > 0 or _qc_checked > 0,
          f"Checked {_qc_checked}" if _qc_checked else
-         (f"{len(_full)} full transcript(s)" if _full else "No full transcript yet"),
+         (f"{len(_full)} full transcript(s) · 0 checked" if _full else "No full transcript yet"),
          f"စစ်ပြီး {_qc_checked} ခု" if _qc_checked else
-         (f"Full transcript {len(_full)} ခု" if _full else "Full transcript မရှိသေးဘူး")),
+         (f"Full transcript {len(_full)} ခု · စစ်ပြီး 0" if _full else "Full transcript မရှိသေးဘူး")),
         (_done["3.3"], _codebook_path().exists(),
          # load_codebook() returns the DEFAULT (26 codes) when no file is
          # saved — count codes only when a saved file exists.
-         f"{_cb_n} codes · 5 dimensions" if _codebook_path().exists() and _cb_n else "No codebook yet",
-         f"Code {_cb_n} ခု · 5 dimensions" if _codebook_path().exists() and _cb_n else "Codebook မရှိသေးဘူး"),
+         (f"{_cb_n} codes · 5 dimensions" + _cq_en) if _codebook_path().exists() and _cb_n else
+         (f"No codebook saved yet{_cq_en}" if _cq_n else "No codebook yet"),
+         (f"Code {_cb_n} ခု · 5 dimensions" + _cq_mm) if _codebook_path().exists() and _cb_n else
+         (f"Codebook မသိမ်းရသေးဘူး{_cq_mm}" if _cq_n else "Codebook မရှိသေးဘူး")),
         (_done["3.4"], len(_trs) > 0 or _an_n > 0,
          f"{_an_n} analysis/analyses saved" if _an_n else "No analysis yet",
          f"Analysis {_an_n} ခု သိမ်းပြီးပြီ" if _an_n else "Analysis မရှိသေးဘူး"),
@@ -10145,11 +10307,22 @@ def _render_s3_accordion():
                 st.rerun()
 
 
+def _rf_s3_export_hint(msg):
+    """office11: the 3.5 pane button on the Reports page only explains how to
+    export. The text goes to the usual one-shot note at the top of the page
+    (_flash) AND is kept for a toast on the next run — a toast drawn right
+    before st.rerun() could be lost. Builds nothing, saves nothing."""
+    st.session_state["_rf_s3_export_hint"] = msg
+    _flash(msg, kind="info")
+
+
 def _render_s3_nav_buttons():
     """Sticky bottom buttons for Stage 3 (script §3(ဃ)). The main button
     moves to the next sub-step — from a stage's last sub-step it goes to
-    the next stage's first; on 3.5 it reads 'Report ထုတ်မယ်' and goes to
-    the Reports page, where the export controls live. It saves nothing by
+    the next stage's first; on 3.5 it reads 'Go to Reports →' and goes to
+    the Reports page, where the export controls live; when the Reports page
+    is already open it reads 'How to export' and only shows the export hint
+    (note at the top + toast) — it never builds a report. It saves nothing by
     itself: each sub-step saves through its own controls (upload,
     QC save, codebook save, analysis, report export), so navigating never
     loses saved work and never writes an unconfirmed draft. 'Save only'
@@ -10164,8 +10337,13 @@ def _render_s3_nav_buttons():
     # v4.13: "next" is the next VISIBLE sub-step in display order.
     _next = _ui_next_visible(3, _open)
     _is_last = _next is None
-    _main_en = "Generate the report" if _is_last else "Save and go to next step →"
-    _main_mm = "Report ထုတ်မယ်" if _is_last else "သိမ်းပြီး နောက်တစ်ဆင့် →"
+    # office11: honest labels on the last sub-step — this button never builds a report
+    _on_reports = _is_last and st.session_state.get("page") == "Reports"
+    _rf_hint_now = st.session_state.pop("_rf_s3_export_hint", None)
+    if _rf_hint_now and _on_reports:
+        st.toast(_rf_hint_now)
+    _main_en = ("How to export" if _on_reports else "Go to Reports →") if _is_last else "Save and go to next step →"
+    _main_mm = ("Export လုပ်နည်း" if _on_reports else "Reports သို့ →") if _is_last else "သိမ်းပြီး နောက်တစ်ဆင့် →"
     st.markdown(
         "<style>"
         '[class*="st-key-rf_s3_nav"] { position: sticky; bottom: 0; z-index: 999; '
@@ -10184,8 +10362,8 @@ def _render_s3_nav_buttons():
                     if st.session_state.get("page") != "Reports":
                         st.session_state["page"] = "Reports"
                     else:
-                        _flash(T("Pick an analysis and report type above, then export — the files appear in the deliverables list.",
-                                 "အပေါ်မှာ analysis နဲ့ report type ရွေးပြီး export လုပ်ပါ — ဖိုင်တွေ deliverable စာရင်းမှာ ပေါ်မယ်။"), kind="info")
+                        _rf_s3_export_hint(T("Pick an analysis and report type above, then export — the files appear in the deliverables list.",
+                                 "အပေါ်မှာ analysis နဲ့ report type ရွေးပြီး export လုပ်ပါ — ဖိုင်တွေ deliverable စာရင်းမှာ ပေါ်မယ်။"))
                     st.rerun()
                 else:
                     _s3_go_substep(_next)
@@ -10820,7 +10998,8 @@ if st.session_state.get("_last_scrolled_page") != page:
 # content — every value in an export comes from the project's OWN brief
 # and saved analysis.
 REPORT_TYPES = ["Summary", "Topline report", "Full report", "Presentation",
-                "Data only", "Tabulation", "Transcripts"]
+                "Data only", "Tabulation", "Transcripts",
+                "Employee Personas"]  # office11: the helper's Part D (rf_infographic), audit-gated, no AI
 REPORT_TYPES_BUILT = {"Summary", "Topline report", "Full report", "Presentation", "Data only", "Tabulation", "Transcripts"}
 
 # --- Batch transcription from Drive (v3.97) ---
@@ -11295,9 +11474,11 @@ if _stage_no:
                            for _ti, (_en, _mm) in enumerate(_RFO_DC_TABS)]
         elif page == "Data Cleansing" and _rfo_cur_i == 2:
             # office7: 3.3's two sheets (clone: Codebook / Quotes)
-            _rfo_ct = st.session_state.get("rfo_s33_tab") if st.session_state.get("rfo_s33_tab") in (1, 2) else 0  # office8-B
+            _rfo_ct = st.session_state.get("rfo_s33_tab") if st.session_state.get("rfo_s33_tab") in (1, 2, 3, 4, 5, 6) else 0  # office8-B; office11: +4 persona sheets
             _rfo_sheets = [(T(_en, _mm), _rfo_ct == _ti, _rfo_set_tab, ("rfo_s33_tab", _ti, page))
-                           for _ti, (_en, _mm) in enumerate([("Codebook", "Codebook"), ("Quotes", "Quote များ"), ("Personas", "Persona များ")])]
+                           for _ti, (_en, _mm) in enumerate([("Codebook", "Codebook"), ("Quotes", "Quote များ"), ("Personas", "Persona များ"),
+                                                     ("Setup", "Setup"), ("Speakers", "Speaker များ"),
+                                                     ("Tags", "Tag များ"), ("Matrix", "Matrix")])]
     elif _stage_no == 2:
         # office6: the sheet tabs are the only section control now (the page's "Section" radio is hidden):
         # first the ways this sub-step offers, then the open page's other sections, so nothing is unreachable.
@@ -11714,7 +11895,8 @@ elif page == "Client Brief":
         if not str(_paste_text or "").strip():
             st.warning(T("Paste some brief text first.", "Brief စာသား အရင် ကူးထည့်ပါ။"))
         else:
-            _filled, _empty, _fill_err = brief_ai_fill(_paste_text)
+            with st.spinner(T("AI is reading the brief… (up to a few minutes)", "AI က brief ကို ဖတ်နေပါတယ်… (မိနစ်အနည်းငယ် ကြာနိုင်)")):
+                _filled, _empty, _fill_err = brief_ai_fill(_paste_text)
             if _fill_err:
                 st.error(_fill_err)
             else:
@@ -13418,7 +13600,7 @@ elif page == "Data Cleansing":
     if st.session_state.get("s3_open") == 2:
         # 3.3 Coding: Codebook only — the other sections belong to 3.2.
         # office7: + the "Quotes" sheet (bottom sheet tab, rfo_s33_tab) = section 5
-        _dc_tab = {1: 5, 2: 6}.get(st.session_state.get("rfo_s33_tab"), 4)  # office8-B: 6 = Personas (read-only)
+        _dc_tab = {1: 5, 2: 6, 3: 7, 4: 8, 5: 9, 6: 10}.get(st.session_state.get("rfo_s33_tab"), 4)  # office8-B: 6 = Personas (read-only); office11: 7–10 = rf_persona
     else:
         _dc_req = st.session_state.pop("dc_tab_request", None)
         if isinstance(_dc_req, int) and 0 <= _dc_req < 4:
@@ -13439,6 +13621,9 @@ elif page == "Data Cleansing":
             qc_run_all()
             _flash(T("Transcript checks completed.", "Transcript စစ်ဆေးပြီးပါပြီ။"))
             st.rerun()
+        # office11: wording only — the checks never set a status
+        st.caption(T("Running the checks only flags possible issues. Each transcript stays 'Unchecked' until you set its status yourself in '2 · Review & correct'.",
+                     "စစ်ဆေးတာက ဖြစ်နိုင်တဲ့ပြဿနာတွေကို အမှတ်အသားပြရုံပဲ။ '၂ · ပြန်စစ်ပြီး ပြင်ရန်' မှာ ကိုယ်တိုင် status မသတ်မှတ်မချင်း transcript တိုင်း 'Unchecked' အဖြစ် ရှိနေမယ်။"))
         if _qc_pending_groups:
             st.info(T(f"{len(_qc_pending_groups)} interview group(s) still have unmerged chunks. Merge them on the Transcripts page before final quality review.",
                       f"Interview group {len(_qc_pending_groups)} ခုမှာ မပေါင်းရသေးတဲ့ chunk ရှိနေပါတယ်။ နောက်ဆုံး quality review မလုပ်ခင် Transcripts page မှာ merge လုပ်ပါ။"))
@@ -13786,7 +13971,7 @@ elif page == "Data Cleansing":
                      "Transcripts and analysis files are never changed; codes are kept in this project's notes/coded_quotes.json.",
                      "သိမ်းထားတဲ့ analysis ဖိုင်တွေ (3.4) ထဲက quote တစ်ခု တစ်ကြောင်း။ Code ၃ ခုအထိ၊ rating နဲ့ မှတ်စု ရွေးပြီး Code သိမ်းပါ။ "
                      "Transcript နဲ့ analysis ဖိုင်တွေကို ဘယ်တော့မှ မပြင်ဘူး; code တွေကို ဒီ project ရဲ့ notes/coded_quotes.json မှာ သိမ်းတယ်။"))
-        _render_coded_quotes_editor(rfo.findings_to_rows(_ins_qual_findings()))
+        _render_coded_quotes_editor(rfo.findings_to_rows(_ins_qual_findings(), merge_twins=True))
 
     elif _dc_tab == 6:
         # office8-B: Personas sheet of 3.3 — READ-ONLY. Uses only the two existing loaders; nothing is written.
@@ -13794,6 +13979,38 @@ elif page == "Data Cleansing":
         _pv_cb, _pv_cb_bad = load_codebook()
         rfo.render_persona_view(_pv_data.get("quotes", []), _pv_cb, L=T, corrupt=_pv_bad,
                                 codebook_corrupt=_pv_cb_bad, quotes_tab=T("Quotes", "Quote များ"))
+
+    elif _dc_tab in (7, 8, 9, 10):
+        # office11: persona mapping + coding additions (rf_persona, Part B). No AI call on these sheets.
+        if rfp is None:
+            _rfp_missing("rf_persona")
+        else:
+            try:
+                _pm_cb, _pm_cb_bad = load_codebook()
+                _pm_store = _rfp_store()
+                if _dc_tab == 7:
+                    rfp.render_setup(_pm_store, T, _pm_cb)
+                else:
+                    _pm_data, _pm_bad = load_coded_quotes()
+                    _pm_quotes = _pm_data.get("quotes", [])
+                    if _dc_tab == 8:
+                        rfp.render_speakers(_pm_store, T, _rfp_pieces(), _rfp_read_piece, quotes=None if _pm_bad else _pm_quotes,
+                                            save_quotes=None if _pm_bad else _rfp_save_quotes, codebook=_pm_cb)
+                    elif _dc_tab == 9:
+                        rfp.render_tags(_pm_store, T, _pm_quotes, _rfp_save_quotes, _pm_cb, _rfp_pieces(), _rfp_read_piece,
+                                        quotes_bad=_pm_bad)
+                    else:
+                        rfp.render_matrix(_pm_store, T, _pm_quotes, _pm_cb, rfc=rfc, pieces=_rfp_pieces(),
+                                          read_piece=_rfp_read_piece)
+                        if rfc is None:
+                            _rfp_missing("rf_audit")
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except Exception as _pm_e:
+                if type(_pm_e).__name__ in ("RerunException", "StopException", "RerunData"):
+                    raise
+                st.error(T(f"This sheet hit a fault and was stopped; nothing else is affected. ({type(_pm_e).__name__}: {str(_pm_e)[:200]})",
+                           f"ဒီ sheet မှာ ချို့ယွင်းချက်ဖြစ်လို့ ရပ်လိုက်တယ်; တခြားဘာမှ မထိခိုက်ဘူး။ ({type(_pm_e).__name__}: {str(_pm_e)[:200]})"))
 
 elif page == "Market Analysis":
     st.title(T("Market Analysis", "ဈေးကွက် ခွဲခြမ်းစိတ်ဖြာမှု"))
@@ -14371,15 +14588,29 @@ elif page == "Reports":
             ("Tabulation", f"{_stem}_tabulation.xlsx"),
             ("Transcripts", f"{_stem}_transcripts.docx"),
         ]
-        _report_done_n = sum(1 for _kind, _name in _report_artifacts if (REPORTS_DIR / _name).exists())
-        st.caption(T("Deliverables order: Summary → Topline report → Full report → Presentation → Data only → Tabulation → Transcripts.",
-                     "Deliverable အစဉ်: Summary → Topline report → Full report → Presentation → Data only → Tabulation → Transcripts။"))
-        st.caption(T(f"Prepared for this analysis: {_report_done_n} of 7 deliverables.",
-                     f"ဒီ analysis အတွက် ပြင်ဆင်ပြီး deliverable: ၇ ခုမှာ {_report_done_n} ခု။"))
-        st.dataframe(pd.DataFrame([
-            {"Step": i, "Deliverable": T(_kind, _kind), "Status": T("Ready", "ရှိပြီး") if (REPORTS_DIR / _name).exists() else T("Not prepared", "မပြင်ဆင်ရသေး"), "File": _name}
-            for i, (_kind, _name) in enumerate(_report_artifacts, start=1)
-        ]), use_container_width=True, hide_index=True)
+        # office11: the count line + table are drawn into a placeholder and drawn again after the export
+        # buttons further down, so a file exported in this run is counted in this run. (No rerun: a rerun
+        # would wipe the "Done" line and the Download button.)
+        _deliv_box = st.empty()
+        _deliv_seen = []
+
+        def _draw_deliverables():
+            _ready = tuple((REPORTS_DIR / _name).exists() for _kind, _name in _report_artifacts)
+            if _deliv_seen and _deliv_seen[-1] == _ready:
+                return  # nothing new since the last draw
+            _deliv_seen.append(_ready)
+            _report_done_n = sum(_ready)
+            with _deliv_box.container():
+                st.caption(T("Deliverables order: Summary → Topline report → Full report → Presentation → Data only → Tabulation → Transcripts.",
+                             "Deliverable အစဉ်: Summary → Topline report → Full report → Presentation → Data only → Tabulation → Transcripts။"))
+                st.caption(T(f"Prepared for this analysis: {_report_done_n} of 7 deliverables.",
+                             f"ဒီ analysis အတွက် ပြင်ဆင်ပြီး deliverable: ၇ ခုမှာ {_report_done_n} ခု။"))
+                st.dataframe(pd.DataFrame([
+                    {"Step": i, "Deliverable": T(_kind, _kind), "Status": T("Ready", "ရှိပြီး") if (REPORTS_DIR / _name).exists() else T("Not prepared", "မပြင်ဆင်ရသေး"), "File": _name}
+                    for i, (_kind, _name) in enumerate(_report_artifacts, start=1)
+                ]), use_container_width=True, hide_index=True)
+
+        _draw_deliverables()
         _analysis_text = (ANALYSIS_DIR / selected).read_text(encoding="utf-8")
         if looks_like_html(_analysis_text):
             _analysis_text = html_to_text(_analysis_text)
@@ -14554,6 +14785,49 @@ elif page == "Reports":
                     file_name=_tr_path.name,
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 )
+        elif report_type == "Employee Personas":
+            # office11: persona report (rf_infographic, Part D) on rf_persona's data, gated by rf_audit (Part C). No AI call.
+            if rfp is None or rfc is None or rfd is None:
+                _rfp_missing("rf_persona" if rfp is None else ("rf_audit" if rfc is None else "rf_infographic"))
+            else:
+                try:
+                    _pr_cb, _pr_cb_bad = load_codebook()
+                    _pr_data, _pr_bad = load_coded_quotes()
+                    _pr_pptx = REPORTS_DIR / f"{_stem}_personas.pptx"
+                    _pr_docx = REPORTS_DIR / f"{_stem}_personas.docx"
+
+                    def _pr_export_pptx(_t, _ti, _p):
+                        analysis_to_pptx(_t, _ti, _p, template)
+                        store_upload_existing("reports", _p.name)
+                        return _p.name
+
+                    def _pr_export_docx(_t, _ti, _p):
+                        analysis_to_docx(_t, _ti, _p)
+                        store_upload_existing("reports", _p.name)
+                        return _p.name
+
+                    if _pr_bad:
+                        st.warning(T("The saved coding file could not be read — the persona report is not built.",
+                                     "သိမ်းထားတဲ့ coding ဖိုင်ကို ဖတ်မရဘူး — persona report မထုတ်ဘူး။"))
+                    else:
+                        rfp.render_persona_report(
+                            _rfp_store(), T, _pr_data.get("quotes", []), _pr_cb, rfc, rfd,
+                            exporters={"pptx": _pr_export_pptx, "docx": _pr_export_docx,
+                                       "pptx_path": _pr_pptx, "docx_path": _pr_docx},
+                            title=f"{title_text} — Employee Personas", project_name="",
+                            pieces=_rfp_pieces(), read_piece=_rfp_read_piece)
+                        for _pr_p, _pr_mime in ((_pr_pptx, "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+                                                (_pr_docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")):
+                            if _pr_p.exists():
+                                st.download_button(f"Download {_pr_p.name}", data=_pr_p.read_bytes(), file_name=_pr_p.name,
+                                                   mime=_pr_mime, key=f"rfp_dl_{_pr_p.suffix}")
+                except (KeyboardInterrupt, SystemExit):
+                    raise
+                except Exception as _pr_e:
+                    if type(_pr_e).__name__ in ("RerunException", "StopException", "RerunData"):
+                        raise
+                    st.error(T(f"The persona report hit a fault and was stopped; the other report types are not affected. ({type(_pr_e).__name__}: {str(_pr_e)[:200]})",
+                               f"Persona report မှာ ချို့ယွင်းချက်ဖြစ်လို့ ရပ်လိုက်တယ်; တခြား report အမျိုးအစားတွေ မထိခိုက်ဘူး။ ({type(_pr_e).__name__}: {str(_pr_e)[:200]})"))
         else:
             st.info(T(f"{report_type} is not built yet — report types are built one at a time, in order, starting with Summary.",
                       f"{report_type} ကို မဆောက်ရသေးဘူး — report အမျိုးအစားတွေကို အစဉ်အတိုင်း တစ်ခုချင်း ဆောက်နေတာ၊ Summary က အရင်ဆုံး။"))
@@ -14582,6 +14856,9 @@ elif page == "Reports":
                     st.success(T(f"Evidence check: all {_pc['total']} finding(s) verified.", f"Evidence စစ်ဆေးမှု: finding {_pc['total']} ခု လုံး အတည်ပြုပြီးပြီ။"))
 
         col_pptx, col_docx = st.columns(2)
+        # office11: drawn right after the two columns, so it sits under the two buttons
+        st.caption(T("Quick exports — 'Export DOCX' / 'Export PPTX' here are quick files of the selected analysis; 'Export DOCX' is not the 'Full report' deliverable above (pick Report type 'Full report' for that).",
+                     "အမြန် export — ဒီက 'Export DOCX' / 'Export PPTX' က ရွေးထားတဲ့ analysis ရဲ့ အမြန်ဖိုင်တွေပါ; 'Export DOCX' က အပေါ်က 'Full report' deliverable မဟုတ်ပါ (အဲဒါအတွက် Report အမျိုးအစား 'Full report' ကို ရွေးပါ)။"))
         if col_pptx.button("Export PPTX"):
             out_path = REPORTS_DIR / selected.replace("_analysis.txt", ".pptx")
             with st.spinner(T("Exporting PPTX...", "PPTX ထုတ်နေပါတယ်...")):
@@ -14608,6 +14885,7 @@ elif page == "Reports":
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             )
 
+        _draw_deliverables()  # office11: count again, after the export buttons above
         st.divider()
         if st.button("Create executive summary (topline)"):
             analysis_text = (ANALYSIS_DIR / selected).read_text(encoding="utf-8")
@@ -14825,6 +15103,22 @@ elif page == "Prompt Library":
 # v3.23: move on to the next stage from the bottom of any stage page.
 # office5: close the canvas; the step buttons live in the summary pane (sample B)
 if _rfo_frame is not None:
+    # office11: the Summary pane (and the pill after the title) were drawn BEFORE the page body ran, so
+    # something saved in this run (an analysis, a report, a codebook) showed only on the next click.
+    # Ask the same state function again and redraw — only when something changed, and never let a
+    # look refresh break the page.
+    if PAGE_STAGE.get(page) == 3:
+        try:
+            _rfo_d2, _rfo_s2, _rfo_en2, _rfo_mm2 = _s3_substep_state()[_rfo_cur_i]
+            _rfo_st2 = ((T("Done", "ပြီး"), "done") if _rfo_d2 else
+                        ((T("In progress", "လုပ်နေဆဲ"), "now") if _rfo_s2 else (T("Not started", "မစရသေး"), "todo")))
+            if (_rfo_st2, _rfo_en2) != (_rfo_st, _rfo_sum_en):
+                _rfo_frame.refresh_summary(
+                    [(_a, _rfo_st2[0] if _a == T("Status", "အခြေအနေ") else
+                      (T(_rfo_en2, _rfo_mm2) if _a == T("Saved so far", "သိမ်းပြီးသား") else _b))
+                     for _a, _b in _rfo_summary], status=_rfo_st2)
+        except Exception:
+            pass
     _rfo_frame.close()
 _stage_no = PAGE_STAGE.get(page)  # office6: the hidden old Dashboard cards overwrite this name
 _rfo_btn_box = (_rfo_frame.buttons if (_rfo_frame is not None and _rfo_frame.buttons is not None)

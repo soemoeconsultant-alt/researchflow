@@ -1,0 +1,1414 @@
+# rf_persona.py — Part B: persona mapping + coding additions (office-ui, NO AI call)
+#
+# Data contract v1: goals/researchflow-app-study/files/researchflow-persona-data-contract-2026-12-09.md
+# Field names follow the helper's rf_audit.py / rf_infographic.py (Parts C, D):
+#   chunk_file, speaker, department, participant_id, evidence, confidence,
+#   timestamp, dimension, fgd, "mappings", "respondents", "ratings", "items".
+#
+# Rules that never change:
+#   - No number is hard-coded: people, groups, departments, rating headings,
+#     scale and persona range all come from the project's own files.
+#   - Speaker numbers belong to ONE transcript piece (chunk_file), never a whole FGD.
+#   - Department is the minimum mapping. participant_id is written only when
+#     confidence == "sure"; otherwise it stays "" (= Unmapped). Never guessed.
+#   - A quote's text is never edited here. Counts are made in Python.
+#   - Names live only in respondents.json ("name") and never leave it:
+#     public_respondents(), read_bundle() and audit_data() strip them.
+#   - A missing file reads as empty. A damaged file reads as empty AND is
+#     never overwritten (save raises DamagedFile).
+#
+# Streamlit is imported only inside the render_* functions, so the pure
+# part can be tested (and read by Parts C/D) without it.
+
+import hashlib
+import json
+import os
+import re
+import statistics
+from datetime import datetime
+from pathlib import Path
+
+CONTRACT_VERSION = 1
+UNMAPPED = "Unmapped"
+NOT_SPECIFIED = "Not specified"
+
+CONFIG_FILE = "persona_config.json"
+RESPONDENTS_FILE = "respondents.json"
+SPEAKER_MAP_FILE = "speaker_map.json"
+RATINGS_FILE = "ratings.json"
+REVIEW_FILE = "review_list.json"
+CODED_QUOTES_FILE = "coded_quotes.json"
+AUDIT_RESULT_FILE = "audit_result.json"
+
+ROLES = ("respondent", "moderator", "other")
+EVIDENCE_TYPES = ("intro", "name-call", "content")
+CONFIDENCE_VALUES = ("sure", "check")
+EVP_VALUES = ("match", "gap")
+REVIEW_KINDS = ("speaker_map", "quote", "rating", "audit", "manual")
+DEFAULT_DIMENSIONS = ("context", "motivations", "behaviors", "pain", "triggers")
+
+# Optional fields on a coded_quotes.json row (all strings except unclear).
+QUOTE_OPTIONAL_STR = ("participant_id", "department", "chunk_file", "timestamp",
+                      "evidence", "confidence", "dimension", "evp")
+QUOTE_OPTIONAL_BOOL = ("unclear",)
+QUOTE_CORE = ("id", "quote", "speaker", "source", "analysis_file", "finding",
+              "section", "codes", "rating", "note")
+MAX_CODES = 3
+
+
+class DamagedFile(Exception):
+    """The saved file cannot be read — it is left exactly as it is."""
+
+
+# --- small helpers -----------------------------------------------------------
+def _txt(v):
+    return " ".join(str(v if v is not None else "").split()).strip()
+
+
+def _get(row, *keys):
+    """Case-insensitive field read ('Chunk_File' / 'chunk_file')."""
+    if not isinstance(row, dict):
+        return ""
+    lower = {str(k).lower(): v for k, v in row.items()}
+    for k in keys:
+        if k.lower() in lower and lower[k.lower()] is not None:
+            return lower[k.lower()]
+    return ""
+
+
+def _int_or_none(v):
+    if isinstance(v, bool) or v is None:
+        return None
+    try:
+        f = float(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+    if f != f or f in (float("inf"), float("-inf")) or f != int(f):
+        return None
+    return int(f)
+
+
+def _num_or_none(v):
+    if isinstance(v, bool) or v is None:
+        return None
+    try:
+        f = float(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+    if f != f or f in (float("inf"), float("-inf")):
+        return None
+    return int(f) if f == int(f) else f
+
+
+def _slug(s, fallback="item"):
+    out = re.sub(r"[^a-z0-9]+", "_", _txt(s).lower()).strip("_")
+    return out or fallback
+
+
+def _safe_extra(v, depth=0):
+    """True when an unknown value is plain JSON data that is safe to keep."""
+    if v is None or isinstance(v, (str, int, float, bool)):
+        return not (isinstance(v, float) and v != v)
+    if depth >= 3:
+        return False
+    if isinstance(v, list):
+        return len(v) <= 200 and all(_safe_extra(x, depth + 1) for x in v)
+    if isinstance(v, dict):
+        return len(v) <= 200 and all(isinstance(k, str) and _safe_extra(x, depth + 1) for k, x in v.items())
+    return False
+
+
+# --- storage -------------------------------------------------------------------
+class Store:
+    """Where the notes/ files live. app.py passes its own read/write (local +
+    Drive); tests use LocalStore. read_text(name) -> str or None (missing).
+    write_text(name, text) must be atomic. guard(name), when given, is called
+    before a write to a file that could not be read (app.py: _stop_if_damaged)."""
+
+    def __init__(self, read_text, write_text, guard=None, now=None):
+        self.read_text = read_text
+        self.write_text = write_text
+        self.guard = guard
+        self.now = now or (lambda: datetime.now().strftime("%Y-%m-%d %H:%M"))
+
+
+class LocalStore(Store):
+    """Plain folder store (tests, harness, and read-only use by Parts C/D)."""
+
+    def __init__(self, notes_dir, now=None):
+        self.dir = Path(notes_dir)
+
+        def _read(name):
+            p = self.dir / name
+            return p.read_text(encoding="utf-8") if p.exists() else None
+
+        def _write(name, text):
+            self.dir.mkdir(parents=True, exist_ok=True)
+            p = self.dir / name
+            tmp = self.dir / (".%s.tmp" % name)
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, p)
+
+        Store.__init__(self, _read, _write, None, now)
+
+
+def read_json(store, name):
+    """(data, state): state is 'ok', 'missing' or 'damaged'. Never raises."""
+    try:
+        text = store.read_text(name)
+    except Exception:  # noqa: BLE001 — unreadable counts as damaged, not missing
+        return None, "damaged"
+    if text is None:
+        return None, "missing"
+    try:
+        data = json.loads(text)
+    except Exception:  # noqa: BLE001
+        return None, "damaged"
+    if not isinstance(data, (dict, list)):
+        return None, "damaged"
+    return data, "ok"
+
+
+def write_json(store, name, data):
+    """Atomic write through the store. Refuses to replace a damaged file."""
+    _old, state = read_json(store, name)
+    if state == "damaged":
+        if store.guard:
+            store.guard(name)
+        raise DamagedFile(name)
+    store.write_text(name, json.dumps(data, ensure_ascii=False, indent=1))
+
+
+def _rows(raw, *keys):
+    if isinstance(raw, list):
+        return [r for r in raw if isinstance(r, dict)]
+    if isinstance(raw, dict):
+        for k in keys:
+            if isinstance(raw.get(k), list):
+                return [r for r in raw[k] if isinstance(r, dict)]
+    return []
+
+
+# --- config ----------------------------------------------------------------------
+def default_config(codebook=None):
+    """Empty project config. Rating headings start from the project codebook's
+    rating tags when there are any; nothing else is pre-filled."""
+    items = []
+    if isinstance(codebook, dict):
+        for r in codebook.get("rating_tags") or []:
+            if isinstance(r, dict) and _txt(r.get("id")):
+                items.append({"id": _txt(r.get("id")), "label_en": _txt(r.get("name_en")) or _txt(r.get("id")),
+                              "label_mm": _txt(r.get("name_mm"))})
+    return {"version": CONTRACT_VERSION, "groups": [], "departments": [], "rating_items": items,
+            "rating_scale": {"min": 1, "max": 5}, "persona_count": {"min": 3, "max": 5}}
+
+
+def _pair(v, lo, hi):
+    a = b = None
+    if isinstance(v, dict):
+        a, b = _int_or_none(v.get("min")), _int_or_none(v.get("max"))
+    elif isinstance(v, (list, tuple)) and len(v) == 2:
+        a, b = _int_or_none(v[0]), _int_or_none(v[1])
+    if a is None or b is None or a > b:
+        a, b = lo, hi
+    return {"min": a, "max": b}
+
+
+def clean_config(raw, codebook=None):
+    cfg = default_config(codebook)
+    if not isinstance(raw, dict):
+        return cfg
+    groups, seen = [], set()
+    for g in raw.get("groups") or []:
+        gid = _txt(g.get("id") if isinstance(g, dict) else g)
+        label = _txt(g.get("label")) if isinstance(g, dict) else ""
+        if gid and gid not in seen:
+            seen.add(gid)
+            groups.append({"id": gid, "label": label or gid})
+    depts = list(dict.fromkeys(_txt(d) for d in (raw.get("departments") or raw.get("department_list") or []) if _txt(d)))
+    if "rating_items" in raw and isinstance(raw.get("rating_items"), list):
+        items, seen = [], set()
+        for r in raw["rating_items"]:
+            if isinstance(r, dict):
+                rid = _txt(r.get("id")) or _slug(r.get("label_en"), "")
+                en, mm = _txt(r.get("label_en")) or rid, _txt(r.get("label_mm"))
+            else:
+                rid, en, mm = _slug(r, ""), _txt(r), ""
+            if rid and rid not in seen:
+                seen.add(rid)
+                items.append({"id": rid, "label_en": en, "label_mm": mm})
+        cfg["rating_items"] = items
+    cfg["groups"], cfg["departments"] = groups, depts
+    cfg["rating_scale"] = _pair(raw.get("rating_scale"), 1, 5)
+    cfg["persona_count"] = _pair(raw.get("persona_count"), 3, 5)
+    return cfg
+
+
+def load_config(store, codebook=None):
+    raw, state = read_json(store, CONFIG_FILE)
+    return clean_config(raw, codebook), state
+
+
+def save_config(store, cfg, codebook=None):
+    clean = clean_config(cfg, codebook)
+    write_json(store, CONFIG_FILE, clean)
+    return clean
+
+
+# --- respondents -------------------------------------------------------------------
+RESPONDENT_FIELDS = ("participant_id", "fgd", "name", "department", "position",
+                     "age", "service_years", "source_file", "note")
+
+
+def clean_respondents(raw):
+    out, seen = [], set()
+    for r in _rows(raw, "respondents", "rows", "people"):
+        pid = _txt(_get(r, "participant_id", "id"))
+        if not pid or pid in seen or pid == UNMAPPED:
+            continue
+        seen.add(pid)
+        out.append({"participant_id": pid, "fgd": _txt(_get(r, "fgd", "group")), "name": _txt(_get(r, "name")),
+                    "department": _txt(_get(r, "department")), "position": _txt(_get(r, "position")),
+                    "age": _int_or_none(_get(r, "age")), "service_years": _num_or_none(_get(r, "service_years")),
+                    "source_file": _txt(_get(r, "source_file")), "note": _txt(_get(r, "note"))})
+    return out
+
+
+def load_respondents(store):
+    raw, state = read_json(store, RESPONDENTS_FILE)
+    return clean_respondents(raw), state
+
+
+def save_respondents(store, rows):
+    clean = clean_respondents(list(rows or []))
+    write_json(store, RESPONDENTS_FILE, {"version": CONTRACT_VERSION, "respondents": clean})
+    return clean
+
+
+def public_respondents(rows):
+    """Respondent rows WITHOUT the name — the only form that may leave B."""
+    return [{k: v for k, v in r.items() if k != "name"} for r in rows or []]
+
+
+def duplicate_ids(raw_rows):
+    ids = [_txt(_get(r, "participant_id", "id")) for r in raw_rows or [] if isinstance(r, dict)]
+    return sorted({i for i in ids if i and ids.count(i) > 1})
+
+
+# --- speaker map (one row per chunk_file + speaker) ---------------------------------
+def clean_speaker_map(raw):
+    out, seen = [], set()
+    for m in _rows(raw, "mappings", "maps", "rows", "speaker_map"):
+        chunk, speaker = _txt(_get(m, "chunk_file", "piece", "file")), _txt(_get(m, "speaker"))
+        if not chunk or not speaker or (chunk, speaker) in seen:
+            continue
+        seen.add((chunk, speaker))
+        role = _txt(_get(m, "role")).lower()
+        role = role if role in ROLES else "respondent"
+        ev = _txt(_get(m, "evidence")).lower()
+        ev = ev if ev in EVIDENCE_TYPES else ""
+        conf = _txt(_get(m, "confidence")).lower()
+        conf = conf if conf in CONFIDENCE_VALUES else "check"
+        pid = _txt(_get(m, "participant_id"))
+        pid = "" if pid == UNMAPPED else pid
+        cand = _txt(_get(m, "candidate_id"))
+        if role != "respondent":
+            pid, cand = "", ""
+        elif pid and (conf != "sure" or not ev):
+            # not sure, or no evidence named -> the ID is only a candidate, never the mapping
+            cand, pid, conf = cand or pid, "", "check"
+        elif conf == "sure" and not pid:
+            cand = ""
+        out.append({"chunk_file": chunk, "speaker": speaker, "fgd": _txt(_get(m, "fgd", "group")), "role": role,
+                    "department": _txt(_get(m, "department")) if role == "respondent" else "",
+                    "participant_id": pid, "candidate_id": cand, "evidence": ev, "confidence": conf,
+                    "timestamp": _txt(_get(m, "timestamp", "time")), "note": _txt(_get(m, "note"))})
+    return out
+
+
+def load_speaker_map(store):
+    raw, state = read_json(store, SPEAKER_MAP_FILE)
+    return clean_speaker_map(raw), state
+
+
+def save_speaker_map(store, rows):
+    clean = clean_speaker_map(list(rows or []))
+    write_json(store, SPEAKER_MAP_FILE, {"version": CONTRACT_VERSION, "mappings": clean})
+    return clean
+
+
+def resolve_speaker(speaker_map, chunk_file, speaker):
+    """The mapping row for one speaker in one piece, or None. Exact match only."""
+    chunk, speaker = _txt(chunk_file), _txt(speaker)
+    if not chunk or not speaker:
+        return None
+    for m in speaker_map or []:
+        if m.get("chunk_file") == chunk and m.get("speaker") == speaker:
+            return m
+    return None
+
+
+def speaker_needs_review(m):
+    """Reason text when a mapping row is unsure, else ''."""
+    if m.get("role") != "respondent":
+        return ""
+    if not m.get("department"):
+        return "no department yet"
+    if m.get("candidate_id"):
+        return "participant not sure (candidate %s)" % m["candidate_id"]
+    if m.get("confidence") == "check":
+        return "mapping marked 'check'"
+    return ""
+
+
+# --- ratings (one per participant + rating item) --------------------------------------
+def clean_ratings(raw, config=None):
+    lo, hi = 1, 5
+    if isinstance(config, dict):
+        lo, hi = config["rating_scale"]["min"], config["rating_scale"]["max"]
+    out, seen = [], set()
+    for r in _rows(raw, "ratings", "rows"):
+        pid, item = _txt(_get(r, "participant_id")), _txt(_get(r, "rating", "item"))
+        if not pid or pid == UNMAPPED or not item or (pid, item) in seen:
+            continue
+        v = _get(r, "value")
+        iv = _int_or_none(v)
+        value = iv if (iv is not None and lo <= iv <= hi) else NOT_SPECIFIED
+        seen.add((pid, item))
+        out.append({"id": "%s|%s" % (pid, item), "participant_id": pid, "rating": item, "value": value,
+                    "source_file": _txt(_get(r, "source_file", "chunk_file", "source")),
+                    "timestamp": _txt(_get(r, "timestamp")), "note": _txt(_get(r, "note"))})
+    return out
+
+
+def load_ratings(store, config=None):
+    raw, state = read_json(store, RATINGS_FILE)
+    return clean_ratings(raw, config), state
+
+
+def save_ratings(store, rows, config=None):
+    clean = clean_ratings(list(rows or []), config)
+    write_json(store, RATINGS_FILE, {"version": CONTRACT_VERSION, "ratings": clean})
+    return clean
+
+
+def rating_summary(ratings, config, respondents=None, by=None):
+    """Python-only summary. {item_id: {label, n, not_specified, mean, median, min,
+    max, scale, by: {key: {n, mean, median}}}}. by = None | 'department' | 'fgd'."""
+    people = {r["participant_id"]: r for r in respondents or []}
+    out = {}
+    labels = {i["id"]: i["label_en"] for i in config.get("rating_items", [])}
+    order = list(labels) + sorted({r["rating"] for r in ratings} - set(labels))
+    for item in order:
+        vals, ns, groups = [], 0, {}
+        for r in ratings:
+            if r["rating"] != item:
+                continue
+            if isinstance(r["value"], bool) or not isinstance(r["value"], int):
+                ns += 1
+                continue
+            vals.append(r["value"])
+            if by:
+                key = _txt(people.get(r["participant_id"], {}).get(by)) or NOT_SPECIFIED
+                groups.setdefault(key, []).append(r["value"])
+        row = {"label": labels.get(item, item), "n": len(vals), "not_specified": ns,
+               "mean": round(statistics.mean(vals), 2) if vals else None,
+               "median": round(statistics.median(vals), 2) if vals else None,
+               "min": min(vals) if vals else None, "max": max(vals) if vals else None,
+               "scale": [config["rating_scale"]["min"], config["rating_scale"]["max"]], "by": {}}
+        for key in sorted(groups):
+            g = groups[key]
+            row["by"][key] = {"n": len(g), "mean": round(statistics.mean(g), 2), "median": round(statistics.median(g), 2)}
+        out[item] = row
+    return out
+
+
+# --- review list -------------------------------------------------------------------------
+def clean_review(raw):
+    out, seen = [], set()
+    for n, it in enumerate(_rows(raw, "items", "rows")):
+        chunk, ts = _txt(_get(it, "chunk_file", "piece")), _txt(_get(it, "timestamp"))
+        speaker = _txt(_get(it, "speaker"))
+        reason = _txt(_get(it, "reason", "issue"))
+        note = _txt(_get(it, "note"))
+        rid = _txt(_get(it, "id"))
+        kind = _txt(_get(it, "kind")).lower()
+        if not rid:      # a row written by another tool (e.g. rf_audit.save_review_list)
+            rid = "a:" + hashlib.sha1(("%s|%s|%s|%s|%s" % (chunk, ts, speaker, reason, note)).encode("utf-8")).hexdigest()[:10]
+            kind = kind or "audit"
+        if rid in seen:
+            continue
+        seen.add(rid)
+        status = _txt(_get(it, "status")).lower()
+        out.append({"id": rid, "kind": kind if kind in REVIEW_KINDS else "manual", "chunk_file": chunk,
+                    "timestamp": ts, "speaker": speaker, "reason": reason,
+                    "status": status if status in ("open", "done") else "open",
+                    "created_at": _txt(_get(it, "created_at")), "note": note})
+    return out
+
+
+def load_review_list(store):
+    raw, state = read_json(store, REVIEW_FILE)
+    return clean_review(raw), state
+
+
+def save_review_list(store, items):
+    clean = clean_review(list(items or []))
+    write_json(store, REVIEW_FILE, {"version": CONTRACT_VERSION, "items": clean})
+    return clean
+
+
+def sync_review(items, kind, wanted, now=""):
+    """Auto items of one kind: wanted = {id: {chunk_file, timestamp, speaker, reason}}.
+    New ones are added as open, existing ones updated (status and note kept, a
+    'done' item whose reason changed re-opens), ones no longer wanted are set
+    done. Manual items and other kinds are untouched. Returns a new list."""
+    out, have = [], set()
+    for it in items or []:
+        it = dict(it)
+        if it["kind"] == kind:
+            w = wanted.get(it["id"])
+            if w is None:
+                it["status"] = "done"
+            else:
+                if it["status"] == "done" and it["reason"] != _txt(w.get("reason")):
+                    it["status"] = "open"
+                for k in ("chunk_file", "timestamp", "speaker", "reason"):
+                    it[k] = _txt(w.get(k))
+            have.add(it["id"])
+        out.append(it)
+    for rid in wanted:
+        if rid not in have:
+            w = wanted[rid]
+            out.append({"id": rid, "kind": kind, "chunk_file": _txt(w.get("chunk_file")),
+                        "timestamp": _txt(w.get("timestamp")), "speaker": _txt(w.get("speaker")),
+                        "reason": _txt(w.get("reason")), "status": "open", "created_at": now, "note": ""})
+    return out
+
+
+def speaker_review_wanted(speaker_map):
+    wanted = {}
+    for m in speaker_map:
+        reason = speaker_needs_review(m)
+        if reason:
+            wanted["sm:%s:%s" % (m["chunk_file"], m["speaker"])] = {
+                "chunk_file": m["chunk_file"], "timestamp": m["timestamp"], "speaker": m["speaker"], "reason": reason}
+    return wanted
+
+
+def quote_review_wanted(quotes):
+    wanted = {}
+    for q in quotes:
+        reasons = []
+        if q.get("unclear"):
+            reasons.append("quote marked [unclear]")
+        if q.get("chunk_file") and not q.get("timestamp"):
+            reasons.append("no timestamp yet")
+        if reasons:
+            wanted["q:%s" % q["id"]] = {"chunk_file": q.get("chunk_file") or q.get("source", ""),
+                                        "timestamp": q.get("timestamp", ""), "speaker": q.get("speaker", ""),
+                                        "reason": "; ".join(reasons)}
+    return wanted
+
+
+def audit_review_wanted(audit_items):
+    """Review rows produced by rf_audit.run_audit()['review_list'] -> wanted dict."""
+    wanted = {}
+    for it in audit_items or []:
+        chunk, ts, sp = _txt(_get(it, "chunk_file")), _txt(_get(it, "timestamp")), _txt(_get(it, "speaker"))
+        reason = " — ".join(x for x in (_txt(_get(it, "issue")), _txt(_get(it, "note"))) if x)
+        rid = "a:" + hashlib.sha1(("%s|%s|%s|%s" % (chunk, ts, sp, reason)).encode("utf-8")).hexdigest()[:10]
+        wanted[rid] = {"chunk_file": chunk, "timestamp": ts, "speaker": sp, "reason": reason}
+    return wanted
+
+
+# --- coded quotes (the ONE quote file; optional fields only) --------------------------------
+def clean_coded_quotes(data, max_codes=MAX_CODES):
+    """Same rules as app.py _coded_quotes_clean, plus: the optional fields and
+    any other plain-JSON unknown key are KEPT. Returns None when the data is
+    not a coded-quotes file. Empty optional fields are left out, so an old row
+    stays byte-for-byte an old row."""
+    if not isinstance(data, dict) or not isinstance(data.get("quotes"), list):
+        return None
+    out, seen = [], set()
+    for q in data["quotes"]:
+        if not isinstance(q, dict):
+            continue
+        qid = str(q.get("id") or "").strip()
+        codes = [str(c).strip() for c in (q.get("codes") or []) if str(c or "").strip()] \
+            if isinstance(q.get("codes"), (list, tuple)) else []
+        codes = list(dict.fromkeys(codes))[:max_codes]
+        rating, note = str(q.get("rating") or "").strip(), str(q.get("note") or "").strip()
+        extra = {}
+        for k, v in q.items():
+            if not isinstance(k, str) or k in QUOTE_CORE:
+                continue
+            if k in QUOTE_OPTIONAL_STR:
+                v = _txt(v)
+                if k == "participant_id" and v == UNMAPPED:
+                    v = ""
+                if v:
+                    extra[k] = v
+            elif k in QUOTE_OPTIONAL_BOOL:
+                if v is True:
+                    extra[k] = True
+            elif v not in (None, "", [], {}) and _safe_extra(v):
+                extra[k] = v
+        if not qid or qid in seen or not (codes or rating or note or extra):
+            continue
+        seen.add(qid)
+        row = {"id": qid, "quote": str(q.get("quote") or ""), "speaker": str(q.get("speaker") or ""),
+               "source": str(q.get("source") or ""), "analysis_file": str(q.get("analysis_file") or ""),
+               "finding": str(q.get("finding") or ""), "section": str(q.get("section") or ""),
+               "codes": codes, "rating": rating, "note": note}
+        row.update(extra)
+        out.append(row)
+    return {"version": 1, "quotes": out}
+
+
+def load_coded_quotes(store):
+    """(rows, state) — read-only helper for C/D and tests. app.py keeps its own
+    loader/saver (Drive aware); both use the same cleaning rules."""
+    raw, state = read_json(store, CODED_QUOTES_FILE)
+    clean = clean_coded_quotes(raw) if state == "ok" else None
+    if state == "ok" and clean is None:
+        return [], "damaged"
+    return (clean["quotes"] if clean else []), state
+
+
+def code_dimensions(codebook):
+    out = {}
+    if isinstance(codebook, dict):
+        for c in codebook.get("codes") or []:
+            if isinstance(c, dict) and _txt(c.get("id")):
+                out[_txt(c.get("id"))] = _txt(c.get("dimension"))
+    return out
+
+
+def dimension_ids(codebook):
+    dims = []
+    if isinstance(codebook, dict):
+        for d in codebook.get("dimensions") or []:
+            did = _txt(d.get("id")) if isinstance(d, dict) else _txt(d)
+            if did:
+                dims.append(did)
+    return dims or list(DEFAULT_DIMENSIONS)
+
+
+# --- transcript pieces (read only) ----------------------------------------------------------
+_TS = r"\[(\d{1,3}:\d{2}(?::\d{2})?)\]"
+_TURN_RE = re.compile(
+    r"^\s*(?:" + _TS + r"\s*)?(Speaker\s*\d+|Moderator|Respondent|Interviewer)\s*:\s*(?:" + _TS + r"\s*)?(.*)$",
+    re.IGNORECASE)
+
+
+def _speaker_name(label):
+    m = re.match(r"(?i)\s*speaker\s*(\d+)\s*$", label or "")
+    return "Speaker %d" % int(m.group(1)) if m else _txt(label).capitalize()
+
+
+def piece_turns(text, chunk_file=""):
+    """One row per speaker turn: {chunk_file, turn, time, speaker, text}. Same
+    line rules as rf_office.transcript_to_rows; the text is never changed."""
+    rows, cur = [], None
+    for raw in str(text or "").splitlines():
+        s = raw.strip()
+        if not s or s.startswith("===") or s.startswith("---"):
+            continue
+        m = _TURN_RE.match(s)
+        if m:
+            cur = {"chunk_file": chunk_file, "turn": len(rows) + 1, "time": m.group(1) or m.group(3) or "",
+                   "speaker": _speaker_name(m.group(2)), "text": m.group(4).strip()}
+            rows.append(cur)
+        elif cur is None:
+            cur = {"chunk_file": chunk_file, "turn": 1, "time": "", "speaker": "Unlabelled", "text": s}
+            rows.append(cur)
+        else:
+            cur["text"] = (cur["text"] + " " + s).strip()
+    return rows
+
+
+def piece_speakers(turns):
+    """[{speaker, turns, first_time, sample}] in order of first appearance."""
+    out, idx = [], {}
+    for t in turns:
+        sp = t["speaker"]
+        if sp not in idx:
+            idx[sp] = {"speaker": sp, "turns": 0, "first_time": t["time"], "sample": t["text"][:140]}
+            out.append(idx[sp])
+        idx[sp]["turns"] += 1
+        if not idx[sp]["first_time"] and t["time"]:
+            idx[sp]["first_time"] = t["time"]
+    return out
+
+
+def find_quote_time(quote, speaker, turns):
+    """Timestamp of the ONE turn that holds the quote word for word (same
+    speaker when the quote names one). '' when there is no match, more than
+    one match, or the turn has no time. Never a guess."""
+    q = _txt(quote).strip("\"'“”‘’ ")
+    if len(q) < 8:
+        return ""
+    sp = _txt(speaker)
+    hits = [t for t in turns if q in _txt(t["text"]) and (not sp or _txt(t["speaker"]).lower() == sp.lower())]
+    return hits[0]["time"] if len(hits) == 1 else ""
+
+
+# --- stamping the mapping onto quote rows -----------------------------------------------------
+DERIVED_QUOTE_FIELDS = ("department", "participant_id", "evidence", "confidence", "dimension")
+
+
+def stamp_quotes(quotes, speaker_map, codebook=None, pieces=None, turns_of=None):
+    """New list of quote rows with the optional fields filled from the speaker
+    map. chunk_file: kept when set, else the row's source when that is a known
+    piece. department / participant_id / evidence / confidence / dimension are
+    ALWAYS recomputed (they are derived, never typed): participant_id only
+    from a 'sure' respondent row. timestamp: kept when set, else looked up
+    word for word in the piece (exactly one match). A row with no known piece
+    gets no optional field and stays an old-style row. Returns (rows, n_changed)."""
+    known = set(pieces or []) | {m["chunk_file"] for m in speaker_map or []}
+    dims = code_dimensions(codebook)
+    out, changed = [], 0
+    cache = {}
+    for q in quotes or []:
+        row = dict(q)
+        chunk = _txt(row.get("chunk_file")) or (_txt(row.get("source")) if _txt(row.get("source")) in known else "")
+        for k in DERIVED_QUOTE_FIELDS:
+            row.pop(k, None)
+        if chunk:
+            row["chunk_file"] = chunk
+            m = resolve_speaker(speaker_map, chunk, row.get("speaker"))
+            if m and m["role"] == "respondent":
+                for k in ("department", "evidence", "confidence"):
+                    if m.get(k):
+                        row[k] = m[k]
+                if m["participant_id"] and m["confidence"] == "sure":
+                    row["participant_id"] = m["participant_id"]
+            dim = next((dims[c] for c in row.get("codes") or [] if dims.get(c)), "")
+            if dim:
+                row["dimension"] = dim
+            if not _txt(row.get("timestamp")) and turns_of:
+                if chunk not in cache:
+                    try:
+                        cache[chunk] = turns_of(chunk) or []
+                    except Exception:  # noqa: BLE001 — an unreadable piece just gives no time
+                        cache[chunk] = []
+                ts = find_quote_time(row.get("quote"), row.get("speaker"), cache[chunk])
+                if ts:
+                    row["timestamp"] = ts
+        else:
+            row.pop("chunk_file", None)
+        if row != q:
+            changed += 1
+        out.append(row)
+    return out, changed
+
+
+def enrich_quotes(quotes, speaker_map, respondents=None, codebook=None):
+    """Read-only view for the matrix / C / D: each row plus chunk_resolved,
+    role, department, participant_id ('' = Unmapped), fgd, dimensions[].
+    Mapping is taken live from the speaker map (never from a stale stamp)."""
+    people = {r["participant_id"]: r for r in respondents or []}
+    known = {m["chunk_file"] for m in speaker_map or []}
+    dims = code_dimensions(codebook)
+    out = []
+    for q in quotes or []:
+        row = dict(q)
+        chunk = _txt(q.get("chunk_file")) or (_txt(q.get("source")) if _txt(q.get("source")) in known else "")
+        m = resolve_speaker(speaker_map, chunk, q.get("speaker")) if chunk else None
+        ok = bool(m and m["role"] == "respondent")
+        pid = m["participant_id"] if ok and m["confidence"] == "sure" else ""
+        row["chunk_resolved"] = chunk
+        row["role"] = m["role"] if m else ""
+        row["department"] = m["department"] if ok else ""
+        row["participant_id"] = pid
+        row["fgd"] = (people.get(pid, {}).get("fgd") if pid else "") or (m["fgd"] if ok else "") or ""
+        row["dimensions"] = list(dict.fromkeys(dims[c] for c in q.get("codes") or [] if dims.get(c)))
+        out.append(row)
+    return out
+
+
+def mapping_base(respondents, speaker_map, quotes_enriched=None, review=None):
+    """Honest base, counted in Python."""
+    roster = {r["participant_id"] for r in respondents or []}
+    resp = [m for m in speaker_map or [] if m["role"] == "respondent"]
+    person = {m["participant_id"] for m in resp if m["participant_id"] and m["confidence"] == "sure"}
+    q = [x for x in quotes_enriched or [] if x.get("role") != "moderator"]
+    return {"n_respondents": len(roster), "n_people_mapped": len(person & roster),
+            "n_speaker_rows": len(resp), "n_speaker_dept": sum(1 for m in resp if m["department"]),
+            "n_speaker_person": sum(1 for m in resp if m["participant_id"] and m["confidence"] == "sure"),
+            "n_speaker_check": sum(1 for m in resp if speaker_needs_review(m)),
+            "n_pieces_mapped": len({m["chunk_file"] for m in speaker_map or []}),
+            "n_quotes": len(q), "n_quotes_dept": sum(1 for x in q if x.get("department")),
+            "n_quotes_person": sum(1 for x in q if x.get("participant_id")),
+            "n_review_open": sum(1 for it in review or [] if it["status"] == "open")}
+
+
+def base_text(base):
+    return "mapped %d / total %d people (Unmapped %d)" % (
+        base["n_people_mapped"], base["n_respondents"], base["n_respondents"] - base["n_people_mapped"])
+
+
+def matrix_counts(quotes_enriched, codebook=None, by="department", unit="quotes"):
+    """Framework matrix, Python only. by: 'department' | 'participant_id' | 'fgd'.
+    unit 'quotes' = distinct coded quotes; 'people' = distinct sure-mapped
+    participant_id. A quote counts once in every dimension one of its codes
+    belongs to. Rows without the key go to 'Unmapped'. Moderator quotes are
+    left out. Returns {by, unit, rows, cols, cells{row{col:n}}, row_totals, col_totals, total}."""
+    cols = dimension_ids(codebook)
+    cells, row_all, col_all, everything = {}, {}, {c: set() for c in cols}, set()
+    for q in quotes_enriched or []:
+        if q.get("role") == "moderator" or not q.get("dimensions"):
+            continue
+        token = q.get("id") if unit == "quotes" else q.get("participant_id")
+        if not token:
+            continue
+        key = _txt(q.get(by)) or UNMAPPED
+        for d in q["dimensions"]:
+            if d in col_all:
+                cells.setdefault(key, {}).setdefault(d, set()).add(token)
+                row_all.setdefault(key, set()).add(token)
+                col_all[d].add(token)
+                everything.add(token)
+    rows = sorted(k for k in cells if k != UNMAPPED) + ([UNMAPPED] if UNMAPPED in cells else [])
+    return {"by": by, "unit": unit, "rows": rows, "cols": cols,
+            "cells": {r: {c: len(cells[r].get(c, ())) for c in cols} for r in rows},
+            "row_totals": {r: len(row_all[r]) for r in rows},
+            "col_totals": {c: len(col_all[c]) for c in cols}, "total": len(everything)}
+
+
+# --- one read for Parts C and D --------------------------------------------------------------
+def read_bundle(store, coded_quotes=None, codebook=None, include_names=False):
+    """Everything B saved, cleaned, in one dict. Read-only. coded_quotes: the
+    'quotes' list when the caller already loaded it (app.py), else read here."""
+    cfg, s_cfg = load_config(store, codebook)
+    resp, s_resp = load_respondents(store)
+    sm, s_sm = load_speaker_map(store)
+    ratings, s_rat = load_ratings(store, cfg)
+    review, s_rev = load_review_list(store)
+    if coded_quotes is None:
+        coded_quotes, s_q = load_coded_quotes(store)
+    else:
+        s_q = "ok"
+    people = {r["participant_id"]: r for r in resp}
+    quotes = enrich_quotes(coded_quotes, sm, resp, codebook)
+    rat = [dict(r, department=people.get(r["participant_id"], {}).get("department", ""),
+                fgd=people.get(r["participant_id"], {}).get("fgd", "")) for r in ratings]
+    return {"contract": CONTRACT_VERSION,
+            "state": {CONFIG_FILE: s_cfg, RESPONDENTS_FILE: s_resp, SPEAKER_MAP_FILE: s_sm,
+                      RATINGS_FILE: s_rat, REVIEW_FILE: s_rev, CODED_QUOTES_FILE: s_q},
+            "config": cfg, "respondents": resp if include_names else public_respondents(resp),
+            "speaker_map": sm, "ratings": rat, "review": review, "quotes": quotes,
+            "base": mapping_base(resp, sm, quotes, review)}
+
+
+def audit_config(config, respondents):
+    """The config dict in the shape rf_audit.run_audit(config=...) expects."""
+    return {"total_people": len(respondents or []), "groups": len(config.get("groups", [])),
+            "department_list": list(config.get("departments", [])),
+            "rating_items": [i["id"] for i in config.get("rating_items", [])],
+            "rating_scale": (config["rating_scale"]["min"], config["rating_scale"]["max"]),
+            "persona_count": (config["persona_count"]["min"], config["persona_count"]["max"])}
+
+
+def audit_data(bundle, quotes_stamped=None):
+    """The data dict in the shape rf_audit.run_audit(data=...) expects. No names."""
+    quotes = quotes_stamped if quotes_stamped is not None else [
+        {k: v for k, v in q.items() if k not in ("chunk_resolved", "role", "fgd", "dimensions")}
+        for q in bundle["quotes"]]
+    return {"respondents": {"respondents": public_respondents(bundle["respondents"])},
+            "speaker_map": {"mappings": [dict(m, participant_id=m["participant_id"] or UNMAPPED)
+                                         for m in bundle["speaker_map"] if m["role"] == "respondent"]},
+            "coded_quotes": {"quotes": quotes},
+            "ratings": {"ratings": [{k: r[k] for k in ("participant_id", "rating", "value", "source_file")}
+                                    for r in bundle["ratings"]]}}
+
+
+# =============================================================================
+# Glue for Parts C and D (the helper's files are passed in, never edited)
+# =============================================================================
+def audit_inputs(store, quotes, codebook, rfc, pieces=None, turns_of=None):
+    """Run the helper's Python audit on B's data. Pure (no Streamlit, no AI,
+    writes nothing). Returns {audit, personas, profiles, quotes, config, bundle, damaged}."""
+    stamped, _n = stamp_quotes(quotes, load_speaker_map(store)[0], codebook, pieces, turns_of)
+    bundle = read_bundle(store, stamped, codebook)
+    damaged = sorted(k for k, v in bundle["state"].items() if v == "damaged")
+    cfg = audit_config(bundle["config"], bundle["respondents"])
+    data = audit_data(bundle, stamped)
+    resp = rfc.normalize_respondents(data["respondents"])
+    sm = rfc.normalize_speaker_map(data["speaker_map"])
+    qn = rfc.normalize_coded_quotes(data["coded_quotes"], codebook)
+    full_cfg = dict(rfc.default_config())
+    full_cfg.update(cfg)
+    profiles = rfc.person_profiles(resp, sm, qn, codebook)
+    personas = rfc.group_personas(profiles, full_cfg, codebook)
+    audit = rfc.run_audit(data=data, config=cfg, personas=personas, codebook=codebook)
+    for q in qn:      # D reads participant_id from the row: give it the audited mapping
+        pid, _how = rfc.resolve_participant(q, sm)
+        q["participant_id"] = "" if pid == rfc.UNMAPPED else pid
+    return {"audit": audit, "personas": personas, "profiles": profiles, "quotes": qn,
+            "config": full_cfg, "bundle": bundle, "damaged": damaged}
+
+
+# =============================================================================
+# Streamlit screens (EN + Myanmar through L(en, mm); Myanmar wording is DRAFT)
+# =============================================================================
+_CSS = """<style>
+.rfp-note{font-size:12.5px;color:#444;margin:2px 0 8px 0}
+.rfp-base{font-size:13px;font-weight:600;color:#185c37;background:#eef6f0;border:1px solid #cfe3d6;
+  border-radius:4px;padding:6px 10px;margin:6px 0 10px 0;display:inline-block}
+.rfp-warn{font-size:13px;color:#7a4b00;background:#fff6e0;border:1px solid #f0d9a0;border-radius:4px;
+  padding:6px 10px;margin:6px 0 10px 0}
+table.rfp-grid{border-collapse:collapse;font-size:13px;background:#fff;color:#222;margin:4px 0 12px 0}
+table.rfp-grid th{background:#f3f3f3;border:1px solid #d0d0d0;padding:5px 10px;font-weight:600;text-align:left}
+table.rfp-grid td{border:1px solid #d9d9d9;padding:5px 10px;text-align:right;min-width:64px}
+table.rfp-grid td.k{text-align:left;font-weight:600;background:#fafafa}
+table.rfp-grid td.z{color:#b0b0b0}
+table.rfp-grid tr.t td{background:#f3f3f3;font-weight:600}
+</style>"""
+
+
+def _esc(s):
+    return (str(s if s is not None else "").replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def _st():
+    import streamlit as st
+    return st
+
+
+def _head(st, L, title, sub):
+    st.markdown(_CSS, unsafe_allow_html=True)
+    st.subheader(title)
+    st.markdown('<div class="rfp-note">%s</div>' % _esc(sub), unsafe_allow_html=True)
+
+
+def _bad(st, L, name, state):
+    if state == "damaged":
+        st.warning(L("The saved file %s could not be read. It is left as it is and will not be overwritten — saving is off here." % name,
+                     "သိမ်းထားတဲ့ဖိုင် %s ကို ဖတ်မရဘူး။ ဒီအတိုင်းထားမယ်၊ အပေါ်ကနေ ထပ်မရေးဘူး — ဒီနေရာမှာ သိမ်းလို့မရဘူး။" % name))
+        return True
+    return False
+
+
+def _cell(v):
+    return v.strip() if isinstance(v, str) else ("" if v is None or v != v else v)
+
+
+def _flash_show(st, key):
+    msg = st.session_state.pop(key, None)
+    if msg:
+        (st.warning if msg[0] == "w" else st.success)(msg[1])
+
+
+def _lines(text):
+    return [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+
+
+def render_setup(store, L, codebook=None):
+    """(a) Setup: project config + respondents grid."""
+    st = _st()
+    import pandas as pd
+    _head(st, L, L("Setup — this project's people and headings", "Setup — ဒီ project ရဲ့ လူစာရင်းနဲ့ ခေါင်းစဉ်များ"),
+          L("Nothing here is fixed by the app: groups, departments, rating headings, scale and the persona range are this project's own. "
+            "The number of people is simply the number of rows in the list below.",
+            "ဒီမှာ app က ပုံသေထားတာ ဘာမှမရှိဘူး — အဖွဲ့၊ ဌာန၊ rating ခေါင်းစဉ်၊ scale၊ persona အရေအတွက် အားလုံး ဒီ project အတွက်ပဲ။ လူအရေအတွက်က အောက်က စာရင်းထဲက အတန်းအရေအတွက်ပဲ။"))
+    _flash_show(st, "rfp_setup_flash")
+    cfg, s_cfg = load_config(store, codebook)
+    resp, s_resp = load_respondents(store)
+    bad_cfg, bad_resp = _bad(st, L, CONFIG_FILE, s_cfg), _bad(st, L, RESPONDENTS_FILE, s_resp)
+
+    st.markdown("**%s**" % L("1 · Project settings", "၁ · Project သတ်မှတ်ချက်"))
+    c1, c2, c3 = st.columns(3)
+    g_txt = c1.text_area(L("Groups — one per line:  id | label", "အဖွဲ့များ — တစ်ကြောင်းတစ်ခု:  id | နာမည်"),
+                         "\n".join("%s | %s" % (g["id"], g["label"]) for g in cfg["groups"]), height=150, key="rfp_cfg_groups")
+    d_txt = c2.text_area(L("Departments — one per line", "ဌာနများ — တစ်ကြောင်းတစ်ခု"),
+                         "\n".join(cfg["departments"]), height=150, key="rfp_cfg_depts")
+    r_txt = c3.text_area(L("Rating headings — one per line:  id | English | Myanmar", "Rating ခေါင်းစဉ်များ — တစ်ကြောင်းတစ်ခု:  id | English | မြန်မာ"),
+                         "\n".join(" | ".join(x for x in (i["id"], i["label_en"], i["label_mm"]) if x) for i in cfg["rating_items"]),
+                         height=150, key="rfp_cfg_ratings")
+    n1, n2, n3, n4 = st.columns(4)
+    s_lo = n1.number_input(L("Rating scale — lowest", "Rating scale — အနိမ့်ဆုံး"), value=cfg["rating_scale"]["min"], step=1, key="rfp_cfg_slo")
+    s_hi = n2.number_input(L("Rating scale — highest", "Rating scale — အမြင့်ဆုံး"), value=cfg["rating_scale"]["max"], step=1, key="rfp_cfg_shi")
+    p_lo = n3.number_input(L("Personas — at least", "Persona — အနည်းဆုံး"), value=cfg["persona_count"]["min"], step=1, min_value=1, key="rfp_cfg_plo")
+    p_hi = n4.number_input(L("Personas — at most", "Persona — အများဆုံး"), value=cfg["persona_count"]["max"], step=1, min_value=1, key="rfp_cfg_phi")
+    if st.button(L("Save settings", "သတ်မှတ်ချက် သိမ်းမယ်"), key="rfp_cfg_save", type="primary", disabled=bad_cfg):
+        if s_lo > s_hi or p_lo > p_hi:
+            st.error(L("The lowest number must not be above the highest.", "အနိမ့်ဆုံးက အမြင့်ဆုံးထက် မကြီးရဘူး။"))
+        else:
+            groups = []
+            for ln in _lines(g_txt):
+                parts = [p.strip() for p in ln.split("|")]
+                groups.append({"id": parts[0], "label": parts[1] if len(parts) > 1 else ""})
+            items = []
+            for ln in _lines(r_txt):
+                parts = [p.strip() for p in ln.split("|")]
+                if len(parts) == 1:
+                    items.append({"id": _slug(parts[0]), "label_en": parts[0], "label_mm": ""})
+                else:
+                    items.append({"id": parts[0], "label_en": parts[1], "label_mm": parts[2] if len(parts) > 2 else ""})
+            save_config(store, {"groups": groups, "departments": _lines(d_txt), "rating_items": items,
+                                "rating_scale": {"min": int(s_lo), "max": int(s_hi)},
+                                "persona_count": {"min": int(p_lo), "max": int(p_hi)}}, codebook)
+            st.session_state["rfp_setup_flash"] = ("s", L("Settings saved.", "သတ်မှတ်ချက် သိမ်းပြီးပြီ။"))
+            st.rerun()
+
+    st.markdown("**%s**" % L("2 · People in this project", "၂ · ဒီ project ထဲက လူစာရင်း"))
+    st.markdown('<div class="rfp-note">%s</div>' % _esc(L(
+        "The Name column stays in this list only. It is never shown in the matrix, the audit, a report or any export — those use the Participant ID.",
+        "နာမည်အကွက်က ဒီစာရင်းထဲမှာပဲ ရှိတယ်။ Matrix၊ audit၊ report၊ export ဘယ်မှာမှ မပြဘူး — အဲဒီမှာ Participant ID ပဲ သုံးတယ်။")), unsafe_allow_html=True)
+    cols = ["Participant ID", "Group", "Name (internal)", "Department", "Position", "Age", "Years of service", "Source file", "Note"]
+    recs = [{"Participant ID": r["participant_id"], "Group": r["fgd"] or None, "Name (internal)": r["name"],
+             "Department": r["department"] or None, "Position": r["position"], "Age": r["age"],
+             "Years of service": r["service_years"], "Source file": r["source_file"], "Note": r["note"]} for r in resp]
+    df = pd.DataFrame(recs, columns=cols)
+    for c in ("Age", "Years of service"):
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    for c in ("Participant ID", "Group", "Name (internal)", "Department", "Position", "Source file", "Note"):
+        df[c] = df[c].astype("object")
+    g_ids = [g["id"] for g in cfg["groups"]]
+    g_opts = list(dict.fromkeys(g_ids + [r["fgd"] for r in resp if r["fgd"]]))
+    d_opts = list(dict.fromkeys(cfg["departments"] + [r["department"] for r in resp if r["department"]]))
+    cc = {"Participant ID": st.column_config.TextColumn(L("Participant ID", "Participant ID"), required=True),
+          "Name (internal)": st.column_config.TextColumn(L("Name (internal)", "နာမည် (အတွင်းသုံး)")),
+          "Position": st.column_config.TextColumn(L("Position", "ရာထူး")),
+          "Age": st.column_config.NumberColumn(L("Age", "အသက်"), min_value=0, max_value=120, step=1),
+          "Years of service": st.column_config.NumberColumn(L("Years of service", "လုပ်သက် (နှစ်)"), min_value=0.0, step=0.5),
+          "Source file": st.column_config.TextColumn(L("Source file", "မူရင်းဖိုင်")),
+          "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"))}
+    cc["Group"] = (st.column_config.SelectboxColumn(L("Group", "အဖွဲ့"), options=g_opts) if g_opts
+                   else st.column_config.TextColumn(L("Group", "အဖွဲ့")))
+    cc["Department"] = (st.column_config.SelectboxColumn(L("Department", "ဌာန"), options=d_opts) if d_opts
+                        else st.column_config.TextColumn(L("Department", "ဌာန")))
+    ed = st.data_editor(df, key="rfp_resp_editor", use_container_width=True, hide_index=True, num_rows="dynamic",
+                        height=min(520, 110 + 35 * max(3, len(recs))), column_config=cc)
+    st.caption(L("%d people saved in this project's list." % len(resp), "ဒီ project စာရင်းထဲ လူ %d ယောက် သိမ်းပြီး။" % len(resp)))
+    if st.button(L("Save people", "လူစာရင်း သိမ်းမယ်"), key="rfp_resp_save", type="primary", disabled=bad_resp):
+        rows = []
+        for _i, e in ed.iterrows():
+            rows.append({"participant_id": _cell(e.get("Participant ID")), "fgd": _cell(e.get("Group")),
+                         "name": _cell(e.get("Name (internal)")), "department": _cell(e.get("Department")),
+                         "position": _cell(e.get("Position")), "age": _cell(e.get("Age")),
+                         "service_years": _cell(e.get("Years of service")), "source_file": _cell(e.get("Source file")),
+                         "note": _cell(e.get("Note"))})
+        rows = [r for r in rows if any(_txt(v) for v in r.values())]
+        dup = duplicate_ids(rows)
+        no_id = sum(1 for r in rows if not _txt(r["participant_id"]))
+        if dup or no_id:
+            st.error(L("Not saved: %d row(s) have no Participant ID; repeated IDs: %s." % (no_id, ", ".join(dup) or "none"),
+                       "မသိမ်းဘူး: Participant ID မပါတဲ့ အတန်း %d ခု; ထပ်နေတဲ့ ID: %s။" % (no_id, ", ".join(dup) or "မရှိ")))
+        else:
+            saved = save_respondents(store, rows)
+            st.session_state["rfp_setup_flash"] = ("s", L("People saved — %d in the list." % len(saved), "လူစာရင်း သိမ်းပြီးပြီ — %d ယောက်။" % len(saved)))
+            st.rerun()
+
+
+def render_speakers(store, L, pieces, read_piece, quotes=None, save_quotes=None, codebook=None):
+    """(b) Speaker mapping, one transcript piece at a time."""
+    st = _st()
+    import pandas as pd
+    _head(st, L, L("Speakers — who is who in each transcript piece", "Speaker များ — အပိုင်းတစ်ခုချင်းစီမှာ ဘယ်သူက ဘယ်သူလဲ"),
+          L("Speaker numbers start again in every piece, so each piece is mapped on its own. Department is the least you fill in. "
+            "Pick a Participant ID only when you are sure and can name the evidence; anything else stays Unmapped and goes to the review list. No AI is used here.",
+            "Speaker နံပါတ်တွေက အပိုင်းတိုင်းမှာ အသစ်ပြန်စတယ်၊ ဒါကြောင့် အပိုင်းတစ်ခုချင်း သီးသန့် တွဲရတယ်။ အနည်းဆုံး ဌာန ဖြည့်ပါ။ "
+            "သေချာပြီး သက်သေပြနိုင်မှ Participant ID ရွေးပါ; မသေချာရင် Unmapped အဖြစ်ထားပြီး ပြန်စစ်ရန်စာရင်းထဲ ရောက်မယ်။ ဒီမှာ AI မသုံးဘူး။"))
+    _flash_show(st, "rfp_sm_flash")
+    cfg, _s = load_config(store, codebook)
+    resp, _s2 = load_respondents(store)
+    sm, s_sm = load_speaker_map(store)
+    review, s_rev = load_review_list(store)
+    bad = _bad(st, L, SPEAKER_MAP_FILE, s_sm) | _bad(st, L, REVIEW_FILE, s_rev)
+    pieces = list(pieces or [])
+    if not pieces:
+        st.info(L("No transcript pieces in this project yet — add or paste a transcript first (3.1).",
+                  "ဒီ project မှာ transcript အပိုင်း မရှိသေးဘူး — transcript အရင် ထည့်ပါ (3.1)။"))
+        return
+    done = {m["chunk_file"] for m in sm}
+    st.markdown('<div class="rfp-base">%s</div>' % _esc(L(
+        "%d of %d pieces have a saved mapping" % (len(done & set(pieces)), len(pieces)),
+        "အပိုင်း %d ခုအနက် %d ခု တွဲပြီး သိမ်းထားတယ်" % (len(pieces), len(done & set(pieces))))), unsafe_allow_html=True)
+    piece = st.selectbox(L("Transcript piece", "Transcript အပိုင်း"), pieces, key="rfp_sm_piece",
+                         format_func=lambda p: ("✓ " if p in done else "· ") + p)
+    try:
+        turns = piece_turns(read_piece(piece), piece)
+    except Exception:  # noqa: BLE001
+        turns = []
+        st.warning(L("This piece could not be read.", "ဒီအပိုင်းကို ဖတ်မရဘူး။"))
+    found = piece_speakers(turns)
+    saved = {m["speaker"]: m for m in sm if m["chunk_file"] == piece}
+    names = [s["speaker"] for s in found] + [sp for sp in saved if sp not in {s["speaker"] for s in found}]
+    info = {s["speaker"]: s for s in found}
+    ids = [r["participant_id"] for r in resp]
+    recs = []
+    for sp in names:
+        m, i = saved.get(sp, {}), info.get(sp, {})
+        guess_role = "moderator" if sp.lower() in ("moderator", "interviewer") else "respondent"
+        recs.append({"Speaker": sp, "Turns": i.get("turns", 0), "First time": i.get("first_time", ""),
+                     "First words": i.get("sample", ""), "Role": m.get("role", guess_role),
+                     "Department": m.get("department") or None,
+                     "Participant ID": (m.get("participant_id") or m.get("candidate_id")) or None,
+                     "Evidence": m.get("evidence") or None, "Confidence": m.get("confidence", "check"),
+                     "Time of evidence": m.get("timestamp", ""), "Note": m.get("note", "")})
+    df = pd.DataFrame(recs, columns=["Speaker", "Turns", "First time", "First words", "Role", "Department",
+                                     "Participant ID", "Evidence", "Confidence", "Time of evidence", "Note"])
+    for c in ("Department", "Participant ID", "Evidence", "Time of evidence", "Note"):
+        df[c] = df[c].astype("object")
+    d_opts = list(dict.fromkeys(cfg["departments"] + [m["department"] for m in sm if m["department"]]))
+    id_opts = list(dict.fromkeys(ids + [x for r in recs for x in [r["Participant ID"]] if x]))
+    cc = {"First words": st.column_config.TextColumn(L("First words", "ပထမဆုံး စကား"), width="medium"),
+          "Turns": st.column_config.NumberColumn(L("Turns", "အကြိမ်")),
+          "First time": st.column_config.TextColumn(L("First time", "ပထမအချိန်")),
+          "Role": st.column_config.SelectboxColumn(L("Role", "အခန်းကဏ္ဍ"), options=list(ROLES), required=True),
+          "Department": (st.column_config.SelectboxColumn(L("Department", "ဌာန"), options=d_opts) if d_opts
+                         else st.column_config.TextColumn(L("Department", "ဌာန"))),
+          "Participant ID": st.column_config.SelectboxColumn(L("Participant ID (only if sure)", "Participant ID (သေချာမှ)"), options=id_opts),
+          "Evidence": st.column_config.SelectboxColumn(L("Evidence", "သက်သေ"), options=list(EVIDENCE_TYPES)),
+          "Confidence": st.column_config.SelectboxColumn(L("Confidence", "သေချာမှု"), options=list(CONFIDENCE_VALUES), required=True),
+          "Time of evidence": st.column_config.TextColumn(L("Time of evidence", "သက်သေ အချိန်")),
+          "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"))}
+    ed = st.data_editor(df, key="rfp_sm_editor_%s" % hashlib.md5(piece.encode("utf-8")).hexdigest()[:8],
+                        use_container_width=True, hide_index=True, num_rows="fixed",
+                        disabled=["Speaker", "Turns", "First time", "First words"],
+                        height=min(480, 74 + 35 * max(1, len(recs))), column_config=cc)
+    st.caption(L("Evidence: intro = said who they are · name-call = someone called them by name · content = what they said shows it. "
+                 "An ID with confidence 'check', or with no evidence picked, is kept only as a candidate — the speaker stays Unmapped.",
+                 "သက်သေ: intro = ကိုယ်တိုင် မိတ်ဆက်တာ · name-call = တခြားသူက နာမည်ခေါ်တာ · content = ပြောတဲ့အကြောင်းအရာက ပြတာ။ "
+                 "'check' နဲ့ ဒါမှမဟုတ် သက်သေမရွေးဘဲ ထည့်တဲ့ ID ကို ဖြစ်နိုင်ချေအဖြစ်ပဲ မှတ်ထားမယ် — Speaker က Unmapped ပဲ။"))
+    if st.button(L("Save this piece's mapping", "ဒီအပိုင်းရဲ့ တွဲချက် သိမ်းမယ်"), key="rfp_sm_save", type="primary", disabled=bad or not recs):
+        new = [m for m in sm if m["chunk_file"] != piece]
+        for _i, e in ed.iterrows():
+            row = {"chunk_file": piece, "speaker": _cell(e.get("Speaker")), "role": _cell(e.get("Role")),
+                   "department": _cell(e.get("Department")), "participant_id": _cell(e.get("Participant ID")),
+                   "evidence": _cell(e.get("Evidence")), "confidence": _cell(e.get("Confidence")),
+                   "timestamp": _cell(e.get("Time of evidence")) or info.get(_cell(e.get("Speaker")), {}).get("first_time", ""),
+                   "note": _cell(e.get("Note"))}
+            touched = (row["department"] or row["participant_id"] or row["evidence"] or row["note"]
+                       or row["role"] != "respondent" or row["confidence"] == "sure" or row["speaker"] in saved)
+            if touched:
+                new.append(row)
+        clean = save_speaker_map(store, new)
+        fgd = {r["participant_id"]: r["fgd"] for r in resp}
+        if any(m["participant_id"] and not m["fgd"] and fgd.get(m["participant_id"]) for m in clean):
+            clean = save_speaker_map(store, [dict(m, fgd=m["fgd"] or fgd.get(m["participant_id"], "")) for m in clean])
+        review2 = sync_review(review, "speaker_map", speaker_review_wanted(clean), store.now())
+        n_stamp = 0
+        if quotes is not None and save_quotes is not None:
+            stamped, n_stamp = stamp_quotes(quotes, clean, codebook, pieces,
+                                            lambda p: piece_turns(read_piece(p), p))
+            if n_stamp:
+                save_quotes(stamped)
+            review2 = sync_review(review2, "quote", quote_review_wanted(stamped), store.now())
+        save_review_list(store, review2)
+        mine = [m for m in clean if m["chunk_file"] == piece and m["role"] == "respondent"]
+        n_cand = sum(1 for m in mine if m["candidate_id"])
+        msg = L("Saved — %d speaker(s) in this piece: %d with a department, %d with a sure Participant ID, %d sent to the review list. %d coded quote(s) updated."
+                % (len(mine), sum(1 for m in mine if m["department"]), sum(1 for m in mine if m["participant_id"]),
+                   sum(1 for m in mine if speaker_needs_review(m)), n_stamp),
+                "သိမ်းပြီးပြီ — ဒီအပိုင်းမှာ Speaker %d ယောက်: ဌာနပါ %d၊ သေချာတဲ့ Participant ID ပါ %d၊ ပြန်စစ်ရန်စာရင်းထဲ %d။ Code တပ် quote %d ခု ပြင်ပြီး။"
+                % (len(mine), sum(1 for m in mine if m["department"]), sum(1 for m in mine if m["participant_id"]),
+                   sum(1 for m in mine if speaker_needs_review(m)), n_stamp))
+        if n_cand:
+            msg += " " + L("%d ID(s) were kept as candidates only (not sure / no evidence)." % n_cand,
+                           "ID %d ခုကို ဖြစ်နိုင်ချေအဖြစ်ပဲ မှတ်ထားတယ် (မသေချာ / သက်သေမပါ)။" % n_cand)
+        st.session_state["rfp_sm_flash"] = ("w" if n_cand else "s", msg)
+        st.rerun()
+    if turns:
+        with st.expander(L("Read one speaker's turns in this piece", "ဒီအပိုင်းထဲက Speaker တစ်ယောက်ရဲ့ စကားတွေ ဖတ်မယ်")):
+            who = st.selectbox(L("Speaker", "Speaker"), [s["speaker"] for s in found], key="rfp_sm_who")
+            rows = [{"Time": t["time"], "Text": t["text"]} for t in turns if t["speaker"] == who]
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True, height=min(360, 74 + 35 * len(rows)))
+
+
+def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_piece=None, quotes_bad=False):
+    """(c) Coding additions on the saved coded quotes + numeric ratings."""
+    st = _st()
+    import pandas as pd
+    _head(st, L, L("Tags & ratings — extra fields on the coded quotes", "Tag နဲ့ rating — code တပ် quote တွေပေါ်က အပိုအကွက်များ"),
+          L("Codes are attached on the Quotes tab; here you add where the quote is (piece + time), the EVP flag and [unclear]. "
+            "Quote text is locked. Department and Participant ID come from the Speakers tab and are never typed here.",
+            "Code တွေကို Quotes tab မှာ တပ်တယ်; ဒီမှာ quote ရှိတဲ့နေရာ (အပိုင်း + အချိန်)၊ EVP အမှတ်နဲ့ [unclear] ကို ထည့်တယ်။ "
+            "Quote စာသားကို ပြင်လို့မရဘူး။ ဌာနနဲ့ Participant ID က Speakers tab ကလာတယ်၊ ဒီမှာ မရိုက်ရဘူး။"))
+    _flash_show(st, "rfp_tag_flash")
+    cfg, _s = load_config(store, codebook)
+    resp, _s2 = load_respondents(store)
+    sm, _s3 = load_speaker_map(store)
+    review, s_rev = load_review_list(store)
+    ratings, s_rat = load_ratings(store, cfg)
+    bad_rev, bad_rat = _bad(st, L, REVIEW_FILE, s_rev), _bad(st, L, RATINGS_FILE, s_rat)
+    if quotes_bad:
+        _bad(st, L, CODED_QUOTES_FILE, "damaged")
+    pieces = list(pieces or [])
+    turns_of = (lambda p: piece_turns(read_piece(p), p)) if read_piece else None
+    quotes = list(quotes or [])
+    code_name = {}
+    if isinstance(codebook, dict):
+        code_name = {_txt(c.get("id")): _txt(c.get("name_en")) or _txt(c.get("id")) for c in codebook.get("codes") or [] if isinstance(c, dict)}
+    st.markdown("**%s**" % L("1 · Coded quotes", "၁ · Code တပ် quote များ"))
+    if not quotes:
+        st.info(L("No coded quotes saved yet — attach codes on the Quotes tab first.", "Code တပ် quote မရှိသေးဘူး — Quotes tab မှာ code အရင်တပ်ပါ။"))
+    else:
+        view = enrich_quotes(quotes, sm, resp, codebook)
+        p_opts = list(dict.fromkeys(pieces + [q["chunk_resolved"] for q in view if q["chunk_resolved"]]))
+        recs = [{"Quote": q["quote"], "Speaker": q["speaker"], "Transcript": q["source"],
+                 "Codes": ", ".join(code_name.get(c, c) for c in q["codes"]), "Dimension": ", ".join(q["dimensions"]),
+                 "Department": q["department"], "Participant": q["participant_id"] or (UNMAPPED if q["chunk_resolved"] else ""),
+                 "Piece": q["chunk_resolved"] or None, "Time": q.get("timestamp", ""),
+                 "EVP": q.get("evp") or None, "Unclear": bool(q.get("unclear"))} for q in view]
+        df = pd.DataFrame(recs)
+        for c in ("Piece", "Time", "EVP"):
+            df[c] = df[c].astype("object")
+        ed = st.data_editor(df, key="rfp_tag_editor", use_container_width=True, hide_index=True, num_rows="fixed",
+                            disabled=["Quote", "Speaker", "Transcript", "Codes", "Dimension", "Department", "Participant"],
+                            height=min(520, 74 + 35 * len(recs)),
+                            column_config={"Quote": st.column_config.TextColumn(L("Quote", "Quote"), width="large"),
+                                           "Piece": st.column_config.SelectboxColumn(L("Piece", "အပိုင်း"), options=p_opts),
+                                           "Time": st.column_config.TextColumn(L("Time", "အချိန်")),
+                                           "EVP": st.column_config.SelectboxColumn(L("EVP", "EVP"), options=list(EVP_VALUES)),
+                                           "Unclear": st.column_config.CheckboxColumn(L("[unclear]", "[unclear]"))})
+        n_nopiece = sum(1 for q in view if not q["chunk_resolved"])
+        n_notime = sum(1 for q in view if q["chunk_resolved"] and not q.get("timestamp"))
+        st.caption(L("%d coded quote(s): %d with a department, %d with a sure Participant ID. %d have no piece yet, %d have a piece but no time. "
+                     "EVP: match = the promise is kept in this quote · gap = the promise is not kept. On save, a missing time is filled only when the quote is found word for word in exactly one turn of its piece."
+                     % (len(view), sum(1 for q in view if q["department"]), sum(1 for q in view if q["participant_id"]), n_nopiece, n_notime),
+                     "Code တပ် quote %d ခု: ဌာနပါ %d၊ သေချာတဲ့ Participant ID ပါ %d။ အပိုင်းမသိသေး %d၊ အပိုင်းသိပြီး အချိန်မပါ %d။ "
+                     "EVP: match = ကတိအတိုင်း ဖြစ်နေတာ · gap = ကတိအတိုင်း မဖြစ်တာ။ သိမ်းတဲ့အခါ quote ကို သူ့အပိုင်းထဲက စကားတစ်ကြိမ်တည်းမှာ စာလုံးအတိအကျ တွေ့မှ အချိန်ကို ဖြည့်ပေးမယ်။"
+                     % (len(view), sum(1 for q in view if q["department"]), sum(1 for q in view if q["participant_id"]), n_nopiece, n_notime)))
+        if st.button(L("Save tags", "Tag တွေ သိမ်းမယ်"), key="rfp_tag_save", type="primary", disabled=quotes_bad or bad_rev or save_quotes is None):
+            new = []
+            for q, (_i, e) in zip(quotes, ed.iterrows()):
+                row = dict(q)
+                for k, col in (("chunk_file", "Piece"), ("timestamp", "Time"), ("evp", "EVP")):
+                    v = _txt(_cell(e.get(col)))
+                    if v:
+                        row[k] = v
+                    else:
+                        row.pop(k, None)
+                if bool(e.get("Unclear")) is True:
+                    row["unclear"] = True
+                else:
+                    row.pop("unclear", None)
+                new.append(row)
+            stamped, _n = stamp_quotes(new, sm, codebook, pieces, turns_of)
+            save_quotes(stamped)
+            save_review_list(store, sync_review(review, "quote", quote_review_wanted(stamped), store.now()))
+            st.session_state["rfp_tag_flash"] = ("s", L("Tags saved — %d quote(s)." % len(stamped), "Tag တွေ သိမ်းပြီးပြီ — quote %d ခု။" % len(stamped)))
+            st.rerun()
+
+    st.markdown("**%s**" % L("2 · Ratings — numbers each person gave", "၂ · Rating — လူတစ်ယောက်ချင်း ပေးတဲ့ အမှတ်"))
+    lo, hi = cfg["rating_scale"]["min"], cfg["rating_scale"]["max"]
+    if not cfg["rating_items"] or not resp:
+        st.info(L("Add rating headings and the people list on the Setup tab first.", "Setup tab မှာ rating ခေါင်းစဉ်နဲ့ လူစာရင်း အရင်ထည့်ပါ။"))
+        return
+    sure = {m["participant_id"] for m in sm if m["participant_id"]}
+    have = {(r["participant_id"], r["rating"]): r for r in ratings}
+    opts = [str(n) for n in range(lo, hi + 1)] + [NOT_SPECIFIED]
+    labels = {i["id"]: L(i["label_en"], i["label_mm"] or i["label_en"]) for i in cfg["rating_items"]}
+    recs = []
+    for r in resp:
+        row = {"Participant ID": r["participant_id"], "Department": r["department"], "Mapped": r["participant_id"] in sure}
+        first = None
+        for i in cfg["rating_items"]:
+            h = have.get((r["participant_id"], i["id"]))
+            row[i["id"]] = (str(h["value"]) if h else None)
+            first = first or h
+        row["Piece"] = (first or {}).get("source_file") or None
+        row["Time"] = (first or {}).get("timestamp", "")
+        row["Note"] = (first or {}).get("note", "")
+        recs.append(row)
+    df = pd.DataFrame(recs)
+    for c in [i["id"] for i in cfg["rating_items"]] + ["Piece", "Time", "Note"]:
+        df[c] = df[c].astype("object")
+    cc = {i["id"]: st.column_config.SelectboxColumn(labels[i["id"]], options=opts) for i in cfg["rating_items"]}
+    cc["Piece"] = (st.column_config.SelectboxColumn(L("Piece", "အပိုင်း"), options=list(dict.fromkeys(pieces + [x["Piece"] for x in recs if x["Piece"]])))
+                   if pieces else st.column_config.TextColumn(L("Piece", "အပိုင်း")))
+    cc["Mapped"] = st.column_config.CheckboxColumn(L("Mapped (sure)", "တွဲပြီး (သေချာ)"))
+    red = st.data_editor(df, key="rfp_rat_editor", use_container_width=True, hide_index=True, num_rows="fixed",
+                         disabled=["Participant ID", "Department", "Mapped"], height=min(480, 74 + 35 * len(recs)), column_config=cc)
+    st.caption(L("Scale %d–%d. Leave a cell empty when the person was not asked; pick \"%s\" when they were asked and gave no number. A rating belongs to a Participant ID, so it can only be entered for a person you could identify."
+                 % (lo, hi, NOT_SPECIFIED),
+                 "Scale %d–%d။ မမေးခဲ့ရင် အကွက်ကို အလွတ်ထားပါ; မေးပေမယ့် အမှတ်မပေးရင် \"%s\" ရွေးပါ။ Rating က Participant ID နဲ့ တွဲတာမို့ ဘယ်သူလဲ သိတဲ့လူအတွက်ပဲ ထည့်လို့ရတယ်။"
+                 % (lo, hi, NOT_SPECIFIED)))
+    if st.button(L("Save ratings", "Rating သိမ်းမယ်"), key="rfp_rat_save", type="primary", disabled=bad_rat):
+        new = []
+        for _i, e in red.iterrows():
+            for i in cfg["rating_items"]:
+                v = _txt(_cell(e.get(i["id"])))
+                if v:
+                    new.append({"participant_id": _cell(e.get("Participant ID")), "rating": i["id"], "value": v,
+                                "source_file": _cell(e.get("Piece")), "timestamp": _cell(e.get("Time")), "note": _cell(e.get("Note"))})
+        saved = save_ratings(store, new, cfg)
+        st.session_state["rfp_tag_flash"] = ("s", L("Ratings saved — %d value(s)." % len(saved), "Rating သိမ်းပြီးပြီ — %d ခု။" % len(saved)))
+        st.rerun()
+    summ = rating_summary(ratings, cfg, resp)
+    if any(s["n"] or s["not_specified"] for s in summ.values()):
+        html = ['<table class="rfp-grid"><tr><th>%s</th><th>n</th><th>%s</th><th>%s</th><th>%s</th><th>%s</th></tr>'
+                % (_esc(L("Rating", "Rating")), _esc(L("Mean", "ပျမ်းမျှ")), _esc(L("Median", "အလယ်ကိန်း")),
+                   _esc(L("Lowest–highest", "အနိမ့်–အမြင့်")), _esc(NOT_SPECIFIED))]
+        for iid, s in summ.items():
+            html.append('<tr><td class="k">%s</td><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td></tr>' % (
+                _esc(labels.get(iid, s["label"])), s["n"], "—" if s["mean"] is None else "%.2f" % s["mean"],
+                "—" if s["median"] is None else "%g" % s["median"],
+                "—" if s["min"] is None else "%d–%d" % (s["min"], s["max"]), s["not_specified"]))
+        st.markdown("".join(html) + "</table>", unsafe_allow_html=True)
+        st.caption(L("Counted in Python from the saved ratings — n is the number of people with a number, out of %d in the list." % len(resp),
+                     "သိမ်းထားတဲ့ rating တွေကနေ Python နဲ့ တွက်တယ် — n က အမှတ်ပေးတဲ့ လူအရေအတွက်၊ စာရင်းထဲ %d ယောက်အနက်။" % len(resp)))
+
+
+def _matrix_html(mx, L, dim_labels):
+    head = "".join("<th>%s</th>" % _esc(dim_labels.get(c, c)) for c in mx["cols"])
+    out = ['<table class="rfp-grid"><tr><th></th>%s<th>%s</th></tr>' % (head, _esc(L("Any dimension", "Dimension တစ်ခုခု")))]
+    for r in mx["rows"]:
+        tds = "".join('<td class="%s">%d</td>' % ("z" if not mx["cells"][r][c] else "", mx["cells"][r][c]) for c in mx["cols"])
+        out.append('<tr><td class="k">%s</td>%s<td>%d</td></tr>' % (_esc(r), tds, mx["row_totals"][r]))
+    tds = "".join("<td>%d</td>" % mx["col_totals"][c] for c in mx["cols"])
+    out.append('<tr class="t"><td class="k">%s</td>%s<td>%d</td></tr></table>' % (_esc(L("All", "အားလုံး")), tds, mx["total"]))
+    return "".join(out)
+
+
+def render_matrix(store, L, quotes, codebook=None, rfc=None, pieces=None, read_piece=None):
+    """(d) Framework matrix + review list (+ the helper's Python audit when rfc is given)."""
+    st = _st()
+    import pandas as pd
+    _head(st, L, L("Matrix — who said what, by dimension", "Matrix — ဘယ်သူက ဘာပြောလဲ၊ dimension အလိုက်"),
+          L("Read-only counts made in Python from the saved coded quotes and the speaker mapping. Nothing here comes from AI.",
+            "သိမ်းထားတဲ့ code တပ် quote နဲ့ speaker တွဲချက်ကနေ Python နဲ့ ရေတွက်ထားတာ၊ ကြည့်ရန်သာ။ AI ကလာတာ ဘာမှမပါဘူး။"))
+    _flash_show(st, "rfp_mx_flash")
+    b = read_bundle(store, list(quotes or []), codebook)
+    for name, state in b["state"].items():
+        _bad(st, L, name, state)
+    base = b["base"]
+    st.markdown('<div class="rfp-base">%s</div>' % _esc(L(
+        "Base: %s · speakers with a department %d / %d rows · coded quotes with a department %d / %d, with a sure person %d / %d"
+        % (base_text(base), base["n_speaker_dept"], base["n_speaker_rows"], base["n_quotes_dept"], base["n_quotes"],
+           base["n_quotes_person"], base["n_quotes"]),
+        "အခြေခံ: လူ %d ယောက်အနက် %d ယောက် တွဲပြီး (Unmapped %d) · ဌာနပါတဲ့ speaker %d / %d · ဌာနပါတဲ့ quote %d / %d၊ လူသေချာတဲ့ quote %d / %d"
+        % (base["n_respondents"], base["n_people_mapped"], base["n_respondents"] - base["n_people_mapped"],
+           base["n_speaker_dept"], base["n_speaker_rows"], base["n_quotes_dept"], base["n_quotes"],
+           base["n_quotes_person"], base["n_quotes"]))), unsafe_allow_html=True)
+    c1, c2 = st.columns(2)
+    by_opts = [("department", L("Department", "ဌာန")), ("participant_id", L("Participant", "Participant")), ("fgd", L("Group", "အဖွဲ့"))]
+    unit_opts = [("quotes", L("Quotes", "Quote အရေအတွက်")), ("people", L("People (sure mapping only)", "လူအရေအတွက် (သေချာတဲ့ တွဲချက်ပဲ)"))]
+    by = c1.radio(L("Rows", "အတန်း"), [o[0] for o in by_opts], format_func=dict(by_opts).get, horizontal=True, key="rfp_mx_by")
+    unit = c2.radio(L("Count", "ရေတွက်ပုံ"), [o[0] for o in unit_opts], format_func=dict(unit_opts).get, horizontal=True, key="rfp_mx_unit")
+    mx = matrix_counts(b["quotes"], codebook, by, unit)
+    dim_labels = {}
+    if isinstance(codebook, dict):
+        for d in codebook.get("dimensions") or []:
+            if isinstance(d, dict) and _txt(d.get("id")):
+                dim_labels[_txt(d.get("id"))] = L(_txt(d.get("name_en")) or _txt(d.get("id")), _txt(d.get("name_mm")) or _txt(d.get("name_en")) or _txt(d.get("id")))
+    if not mx["rows"]:
+        st.info(L("Nothing to count yet — code some quotes (Quotes tab) and map their speakers (Speakers tab).",
+                  "ရေတွက်စရာ မရှိသေးဘူး — quote တွေကို code တပ်ပြီး (Quotes tab) speaker တွေကို တွဲပါ (Speakers tab)။"))
+    else:
+        st.markdown(_matrix_html(mx, L, dim_labels), unsafe_allow_html=True)
+        st.caption(L("A quote counts once in each dimension its codes belong to, so a row's cells can add up to more than \"Any dimension\". "
+                     "\"Unmapped\" = no department / person / group known for the speaker. Counting people uses only speakers mapped with confidence 'sure'.",
+                     "Quote တစ်ခုက သူ့ code တွေပါတဲ့ dimension တိုင်းမှာ တစ်ခါစီ ရေတွက်တယ်၊ ဒါကြောင့် အတန်းတစ်ခုရဲ့ အကွက်တွေပေါင်းက \"Dimension တစ်ခုခု\" ထက် များနိုင်တယ်။ "
+                     "\"Unmapped\" = speaker ရဲ့ ဌာန / လူ / အဖွဲ့ မသိတာ။ လူရေတွက်တဲ့အခါ 'sure' နဲ့ တွဲထားတဲ့ speaker ပဲ သုံးတယ်။"))
+
+    # --- review list ---
+    review = b["review"]
+    bad_rev = b["state"][REVIEW_FILE] == "damaged"
+    n_open = sum(1 for it in review if it["status"] == "open")
+    st.markdown("**%s**" % L("Review list — %d open of %d" % (n_open, len(review)), "ပြန်စစ်ရန်စာရင်း — %d ခုအနက် %d ခု မပြီးသေး" % (len(review), n_open)))
+    if review:
+        rdf = pd.DataFrame([{"Piece": it["chunk_file"], "Time": it["timestamp"], "Speaker": it["speaker"],
+                             "What to check": it["reason"], "Status": it["status"], "Note": it["note"]} for it in review])
+        red = st.data_editor(rdf, key="rfp_rev_editor", use_container_width=True, hide_index=True, num_rows="fixed",
+                             disabled=["Piece", "Time", "Speaker", "What to check"], height=min(360, 74 + 35 * len(review)),
+                             column_config={"Piece": st.column_config.TextColumn(L("Piece", "အပိုင်း")),
+                                            "Time": st.column_config.TextColumn(L("Time", "အချိန်")),
+                                            "What to check": st.column_config.TextColumn(L("What to check", "စစ်ရမယ့်အချက်"), width="large"),
+                                            "Status": st.column_config.SelectboxColumn(L("Status", "အခြေအနေ"), options=["open", "done"], required=True),
+                                            "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"))})
+        if st.button(L("Save review list", "ပြန်စစ်ရန်စာရင်း သိမ်းမယ်"), key="rfp_rev_save", disabled=bad_rev):
+            new = [dict(it, status=_cell(e.get("Status")) or it["status"], note=_cell(e.get("Note")))
+                   for it, (_i, e) in zip(review, red.iterrows())]
+            save_review_list(store, new)
+            st.session_state["rfp_mx_flash"] = ("s", L("Review list saved.", "ပြန်စစ်ရန်စာရင်း သိမ်းပြီးပြီ။"))
+            st.rerun()
+    else:
+        st.caption(L("Empty. Unsure speaker mappings, [unclear] quotes and quotes without a time are added here automatically.",
+                     "ဘာမှမရှိဘူး။ မသေချာတဲ့ speaker တွဲချက်၊ [unclear] quote နဲ့ အချိန်မပါတဲ့ quote တွေ ဒီထဲ အလိုအလျောက် ရောက်လာမယ်။"))
+    with st.expander(L("Add your own item to the review list", "ပြန်စစ်ရန်စာရင်းထဲ ကိုယ်တိုင် ထည့်မယ်")):
+        a1, a2, a3 = st.columns([2, 1, 1])
+        m_piece = a1.text_input(L("Piece (file name)", "အပိုင်း (ဖိုင်နာမည်)"), key="rfp_rev_piece")
+        m_time = a2.text_input(L("Time", "အချိန်"), key="rfp_rev_time")
+        m_sp = a3.text_input(L("Speaker", "Speaker"), key="rfp_rev_sp")
+        m_reason = st.text_input(L("What to check", "စစ်ရမယ့်အချက်"), key="rfp_rev_reason")
+        if st.button(L("Add", "ထည့်မယ်"), key="rfp_rev_add", disabled=bad_rev):
+            if not _txt(m_reason) or not _txt(m_piece):
+                st.error(L("Give the piece and what to check.", "အပိုင်းနဲ့ စစ်ရမယ့်အချက် ထည့်ပါ။"))
+            else:
+                n = 1 + max([int(it["id"][2:]) for it in review if re.match(r"^m:\d+$", it["id"])] or [0])
+                save_review_list(store, review + [{"id": "m:%d" % n, "kind": "manual", "chunk_file": m_piece, "timestamp": m_time,
+                                                   "speaker": m_sp, "reason": m_reason, "status": "open", "created_at": store.now()}])
+                st.session_state["rfp_mx_flash"] = ("s", L("Added.", "ထည့်ပြီးပြီ။"))
+                st.rerun()
+
+    if rfc is not None:
+        render_audit(store, L, quotes, codebook, rfc, pieces, read_piece)
+
+
+def render_audit(store, L, quotes, codebook, rfc, pieces=None, read_piece=None):
+    """Runs the helper's rf_audit (Part C) on B's data. No AI. Writes only the
+    review list (merged, statuses kept) and audit_result.json, through the store."""
+    st = _st()
+    st.markdown(_CSS, unsafe_allow_html=True)
+    st.markdown("**%s**" % L("Check before the persona report (Python audit, no AI)", "Persona report မထုတ်ခင် စစ်ဆေးချက် (Python audit၊ AI မပါ)"))
+    st.markdown('<div class="rfp-note">%s</div>' % _esc(L(
+        "Checks the saved mapping, quotes and ratings, and groups mapped people into personas by shared codes. The persona report on 3.5 opens only when this passes.",
+        "သိမ်းထားတဲ့ တွဲချက်၊ quote၊ rating တွေကို စစ်ပြီး တွဲပြီးသားလူတွေကို တူတဲ့ code အလိုက် persona အုပ်စုခွဲတယ်။ ဒါအောင်မှ 3.5 က persona report ပွင့်မယ်။")),
+        unsafe_allow_html=True)
+    if st.button(L("Run the audit", "Audit စစ်မယ်"), key="rfp_audit_run"):
+        turns_of = (lambda p: piece_turns(read_piece(p), p)) if read_piece else None
+        res = audit_inputs(store, list(quotes or []), codebook, rfc, pieces, turns_of)
+        st.session_state["rfp_audit_view"] = {"lines": rfc.audit_summary_lines(res["audit"]), "passed": bool(res["audit"].get("passed")),
+                                              "personas": [(p.get("name", ""), p.get("count", 0)) for p in res["personas"]],
+                                              "damaged": res["damaged"], "saved": False}
+        if not res["damaged"]:
+            review, _s = load_review_list(store)
+            save_review_list(store, sync_review(review, "audit", audit_review_wanted(res["audit"].get("review_list")), store.now()))
+            write_json(store, AUDIT_RESULT_FILE, json.loads(json.dumps(res["audit"], ensure_ascii=False, default=list)))
+            st.session_state["rfp_audit_view"]["saved"] = True
+        st.rerun()
+    view = st.session_state.get("rfp_audit_view")
+    if view:
+        if view["damaged"]:
+            st.warning(L("Damaged file(s): %s — the audit ran on what could be read; nothing was saved." % ", ".join(view["damaged"]),
+                         "ပျက်နေတဲ့ဖိုင်: %s — ဖတ်လို့ရသလောက်နဲ့ စစ်တယ်; ဘာမှ မသိမ်းဘူး။" % ", ".join(view["damaged"])))
+        (st.success if view["passed"] else st.error)(view["lines"][1] if len(view["lines"]) > 1 else "")
+        st.markdown('<div class="rfp-base">%s</div>' % _esc(view["lines"][0]), unsafe_allow_html=True)
+        for ln in view["lines"][2:]:
+            st.write(ln)
+        if view["personas"]:
+            st.caption(L("Persona groups found: ", "တွေ့တဲ့ persona အုပ်စု: ") + "; ".join("%s (%d)" % p for p in view["personas"]))
+        if view["saved"]:
+            st.caption(L("Audit items were merged into the review list above; the result is kept in notes/audit_result.json.",
+                         "Audit ကတွေ့တာတွေကို အပေါ်က ပြန်စစ်ရန်စာရင်းထဲ ပေါင်းထည့်ပြီး; ရလဒ်ကို notes/audit_result.json မှာ သိမ်းထားတယ်။"))
+
+
+def render_persona_report(store, L, quotes, codebook, rfc, rfd, exporters=None, title="Employee Personas",
+                          project_name="", pieces=None, read_piece=None):
+    """3.5 report type 'Employee Personas' (the helper's Part D). Audit-gated:
+    when the audit has not passed, only the reasons are shown. No AI."""
+    st = _st()
+    st.markdown(_CSS, unsafe_allow_html=True)
+    turns_of = (lambda p: piece_turns(read_piece(p), p)) if read_piece else None
+    res = audit_inputs(store, list(quotes or []), codebook, rfc, pieces, turns_of)
+    audit = res["audit"]
+    if res["damaged"] or not audit.get("passed"):
+        st.error(L("The persona report is not built yet: the Python audit has not passed. Fix the points below on 3.3 Coding (Setup / Speakers / Tags & ratings / Matrix), then come back.",
+                   "Persona report မထုတ်သေးဘူး: Python audit မအောင်သေးလို့။ အောက်ကအချက်တွေကို 3.3 Coding (Setup / Speakers / Tags & ratings / Matrix) မှာ ပြင်ပြီး ပြန်လာပါ။"))
+        if res["damaged"]:
+            st.write(L("Damaged file(s): ", "ပျက်နေတဲ့ဖိုင်: ") + ", ".join(res["damaged"]))
+        st.markdown('<div class="rfp-base">%s</div>' % _esc(audit.get("base", {}).get("base_text", "")), unsafe_allow_html=True)
+        for c in audit.get("failures", []):
+            st.write("✗ %s — %s" % (c.get("name", ""), c.get("detail", "")))
+        return {"passed": False}
+    cards = rfd.build_persona_cards(res["personas"], res["profiles"], res["quotes"], codebook, audit)
+    evp = rfd.build_evp_gap(res["quotes"], codebook, res["config"], audit)
+    matrix = rfd.build_framework_matrix(res["personas"], res["quotes"], codebook, audit)
+    out = rfd.render_persona_report_page(st, cards, evp, matrix, audit, exporters=exporters, title=title, project_name=project_name)
+    return {"passed": True, "result": out}
