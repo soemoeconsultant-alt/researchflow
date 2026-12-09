@@ -21,13 +21,13 @@
 #   (Department/Chunk_File/Timestamp/Evidence/Confidence) မပါလို့
 #   ပျက်သွားလို့ မရဘူး။ အဲဒီ row တွေကို "legacy" လို့ မှတ်ပြီး၊
 #   chunk/timestamp မရှိတာကို fail မလုပ်ဘူး — review list ထဲပဲ ထည့်မယ်။
-#   သတိ: app.py ရဲ့ _coded_quotes_clean() က အခုထိ မသိတဲ့ အကွက်တွေကို
-#   ဖြတ်ပစ်တယ် — B က အဲဒီ cleaner ကို ပြင်ပြီး v2 အကွက်တွေကို
-#   ထိန်းသိမ်းမှ "Quotes" tab ကနေ သိမ်းတဲ့အခါ မပျက်မယ်။
+#   သတိ (ဖြေရှင်းပြီး — office11): app.py ရဲ့ _coded_quotes_clean() က
+#   v2 အကွက်တွေကို ထိန်းသိမ်းပြီ (office11 commit message အရ)။
 #   ဒီ audit က raw JSON ဖိုင်ကို တိုက်ရိုက်ဖတ်လို့ cleaner ကို အားမကိုးဘူး။
 
 import json
 import math
+import re
 import statistics
 from pathlib import Path
 
@@ -41,10 +41,9 @@ CLUSTER_DIMENSIONS = ("motivations", "behaviors", "pain")
 EVIDENCE_TYPES = ("intro", "name-call", "content")
 CONFIDENCE_VALUES = ("sure", "check")
 
-# EVP: Card A = ကတိ ၄ ခု, Card B = တန်ဖိုး ၃ ခု (codebook ထဲက code id တွေ;
-# project အလိုက် config မှာ ပြင်လို့ရတယ် — အောက်က YKKO default သာ)
-EVP_CARD_A_DEFAULT = ("evp_rewards", "evp_leadership_factory", "evp_legacy", "evp_impact")
-EVP_CARD_B_DEFAULT = ("evp_own_it", "evp_be_bold", "evp_win_together")
+# EVP: Card A = ကတိတွေ, Card B = တန်ဖိုးတွေ — ဘယ် code တွေလဲဆိုတာ
+# project အလိုက် config / codebook ကနေ ယူမယ် (resolve_evp_cards() ကို ကြည့်).
+# ဒီ module မှာ YKKO အပါအဝင် ဘယ် project ရဲ့ EVP code ကိုမှ hard-code မလုပ်ဘူး.
 
 NOTES_FILES = ("respondents.json", "speaker_map.json", "coded_quotes.json", "ratings.json")
 
@@ -60,9 +59,44 @@ def default_config():
         "rating_scale": (1, 5),    # scale အနိမ့်–အမြင့်
         "persona_count": (3, 5),   # persona အရေအတွက် (အနိမ့်, အမြင့်)
         "dimensions": list(DIMENSIONS),
-        "evp_card_a": list(EVP_CARD_A_DEFAULT),
-        "evp_card_b": list(EVP_CARD_B_DEFAULT),
+        # EVP codes: [] = not configured here — resolve_evp_cards() derives
+        # them from config first, then from the project codebook (evp_* codes).
+        "evp_card_a": [],
+        "evp_card_b": [],
     }
+
+
+def resolve_evp_cards(config, codebook):
+    """EVP Card A (promises) / Card B (values) code lists for THIS project.
+
+    Order of sources (first non-empty wins):
+      1. config["evp_card_a"] / config["evp_card_b"] — project settings.
+      2. The project codebook: codes whose id starts with "evp_",
+         split by dimension — "motivations" = promises (Card A),
+         "behaviors" = values (Card B). (If dimensions are missing,
+         fall back to the code name: "EVP: ..." = promise,
+         "EVP value: ..." = value.)
+      3. Nothing configured: ([], []) — the caller must say so in the
+         report ("EVP not configured for this project"), never invent
+         another project's codes.
+    Returns (card_a, card_b) — lists of code ids, in codebook order."""
+    cfg = config or {}
+    a = [_txt(c) for c in (cfg.get("evp_card_a") or []) if _txt(c)]
+    b = [_txt(c) for c in (cfg.get("evp_card_b") or []) if _txt(c)]
+    if a or b:
+        return a, b
+    if isinstance(codebook, dict):
+        evp = [c for c in (codebook.get("codes") or [])
+               if isinstance(c, dict) and _txt(c.get("id")).startswith("evp_")]
+        a = [_txt(c["id"]) for c in evp if _txt(c.get("dimension")) == "motivations"]
+        b = [_txt(c["id"]) for c in evp if _txt(c.get("dimension")) == "behaviors"]
+        if not a and not b:
+            a = [_txt(c["id"]) for c in evp
+                 if _txt(c.get("name_en")).startswith("EVP:")
+                 and not _txt(c.get("name_en")).startswith("EVP value:")]
+            b = [_txt(c["id"]) for c in evp
+                 if _txt(c.get("name_en")).startswith("EVP value:")]
+    return a, b
 
 
 def ykko_example_config():
@@ -75,6 +109,8 @@ def ykko_example_config():
         "rating_items": ["Pride", "Psychological safety", "Promotion transparency"],
         "rating_scale": (1, 5),
         "persona_count": (3, 5),
+        # NOTE: no evp_card_a/b here — EVP codes come from the project
+        # codebook via resolve_evp_cards(), never from an example config.
     })
     return cfg
 
@@ -175,6 +211,10 @@ def normalize_coded_quotes(raw, codebook=None):
     analysis_file, finding, section, codes[], rating, note.
     အသစ် v2 အကွက် (အားလုံး optional): participant_id, department,
     chunk_file, timestamp, evidence, confidence, dimension.
+    B (rf_persona.py, office11+) က ထပ်သိမ်းတာ: "unclear" (bool — [unclear]
+    quote) နဲ့ "evp" (str — "match" / "gap": ဒီ quote က EVP ကတိ/တန်ဖိုး
+    နဲ့ ကိုက်လား, ကွာလား). "unclear" quote ကို clean evidence အဖြစ်
+    မရေတွက်ဘူး (review list ထဲ ထည့်မယ်). "evp" ကို EVP gap မှာ ဖတ်မယ်.
     'legacy' = v2 အကွက် တစ်ခုမှ မပါတဲ့ အဟောင်း row — chunk/timestamp
     မရှိတာကို fail မလုပ်ဘူး။
     dimension: row မှာ တိုက်ရိုက်ပါရင် အဲဒါ၊ မဟုတ်ရင် codebook ကနေ code id
@@ -194,6 +234,11 @@ def normalize_coded_quotes(raw, codebook=None):
         codes = list(dict.fromkeys(codes))
         v2_keys = ("participant_id", "department", "chunk_file", "timestamp", "evidence", "confidence", "dimension")
         has_v2 = any(_txt(_get(r, k)) for k in v2_keys)
+        _quote_text = str(r.get("quote") or r.get("Verbatim_Quote") or "")
+        _unclear = r.get("unclear") is True or "[unclear]" in _quote_text
+        _evp = _txt(_get(r, "evp", "EVP")).lower()
+        if _evp not in ("match", "gap"):
+            _evp = "" if not _evp else _evp  # invalid values are kept here so the audit can flag them
         dim = _txt(_get(r, "dimension", "Dimension"))
         if not dim and codes:
             dim = code_dim.get(codes[0], "")
@@ -216,6 +261,8 @@ def normalize_coded_quotes(raw, codebook=None):
             "evidence": _txt(_get(r, "Evidence", "evidence")),
             "confidence": _txt(_get(r, "Confidence", "confidence")),
             "dimension": dim,
+            "unclear": _unclear,
+            "evp": _evp,
             "legacy": not has_v2,
         })
     return out
@@ -323,28 +370,45 @@ def rating_stats(ratings, config):
 def person_profiles(respondents, speaker_map_rows, coded_quotes, codebook=None):
     """လူတစ်ယောက်ချင်းစီရဲ့ code profile: {participant_id: {dimension: {code: n_people...}}}.
     Count က quote အရေအတွက် မဟုတ် — code တစ်ခုကို လူတစ်ယောက် ပြောခဲ့လား (0/1) ပဲ။
-    Unmapped လူကို profile ထဲ မထည့်ဘူး — sure mapping ရှိတဲ့ လူတွေပဲ ပါတယ်။"""
+    Unmapped လူကို profile ထဲ မထည့်ဘူး — sure mapping ရှိတဲ့ လူတွေပဲ ပါတယ်။
+    Code တစ်ခုချင်းစီကို သူ့ကိုယ်ပိုင် dimension အောက်မှာ ထည့်မယ် (codebook
+    ကနေ code id အလိုက် ရှာမယ်; codebook မှာ မရှိရင် row ရဲ့ dimension ကို
+    သုံးမယ်). "[unclear]" quote ကို clean evidence အဖြစ် မရေတွက်ဘူး —
+    သူ့ code တွေ profile ထဲ မဝင်ဘူး (unclear_quote_ids မှာ မှတ်ထားမယ်)."""
     mapped_ids, _unmapped = count_people(respondents, speaker_map_rows)
+    code_dim = {}
+    if isinstance(codebook, dict):
+        for c in codebook.get("codes", []) or []:
+            if isinstance(c, dict) and _txt(c.get("id")):
+                code_dim[_txt(c.get("id"))] = _txt(c.get("dimension"))
     profiles = {}
     for r in respondents:
         pid = _txt(r.get("participant_id"))
         if pid and pid in mapped_ids:
             profiles[pid] = {"participant_id": pid, "department": r.get("department", ""),
-                             "position": r.get("position", ""), "codes": {}, "quote_ids": []}
+                             "position": r.get("position", ""), "codes": {}, "quote_ids": [],
+                             "unclear_quote_ids": []}
     for q in coded_quotes:
         pid, _how = resolve_participant(q, speaker_map_rows)
         if pid == UNMAPPED or pid not in profiles:
             continue
         prof = profiles[pid]
-        if _txt(q.get("id")):
-            prof["quote_ids"].append(_txt(q.get("id")))
+        qid = _txt(q.get("id"))
+        if qid:
+            if q.get("unclear"):
+                prof["unclear_quote_ids"].append(qid)
+                continue  # unclear quote: not clean evidence — codes do not count
+            prof["quote_ids"].append(qid)
         for code in q.get("codes", []):
-            dim = _txt(q.get("dimension")) or ""
+            code = _txt(code)
+            if not code:
+                continue
+            dim = code_dim.get(code) or _txt(q.get("dimension")) or ""
             prof["codes"].setdefault(dim, set()).add(code)
-        # code တစ်ခုတည်းက dimension မသိရင် codebook ကနေ ရှာစရာ မရှိတော့ဘူး — dim "" အောက်မှာ ထား
     for p in profiles.values():
         p["codes"] = {d: sorted(codes) for d, codes in p["codes"].items()}
         p["quote_ids"] = sorted(set(p["quote_ids"]))
+        p["unclear_quote_ids"] = sorted(set(p["unclear_quote_ids"]))
     return profiles
 
 
@@ -439,10 +503,23 @@ def group_personas(profiles, config, codebook=None):
                 if _c and _c != mot:
                     pain = _c
                     break
-        push = code_names.get(mot[0], mot[0]) if mot else "—"
-        block = code_names.get(pain[0], pain[0]) if pain else "—"
+        push = code_names.get(mot[0], mot[0]) if mot else ""
+        block = code_names.get(pain[0], pain[0]) if pain else ""
+        if push and block:
+            _pname = "Pushed by %s · Blocked by %s" % (push, block)
+        elif push:
+            _pname = "Pushed by %s" % push
+        elif block:
+            _pname = "Blocked by %s" % block
+        elif shared:
+            # No motivation/pain code at all: fall back to the most-shared
+            # code's name (never a blank "—").
+            _top = sorted(shared, key=lambda c: (-cnt[c], c))[0]
+            _pname = "Grouped by %s" % code_names.get(_top, _top)
+        else:
+            _pname = "Grouped by shared codes"
         personas.append({
-            "name": "Pushed by %s · Blocked by %s" % (push, block),
+            "name": _pname,
             "members": sorted(members),
             "count": len(members),
             "shared_codes": sorted(shared),
@@ -459,6 +536,88 @@ def _code_dim(codebook, code_id):
     return ""
 
 
+# --- review list (English only; deduped; B-compatible keys) ---------------------
+# Report language is English, so every review item is English. Each item
+# carries a stable "key" so B (rf_persona.py) can dedupe it against its own
+# speaker items instead of creating a second row for the same problem:
+#   speaker issues -> key "speaker:<chunk_file>:<speaker>:<kind>"
+#     (B's speaker items use id "sm:<chunk_file>:<speaker>" — same chunk+speaker)
+#   quote issues   -> key "quote:<quote_id>:<kind>"  (B uses "q:<quote_id>")
+#   roster issues  -> key "roster:<participant_id>"
+# B still needs a one-line change in audit_review_wanted() to map an audit
+# item's key onto its own "sm:" / "q:" id; until then the key at least lets
+# a human (and any later code) see the two rows are the same problem.
+def _review_item(kind, key, chunk_file, timestamp, speaker, issue, note):
+    return {"key": key, "kind": kind, "Chunk_File": _txt(chunk_file),
+            "Timestamp": _txt(timestamp), "Speaker": _txt(speaker),
+            "Issue": issue, "Note": note}
+
+
+def _dedupe_review(items):
+    seen, out = set(), []
+    for it in items or []:
+        key = it.get("key") or (it.get("Chunk_File"), it.get("Timestamp"),
+                                it.get("Speaker"), it.get("Issue"))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(it)
+    return out
+
+
+# --- name-leak scan (check 10 — a REAL check) ------------------------------------
+NAME_KEYS = ("name", "full_name", "respondent_name")
+
+
+def _collect_names(raw_respondents, extra_names=None):
+    """Respondent real names, from respondents.json name fields (and any
+    extra names the caller passes). The roster's own name fields are the
+    source of truth — they are NOT scanned themselves."""
+    names = set()
+    for r in _as_list(raw_respondents, "respondents", "rows", "people"):
+        if isinstance(r, dict):
+            names.add(_txt(_get(r, "Name", "name", "full_name", "respondent_name")))
+    for n in (extra_names or []):
+        names.add(_txt(n))
+    return {n for n in names if n}
+
+
+def _name_hit(text, name):
+    """True when `name` (or a >=4-char part of it) appears in text.
+    Latin names match on word boundaries; other scripts match as substring."""
+    low = str(text).lower()
+    nl = name.lower()
+    if not nl:
+        return False
+    if nl.isascii():
+        if re.search(r"\b" + re.escape(nl) + r"\b", low):
+            return True
+        for part in nl.split():
+            if len(part) >= 4 and re.search(r"\b" + re.escape(part) + r"\b", low):
+                return True
+        return False
+    if nl in low:
+        return True
+    for part in nl.split():
+        if len(part) >= 4 and part in low:
+            return True
+    return False
+
+
+def _scan_names(texts, names):
+    """texts: [(location, text)]. Returns ["location: 'snippet'", ...]
+    for every location where a known respondent name appears."""
+    hits = []
+    for loc, text in texts:
+        if not text:
+            continue
+        for name in sorted(names):
+            if _name_hit(text, name):
+                hits.append("%s: %r" % (loc, str(text)[:80]))
+                break
+    return hits
+
+
 # --- the audit ----------------------------------------------------------------
 def _check(checks, cid, name, passed, detail, review=None):
     checks.append({"id": cid, "name": name, "passed": bool(passed), "detail": detail,
@@ -466,11 +625,17 @@ def _check(checks, cid, name, passed, detail, review=None):
 
 
 def run_audit(notes_dir=None, config=None, personas=None, report_quotes=None,
-              codebook=None, data=None):
+              codebook=None, data=None, respondent_names=None):
     """Full audit. notes_dir (Path/str) ဒါမှမဟုတ် data dict (tests အတွက်) တစ်ခုခု ပေး.
     personas: [{'name', 'members': [Participant_ID, ...]}] — မပေးရင် persona checks ကို skip.
     report_quotes: report ထဲ သုံးမယ့် quote တွေ
         [{'quote', 'participant_id', 'source', 'chunk_file', 'timestamp'}] — မပေးရင် skip.
+    respondent_names: respondent real names to scan for (check 10). When
+        data/notes carry respondents.json, names are read from its name
+        fields automatically; pass them here too when the caller stripped
+        names upstream (B does — see check 10).
+    data may carry "rfp_meta" (from a saved audit_result.json: {saved_at,
+    personas}) — it is passed through untouched, unknown fields ignored.
     Returns result dict — passed=False ဆို report မထုတ်ရဘူး."""
     cfg = dict(default_config())
     if config:
@@ -493,6 +658,18 @@ def run_audit(notes_dir=None, config=None, personas=None, report_quotes=None,
     speaker_map = normalize_speaker_map(data.get("speaker_map"))
     quotes = normalize_coded_quotes(data.get("coded_quotes"), codebook)
     ratings = normalize_ratings(data.get("ratings"))
+    # Known respondent names for check 10 (roster name fields are the source;
+    # B strips names before the audit, so also accept respondent_names=).
+    known_names = _collect_names(data.get("respondents"), respondent_names)
+    # rfp_meta from a saved audit_result.json — pass through, ignore unknowns.
+    rfp_meta = {}
+    if isinstance(data, dict) and isinstance(data.get("rfp_meta"), dict):
+        _m = data["rfp_meta"]
+        rfp_meta = {"saved_at": _txt(_m.get("saved_at"))}
+        _pers = _m.get("personas")
+        if isinstance(_pers, list):
+            rfp_meta["personas"] = [[_txt(p[0]), p[1]] for p in _pers
+                                    if isinstance(p, (list, tuple)) and len(p) >= 2]
 
     checks, review = [], []
     total_n = cfg.get("total_people") or len(respondents)
@@ -519,8 +696,9 @@ def run_audit(notes_dir=None, config=None, personas=None, report_quotes=None,
            x > 0 and x + y == total_n,
            "mapped %d / total %d (Unmapped %d)" % (x, total_n, y))
     for pid in sorted(unmapped_ids):
-        review.append({"Chunk_File": "", "Timestamp": "", "Speaker": "",
-                       "Issue": "mapping မသေချာ", "Note": "%s: roster ထဲ ရှိပေမယ့် sure mapping မရှိဘူး" % pid})
+        review.append(_review_item("roster", "roster:%s" % pid, "", "", "",
+                                   "Mapping not sure",
+                                   "%s is on the roster but has no sure mapping" % pid))
 
     # 4 — speaker_map rows: (chunk_file, speaker) ထပ်မပါ; evidence ၃ မျိုးပဲ; dept အနည်းဆုံး ပါရမယ်
     seen_keys, key_dupes = set(), []
@@ -537,31 +715,50 @@ def run_audit(notes_dir=None, config=None, personas=None, report_quotes=None,
             bad_evidence.append("%s / %s: bad confidence %s" % (key[0], key[1], m.get("confidence")))
         if not _txt(m.get("department")):
             no_dept.append("%s / %s" % key)
-            review.append({"Chunk_File": key[0], "Timestamp": "", "Speaker": key[1],
-                           "Issue": "mapping မသေချာ", "Note": "Department မပါဘူး — အနည်းဆုံး ဌာနနဲ့ တွဲရမယ်"})
+            review.append(_review_item("speaker_map", "speaker:%s:%s:no-department" % key,
+                                       key[0], "", key[1], "No department yet",
+                                       "No department — map to a department at minimum"))
         if _txt(m.get("confidence")) == "check":
-            review.append({"Chunk_File": key[0], "Timestamp": "", "Speaker": key[1],
-                           "Issue": "mapping မသေချာ",
-                           "Note": "confidence=check — အသံနားထောင်စစ်ဖို့ လိုတယ်"})
+            review.append(_review_item("speaker_map", "speaker:%s:%s:check" % key,
+                                       key[0], "", key[1], "Mapping marked 'check'",
+                                       "confidence=check — listen to the audio and confirm"))
     _check(checks, "speaker_map", "Speaker map: one row per (chunk, speaker), evidence 3 types, dept present",
            not key_dupes and not bad_evidence and not no_dept,
            "duplicate keys: %s; bad evidence/confidence: %s; missing dept: %s"
            % (key_dupes or "none", bad_evidence or "none", no_dept or "none"))
 
-    # 5 — coded quotes: quote + source မဖြစ်မနေ; v2 row ဆို chunk+timestamp ပါရမယ်; legacy row ကို fail မလုပ်ဘူး
-    bad_quotes, legacy_n = [], 0
+    # 5 — coded quotes: quote + source မဖြစ်မနေ; legacy row ကို fail မလုပ်ဘူး.
+    # BOSS DECISION (2026-12-10, implemented as review-list-only): a quote
+    # WITH a piece (chunk_file) but WITHOUT a timestamp does NOT fail the
+    # audit — it goes to the review list ("No timestamp yet") instead.
+    # Only a v2 row with NO piece at all fails (the quote cannot be found
+    # in the audio). "[unclear]" quotes are review items, not failures,
+    # and their codes do not count as clean evidence (see person_profiles).
+    bad_quotes, legacy_n, unclear_n = [], 0, 0
     for q in quotes:
+        qid = _txt(q.get("id")) or "(no id)"
         if q.get("legacy"):
             legacy_n += 1
         if not _txt(q.get("quote")) or not _txt(q.get("source")):
-            bad_quotes.append(_txt(q.get("id")) or "(no id)")
-        elif not q.get("legacy") and (not _txt(q.get("chunk_file")) or not _txt(q.get("timestamp"))):
-            bad_quotes.append("%s: chunk/timestamp missing" % _txt(q.get("id")))
-        if "[unclear]" in str(q.get("quote")) or _txt(q.get("note")) == "[unclear]":
-            review.append({"Chunk_File": _txt(q.get("chunk_file")), "Timestamp": _txt(q.get("timestamp")),
-                           "Speaker": _txt(q.get("speaker")), "Issue": "quote မကြားရ",
-                           "Note": "quote %s မှာ [unclear] ပါတယ်" % _txt(q.get("id"))})
-    _check(checks, "coded_quotes", "Coded quotes: quote + source present (legacy %d rows OK without chunk/time)" % legacy_n,
+            bad_quotes.append(qid)
+        elif not q.get("legacy") and not _txt(q.get("chunk_file")):
+            bad_quotes.append("%s: chunk_file missing (piece unknown)" % qid)
+        elif not q.get("legacy") and not _txt(q.get("timestamp")):
+            review.append(_review_item("quote", "quote:%s:no-timestamp" % qid,
+                                       _txt(q.get("chunk_file")), "", _txt(q.get("speaker")),
+                                       "No timestamp yet",
+                                       "Quote %s has a piece but no [MM:SS] timestamp" % qid))
+        if q.get("unclear") or "[unclear]" in str(q.get("quote")):
+            unclear_n += 1
+            review.append(_review_item("quote", "quote:%s:unclear" % qid,
+                                       _txt(q.get("chunk_file")), _txt(q.get("timestamp")),
+                                       _txt(q.get("speaker")), "Quote marked [unclear]",
+                                       "Quote %s was marked [unclear] — listen and confirm" % qid))
+        if q.get("evp") and q.get("evp") not in ("match", "gap"):
+            bad_quotes.append("%s: bad evp value %r" % (qid, q.get("evp")))
+    _check(checks, "coded_quotes",
+           "Coded quotes: quote + source present (legacy %d rows OK without chunk/time; %d unclear -> review list)"
+           % (legacy_n, unclear_n),
            not bad_quotes, "bad rows: %s" % (bad_quotes or "none"))
 
     # 6 — report quotes verbatim: စာသား + ID + Source + Chunk + Timestamp အတိအကျ ကိုက်ရမယ်
@@ -662,7 +859,44 @@ def run_audit(notes_dir=None, config=None, personas=None, report_quotes=None,
                not cluster_problems, "problems: %s" % (cluster_problems or "none"))
 
     # 10 — no names leaked: audit output ထဲ နာမည် မပါဘူး
-    _check(checks, "no_names", "No respondent names in audit output", True, "names stripped at load")
+    # 10 — no names leaked: REAL check. Scan every text the audit touches
+    # (quotes, notes, speaker map, ratings, persona names, report quotes,
+    # and the earlier checks' own details + review notes) for respondent
+    # real names from respondents.json. The roster's own name fields are
+    # the source of truth and are NOT scanned. A name in a verbatim quote
+    # (e.g. a moderator name-call) fails here too — the report must not
+    # carry it; Boss decides redaction. NOTE: B strips names before the
+    # audit (public_respondents), so on the live path known_names is empty
+    # unless the caller passes respondent_names= — see run_audit docstring.
+    _scan_texts = []
+    for i, m in enumerate(speaker_map):
+        for _k, _v in m.items():
+            _scan_texts.append(("speaker_map[%d].%s" % (i, _k), _v))
+    for i, q in enumerate(quotes):
+        for _k in ("quote", "note", "finding", "section", "source", "analysis_file"):
+            _scan_texts.append(("coded_quotes[%s].%s" % (_txt(q.get("id")) or i, _k), q.get(_k)))
+    for i, r in enumerate(ratings):
+        _scan_texts.append(("ratings[%d].rating" % i, r.get("rating")))
+    if personas is not None:
+        for _p in personas:
+            _scan_texts.append(("personas.name", _txt(_p.get("name"))))
+    if report_quotes:
+        for i, rq in enumerate(report_quotes):
+            if isinstance(rq, dict):
+                for _k, _v in rq.items():
+                    _scan_texts.append(("report_quotes[%d].%s" % (i, _k), _v))
+    for c in checks:
+        _scan_texts.append(("checks.%s.detail" % c["id"], c.get("detail")))
+    for it in review:
+        _scan_texts.append(("review_list.Note", it.get("Note")))
+        _scan_texts.append(("review_list.Issue", it.get("Issue")))
+    _name_hits = _scan_names(_scan_texts, known_names) if known_names else []
+    _check(checks, "no_names", "No respondent names in audit inputs/outputs",
+           not _name_hits,
+           ("names found: %s" % "; ".join(_name_hits[:10])) if _name_hits else
+           ("OK — scanned %d text fields against %d known name(s)%s"
+            % (len(_scan_texts), len(known_names),
+               " (none supplied — names are stripped upstream by B)" if not known_names else "")))
 
     passed = all(c["passed"] for c in checks)
     base_text = ("Base: mapped %d / total %d (Unmapped %d)" % (x, total_n, y))
@@ -676,10 +910,12 @@ def run_audit(notes_dir=None, config=None, personas=None, report_quotes=None,
             "respondents": total_n, "mapped": x, "unmapped": y,
             "coded_quotes": len(quotes),
             "legacy_quotes": legacy_n,
+            "unclear_quotes": unclear_n,
             "ratings": len(ratings),
         },
-        "review_list": review,
+        "review_list": _dedupe_review(review),
         "config": {k: v for k, v in cfg.items()},
+        "rfp_meta": rfp_meta,
     }
     return result
 
@@ -689,21 +925,11 @@ def build_review_list(audit_result):
     return audit_result.get("review_list", [])
 
 
-def save_review_list(notes_dir, items):
-    """notes/review_list.json ကို ရေးမယ်. နာမည် မပါဘူး."""
-    path = Path(notes_dir) / "review_list.json"
-    clean = [{k: _txt(v) for k, v in (item or {}).items()
-              if str(k).lower() not in ("name", "full_name")} for item in items]
-    path.write_text(json.dumps({"version": 1, "items": clean}, ensure_ascii=False, indent=1),
-                    encoding="utf-8")
-    return path
-
-
-def save_audit_result(notes_dir, result):
-    """notes/audit_result.json — audit ရလဒ်ကို သိမ်းမယ် (report ထုတ်ခင် သက်သေ)."""
-    path = Path(notes_dir) / "audit_result.json"
-    path.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    return path
+# NOTE (2026-12-10): save_review_list() / save_audit_result() were REMOVED.
+# They rewrote the whole file, never went to Drive, and the app never
+# called them — B (rf_persona.run_and_save_audit) saves review_list.json
+# and audit_result.json through the store instead. This module writes no
+# files: run_audit() returns the result and the caller saves it.
 
 
 def audit_summary_lines(result):
@@ -725,8 +951,9 @@ import rf_audit as rfc  # office-ui: Python audit, NO AI call
 #   _audit = rfc.run_audit(_safe_storage_path("notes"), config=_persona_config())
 #   for _line in rfc.audit_summary_lines(_audit):
 #       st.write(_line)
-#   if _audit["passed"]:
-#       rfc.save_review_list(_safe_storage_path("notes"), _audit["review_list"])
-#   else:
+#   if not _audit["passed"]:
 #       st.error("Audit မအောင်လို့ report မထုတ်ဘူး.")
+#   # Saving is the caller's job (rf_persona.run_and_save_audit writes
+#   # review_list.json + audit_result.json through the store) — rf_audit
+#   # itself writes no files.
 '''

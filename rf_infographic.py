@@ -7,7 +7,10 @@
 # ထုတ်တာ:
 #   - Persona card: နာမည်, အဖွဲ့ဝင်, အရေအတွက် X/X_mapped, ရာထူး/ဌာန ခွဲခြမ်း,
 #     သက်သေ Quote_ID တွေ
-#   - EVP-gap page: Card A (ကတိ ၄ ခု) vs Card B (တန်ဖိုး ၃ ခု) — quote သက်သေနဲ့
+#   - EVP-gap page: Card A (ကတိတွေ) vs Card B (တန်ဖိုးတွေ) — quote သက်သေနဲ့.
+#     Which codes belong on each card comes from the project config first,
+#     then from the project codebook (evp_* codes) — see resolve_evp_cards()
+#     in rf_audit.py. No project's EVP codes are hard-coded here.
 #   - Framework matrix: 5 dimensions x personas (လူအရေအတွက် = unique Participant_ID)
 #   - Persona report template: plain text ("## " heading, "- " bullet —
 #     app ရဲ့ analysis_to_pptx / analysis_to_docx က အဲဒီပုံစံကို ဖတ်တယ်)
@@ -24,6 +27,28 @@
 
 import json
 from pathlib import Path
+
+try:
+    from rf_audit import resolve_evp_cards  # Part C: EVP codes come from config/codebook
+except ImportError:  # D used standalone without C on the path — same logic, local copy
+    def resolve_evp_cards(config, codebook):
+        cfg = config or {}
+        a = [_txt(c) for c in (cfg.get("evp_card_a") or []) if _txt(c)]
+        b = [_txt(c) for c in (cfg.get("evp_card_b") or []) if _txt(c)]
+        if a or b:
+            return a, b
+        if isinstance(codebook, dict):
+            evp = [c for c in (codebook.get("codes") or [])
+                   if isinstance(c, dict) and _txt(c.get("id")).startswith("evp_")]
+            a = [_txt(c["id"]) for c in evp if _txt(c.get("dimension")) == "motivations"]
+            b = [_txt(c["id"]) for c in evp if _txt(c.get("dimension")) == "behaviors"]
+            if not a and not b:
+                a = [_txt(c["id"]) for c in evp
+                     if _txt(c.get("name_en")).startswith("EVP:")
+                     and not _txt(c.get("name_en")).startswith("EVP value:")]
+                b = [_txt(c["id"]) for c in evp
+                     if _txt(c.get("name_en")).startswith("EVP value:")]
+        return a, b
 
 # --- errors -------------------------------------------------------------------
 class AuditNotPassedError(Exception):
@@ -73,6 +98,22 @@ def _quote_text_by_id(quotes):
     return {_txt(q.get("id")): str(q.get("quote") or "") for q in quotes if _txt(q.get("id"))}
 
 
+def _is_clean_quote(q):
+    """False for [unclear] quotes — they are not clean evidence, so their
+    codes do not count in cards, matrix or EVP gap (audit flags them for
+    the review list instead)."""
+    if isinstance(q, dict) and q.get("unclear") is True:
+        return False
+    return "[unclear]" not in str(q.get("quote") or "")
+
+
+def _evp_flag(q):
+    """A quote's EVP flag from B: "match" / "gap" / "" (unknown)."""
+    v = _txt(q.get("evp") or _get(q, "evp", "EVP")).lower() if isinstance(q, dict) else ""
+    return v if v in ("match", "gap") else ""
+
+
+
 def _code_name(codebook, code_id):
     if isinstance(codebook, dict):
         for c in codebook.get("codes", []) or []:
@@ -108,12 +149,16 @@ def build_persona_cards(personas, profiles, quotes, codebook, audit_result):
             dept_breakdown[prof.get("department", "Not specified") or "Not specified"] = \
                 dept_breakdown.get(prof.get("department", "Not specified") or "Not specified", 0) + 1
         evidence = sorted({ _txt(q.get("id")) for q in quotes
-                            if _txt(q.get("participant_id")) in members and _txt(q.get("id")) })
-        # top codes per dimension — လူအရေအတွက်နဲ့ (unique Participant_ID)
+                            if _is_clean_quote(q)
+                            and _txt(q.get("participant_id")) in members and _txt(q.get("id")) })
+        # top codes per dimension — လူအရေအတွက်နဲ့ (unique Participant_ID);
+        # unclear quotes do not count (not clean evidence)
         top_codes = {}
         for dim in ("context", "motivations", "behaviors", "pain", "triggers"):
             counts = {}
             for q in quotes:
+                if not _is_clean_quote(q):
+                    continue
                 if _txt(q.get("participant_id")) not in members:
                     continue
                 for code in (q.get("codes") or []):
@@ -144,18 +189,24 @@ def build_evp_gap(quotes, codebook, config, audit_result, personas=None):
     Gap = ကတိ/တန်ဖိုး code ကို ဘယ်သူမှ မပြောခဲ့ရင် (n_people == 0) — သက်သေမရှိဘူး.
     ကိန်းဂဏန်း အားလုံး Python ရေတွက်ချက်ပဲ."""
     require_audit(audit_result)
-    cfg = config or {}
-    card_a = list(cfg.get("evp_card_a") or ("evp_rewards", "evp_leadership_factory", "evp_legacy", "evp_impact"))
-    card_b = list(cfg.get("evp_card_b") or ("evp_own_it", "evp_be_bold", "evp_win_together"))
+    card_a, card_b = resolve_evp_cards(config, codebook)
+    configured = bool(card_a or card_b)
 
     def _one(code):
         people, qids = set(), []
+        match_people, gap_people = set(), set()
         for q in quotes:
+            if not _is_clean_quote(q):
+                continue
             codes = q.get("codes") if isinstance(q.get("codes"), list) else []
             if _txt(code) in [_txt(c) for c in codes]:
                 pid = _txt(q.get("participant_id"))
                 if pid and pid != "Unmapped":
                     people.add(pid)
+                    if _evp_flag(q) == "match":
+                        match_people.add(pid)
+                    elif _evp_flag(q) == "gap":
+                        gap_people.add(pid)
                 if _txt(q.get("id")):
                     qids.append(_txt(q.get("id")))
         return {
@@ -165,12 +216,19 @@ def build_evp_gap(quotes, codebook, config, audit_result, personas=None):
             "n_people": len(people),
             "n_quotes": len(qids),
             "quote_ids": sorted(set(qids))[:5],
+            "n_match_people": len(match_people),
+            "n_gap_people": len(gap_people),
+            "evp_match_flagged": len(match_people) > 0,
+            "evp_gap_flagged": len(gap_people) > 0,
             "gap": len(people) == 0,   # ဘယ်သူမှ မပြောခဲ့ဘူး — သက်သေမရှိ
         }
 
+    _a = [_one(c) for c in card_a]
+    _b = [_one(c) for c in card_b]
     return {
-        "card_a_promises": [_one(c) for c in card_a],
-        "card_b_values": [_one(c) for c in card_b],
+        "evp_configured": configured,
+        "card_a_promises": _a,
+        "card_b_values": _b,
         "gaps": [c for c in card_a + card_b if _one(c)["gap"]],
     }
 
@@ -192,6 +250,8 @@ def build_framework_matrix(personas, quotes, codebook, audit_result):
         for dim in dims:
             people, qids, code_people = set(), [], {}
             for q in quotes:
+                if not _is_clean_quote(q):
+                    continue
                 if _txt(q.get("participant_id")) not in members:
                     continue
                 for code in (q.get("codes") or []):
@@ -273,14 +333,20 @@ def persona_report_text(title, cards, evp_gap, matrix, audit_result, rating_stat
             lines.append("- Evidence quotes: %s" % ", ".join(c["evidence_quote_ids"]))
         lines.append("")
     lines.append("## EVP Gap")
+    if not evp_gap.get("evp_configured", True):
+        lines.append("- EVP not configured for this project — no EVP promise/value codes in the project config or codebook.")
     for e in evp_gap.get("card_a_promises", []):
-        lines.append("- Promise %s: n=%d people, %d quotes%s"
+        lines.append("- Promise %s: n=%d people, %d quotes%s%s"
                      % (e["name"], e["n_people"], e["n_quotes"],
-                        " — GAP: no evidence" if e["gap"] else ""))
+                        " — GAP: no evidence" if e["gap"] else "",
+                        " — flagged as gap by %d people" % e.get("n_gap_people", 0) if e.get("evp_gap_flagged") else
+                        (" — matched by %d people" % e.get("n_match_people", 0) if e.get("evp_match_flagged") else "")))
     for e in evp_gap.get("card_b_values", []):
-        lines.append("- Value %s: n=%d people, %d quotes%s"
+        lines.append("- Value %s: n=%d people, %d quotes%s%s"
                      % (e["name"], e["n_people"], e["n_quotes"],
-                        " — GAP: no evidence" if e["gap"] else ""))
+                        " — GAP: no evidence" if e["gap"] else "",
+                        " — flagged as gap by %d people" % e.get("n_gap_people", 0) if e.get("evp_gap_flagged") else
+                        (" — matched by %d people" % e.get("n_match_people", 0) if e.get("evp_match_flagged") else "")))
     lines.append("")
     lines.append("## Framework Matrix (5 dimensions x personas)")
     for row in matrix.get("personas", []):
@@ -318,6 +384,8 @@ def render_persona_report_page(st, cards, evp_gap, matrix, audit_result, rating_
         if c["role_breakdown"]:
             st.write("Roles: %s" % ", ".join("%s %d" % (k, v) for k, v in c["role_breakdown"].items()))
     st.subheader("EVP Gap")
+    if not evp_gap.get("evp_configured", True):
+        st.write("EVP not configured for this project — no EVP promise/value codes in the project config or codebook.")
     for e in evp_gap.get("card_a_promises", []) + evp_gap.get("card_b_values", []):
         st.write("- %s: n=%d people, %d quotes%s"
                  % (e["name"], e["n_people"], e["n_quotes"], " — GAP: no evidence" if e["gap"] else ""))
@@ -328,10 +396,10 @@ def render_persona_report_page(st, cards, evp_gap, matrix, audit_result, rating_
             st.write("  %s: n=%d people, %d quotes" % (dim, cell["n_people"], cell["n_quotes"]))
     if exporters:
         text = persona_report_text(title, cards, evp_gap, matrix, audit_result, rating_stats, project_name)
-        if st.button("Export Persona report (PPTX)"):
+        if st.button("Export Persona report (PPTX)", key="rfd_export_personas_pptx"):
             out = exporters["pptx"](text, title, exporters.get("pptx_path"))
             st.success("Done — %s" % out)
-        if st.button("Export Persona report (DOCX)"):
+        if st.button("Export Persona report (DOCX)", key="rfd_export_personas_docx"):
             out = exporters["docx"](text, title, exporters.get("docx_path"))
             st.success("Done — %s" % out)
     return {"cards": len(cards), "evp_gaps": len(evp_gap.get("gaps", []))}
