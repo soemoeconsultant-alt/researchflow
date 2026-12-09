@@ -436,12 +436,13 @@ def continue_button(label: str, on_click=None, args=(), key: str = "rfo_continue
 
 def render_dashboard(project: str, substeps, kpis, code_rows=None, file_rows=None,
                      file_columns=None, file_status_col=None, stage_names=None,
-                     on_open=None, on_continue=None, note: str = "") -> None:
+                     on_open=None, on_continue=None, note: str = "", show_title: bool = True) -> None:
     """The whole Office dashboard in one call (title bar → KPI cards → project
     map → code summary + files table → continue button → status bar).
     All arguments are plain data computed by the app from saved files."""
     summ = progress_summary(substeps)
-    title_bar(project, note)
+    if show_title:
+        title_bar(project, note)
     kpi_cards(kpis)
     st.markdown('<div class="rfo-card-title">' + _esc(L("Project map — click a step to open it",
                                                          "Project မြေပုံ — နှိပ်ရင် အဲဒီအဆင့်ကို ရောက်မယ်"))
@@ -886,3 +887,267 @@ def render_finding_slides(findings, key: str, footer: str = ""):
     n_col.button(L("Next →", "နောက် →"), key=f"rfo_slide_next_{key}", on_click=_slide_move,
                  args=(key, 1, total), disabled=idx >= total - 1, use_container_width=True)
     return shown
+
+
+# =========================================================================== #
+# office-2 — FULL OFFICE SHELL (2026-12-09)
+# The whole app in the Office look: no left sidebar, navigation on top
+# (title bar -> ribbon tabs -> sub-step strip -> formula line), one global
+# CSS layer that restyles every existing widget, and a status bar pinned to
+# the bottom. Look only: nothing here reads or writes project data.
+# =========================================================================== #
+__version__ = "office-2"
+
+# Extra palette entries for the shell (page background, active sheet tab line,
+# heading colour). Added to the palettes above so _vars_css() emits them.
+_PALETTES["light"].update({
+    "bg": "#e9efec", "chrome": "#f4f7f5", "line": "#cfd8d2", "grid": "#e3eae6", "band": "#f6faf7",
+    "pane": "#f7faf8", "sel": "#e6f2eb", "text": "#1f2a24", "muted": "#5c6b62",
+    "head": "#123527", "tab-idle": "#dde7e0", "tab-text": "#33463b", "green2": "#146c43", "green3": "#198754",
+    "title-bg": "linear-gradient(90deg,#0b3d26 0%,#0f5132 55%,#12603c 100%)",
+    "gold-soft": "#fdf6dd", "gold-line": "#e8d488", "gold-ink": "#5c4705",
+})
+_PALETTES["dark"].update({
+    "bg": "#202224", "head": "#eceeef", "tab-idle": "#3a3d40", "tab-text": "#d5d9db",
+    "green2": "#1f7a55", "green3": "#3fb98a",
+    "title-bg": "linear-gradient(90deg,#0c2a20 0%,#12392b 55%,#17493a 100%)",
+    "gold-soft": "#3d3413", "gold-line": "#6b5a1c", "gold-ink": "#ffe9a6",
+})
+
+# The app's own palette variables (rf_design --rfd-*), pointed at the Office
+# colours so every page that draws with them changes too.
+_SHELL_APP_VARS = {
+    "light": {
+        "bg": "#e9efec", "card": "#ffffff", "side": "#f4f7f5", "soft": "#eef3f0", "soft2": "#f7faf8",
+        "chip": "#dde7e0", "track": "#dde7e0", "ink": "#0f5132", "ink-hover": "#0b3d26", "ink2": "#0f5132",
+        "on-ink": "#ffffff", "ink-chip": "#0f5132", "on-ink-chip": "#ffffff",
+        "text": "#1f2a24", "text2": "#5c6b62", "muted": "#5c6b62", "line": "#cfd8d2", "line2": "#bcd8c8",
+        "art1": "transparent", "art2": "transparent", "art3": "transparent",
+        "banner-bg": "linear-gradient(180deg,#fcfefd 0%,#f4f9f6 100%)", "banner-text": "#123527",
+        "banner-line": "#d4af37", "banner-art1": "transparent", "banner-art2": "transparent",
+        "banner-art3": "transparent", "link": "#0f5132", "mark": "#198754",
+        "btn2-bg": "#ffffff", "btn2-text": "#0f5132", "btn2-line": "#bcd8c8", "btn2-hover": "#e6f2eb",
+        "nav-on-bg": "#ffffff", "nav-on-text": "#0f5132", "badge-bg": "#0f5132", "badge-fg": "#ffffff",
+        "radius": "4px", "shadow": "0 1px 2px rgba(15,81,50,.06)",
+    },
+    "dark": {
+        "bg": "#202224", "card": "#323537", "soft": "#2c2e30", "soft2": "#2c2e30",
+        "ink": "#1f7a55", "ink-hover": "#196447", "ink2": "#1f7a55", "line": "#4a4e51",
+        "art1": "transparent", "art2": "transparent", "art3": "transparent",
+        "banner-bg": "linear-gradient(180deg,#323537 0%,#2c2e30 100%)", "banner-text": "#eceeef",
+        "banner-line": "#d4af37", "banner-art1": "transparent", "banner-art2": "transparent",
+        "banner-art3": "transparent", "radius": "4px", "shadow": "none",
+    },
+}
+
+_M = '.stApp [data-testid="stMain"]'          # main-pane prefix (specific enough to win)
+_SHELL_CSS = """
+/* ---- frame: no sidebar, grey-green desk, 1280px sheet ---- */
+[data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="stSidebarCollapseButton"],[data-testid="collapsedControl"]{display:none!important}
+.stApp,.stApp [data-testid="stAppViewContainer"],.stApp [data-testid="stMain"]{background:var(--rfo-bg)!important}
+§ [data-testid="stMainBlockContainer"],§ .block-container{max-width:1280px!important;padding:.6rem 1rem 4.2rem!important}
+/* ---- title bar + the project/search row joined under it ---- */
+.rfo-title{background:var(--rfo-title-bg)!important;border-radius:0!important;padding:.45rem .9rem!important;min-height:3rem}
+.rfo-title .rfo-badge{width:2.1rem!important;height:2.1rem!important;border-radius:7px!important;font-size:.85rem!important}
+.rfo-title .rfo-names{display:flex;flex-direction:column;line-height:1.25}
+.rfo-title .rfo-names small{color:var(--rfo-on-green-soft);font-weight:400;font-size:.76rem}
+.rfo-title .rfo-pill{background:var(--rfo-gold);color:var(--rfo-on-gold);border-radius:999px;padding:.05rem .65rem;font-size:.78rem;font-weight:700;white-space:nowrap}
+§ [class*="st-key-rf_topbar_"]{background:var(--rfo-green)!important;border:0!important;border-bottom:3px solid var(--rfo-gold)!important;border-radius:0!important;padding:.35rem .9rem .45rem!important;margin-top:-1rem!important;box-shadow:none!important}
+§ [class*="st-key-rf_topbar_"] .rf-tb-brand{display:none!important}
+§ [class*="st-key-rf_topbar_"] .rf-avatar{background:var(--rfo-on-green)!important;color:var(--rfo-green)!important;border:0!important;font-weight:700}
+/* ---- ribbon tab row ---- */
+§ .st-key-rfo_nav{background:var(--rfo-chrome);border:1px solid var(--rfo-line);border-top:0;border-bottom:0;padding:.35rem .5rem 0;margin-top:-1rem}
+§ .st-key-rfo_nav [data-testid="stHorizontalBlock"]{gap:.2rem;align-items:flex-end}
+§ [class*="st-key-rfo_nav_"] button,§ [class*="st-key-rfo_navon_"] button,§ [class*="st-key-rfo_navt_"] button{background:transparent!important;border:1px solid transparent!important;border-bottom:0!important;border-radius:8px 8px 0 0!important;box-shadow:none!important;min-height:2.5rem!important;white-space:normal!important;padding:.2rem .4rem!important}
+§ [class*="st-key-rfo_nav_"] button p,§ [class*="st-key-rfo_navt_"] button p{color:var(--rfo-tab-text)!important;font-weight:600!important;font-size:.92rem}
+§ [class*="st-key-rfo_nav_"] button:hover,§ [class*="st-key-rfo_navt_"] button:hover{background:var(--rfo-sel)!important;border-color:var(--rfo-line)!important}
+§ [class*="st-key-rfo_navon_"] button{background:var(--rfo-surface)!important;border-color:var(--rfo-line)!important;border-top:3px solid var(--rfo-gold)!important}
+§ [class*="st-key-rfo_navon_"] button p{color:var(--rfo-green)!important;font-weight:700!important;font-size:.92rem}
+§ [class*="st-key-rfo_navt_"] button{border:1px solid var(--rfo-line)!important;border-radius:4px!important;min-height:2rem!important;margin-bottom:.3rem}
+/* ---- ribbon tool strip (sub-steps of the open stage) ---- */
+§ .st-key-rfo_strip{background:var(--rfo-surface);border:1px solid var(--rfo-line);padding:.45rem .6rem .15rem;margin-top:-1rem}
+§ .st-key-rfo_strip [data-testid="stHorizontalBlock"]{gap:.3rem}
+§ [class*="st-key-rfo_sub_"] button,§ [class*="st-key-rfo_subon_"] button{background:transparent!important;border:1px solid transparent!important;border-radius:8px!important;box-shadow:none!important;min-height:3rem!important;white-space:normal!important;line-height:1.3!important;padding:.25rem .4rem!important}
+§ [class*="st-key-rfo_sub_"] button p{color:var(--rfo-text)!important;font-size:.86rem;font-weight:500!important}
+§ [class*="st-key-rfo_sub_"] button:hover{background:var(--rfo-sel)!important;border-color:var(--rfo-green-line,var(--rfo-line))!important}
+§ [class*="st-key-rfo_subon_"] button{background:var(--rfo-green)!important;border-color:var(--rfo-green)!important}
+§ [class*="st-key-rfo_subon_"] button p{color:var(--rfo-on-green)!important;font-weight:700!important;font-size:.86rem}
+.rfo-strip-label{font-size:.74rem;color:var(--rfo-muted);text-align:center;margin:-.35rem 0 .1rem}
+/* ---- formula line ---- */
+.rfo-fx{margin:-1rem 0 .4rem!important;border-top:0!important;padding:.4rem .65rem!important}
+.rfo-fx i{font-style:italic;font-weight:700;color:var(--rfo-muted)}
+.rfo-fx span{flex:1;border:1px solid var(--rfo-line);border-radius:4px;padding:.1rem .55rem;background:var(--rfo-surface);color:var(--rfo-text)!important}
+.rfo-fx em{font-style:normal;color:var(--rfo-muted);font-size:.8rem;white-space:nowrap}
+/* ---- status bar pinned to the bottom; sticky save bars sit above it ---- */
+.rfo-status{position:fixed!important;left:0;right:0;bottom:0;z-index:1000;border-radius:0!important;margin:0!important;min-height:2.1rem;align-items:center}
+§ [class*="st-key-rf_s3_nav"],§ [class*="st-key-rf_s2_nav"]{bottom:2.1rem!important;background:var(--rfo-chrome)!important;border-top:1px solid var(--rfo-line)!important;padding:.5rem .6rem .3rem!important}
+§ [class*="st-key-rf_s3_next"] button,§ [class*="st-key-rf_s2_next"] button{background:var(--rfo-green)!important;border:0!important;border-bottom:3px solid var(--rfo-gold)!important}
+/* ---- old shell pieces the new shell replaces ---- */
+§ .rf-stage-line,§ .rf-mobile-stagebar,§ [class*="st-key-rf_mstage_"],§ .rf-stagebar-pct{display:none!important}
+§ [data-testid="stHeading"] h1::before{content:none!important;display:none!important}
+/* ---- headings ---- */
+§ h1{font-size:1.45rem!important;color:var(--rfo-head)!important;border-bottom:3px solid var(--rfo-gold);padding:.1rem 0 .45rem!important;margin-bottom:.4rem!important;font-weight:700!important}
+§ h2{font-size:1.15rem!important;color:var(--rfo-head)!important;border-left:4px solid var(--rfo-gold);padding:0 0 0 .55rem!important;font-weight:700!important}
+§ h3{font-size:1.02rem!important;color:var(--rfo-head)!important;border-left:4px solid var(--rfo-green3);padding:0 0 0 .55rem!important;font-weight:700!important}
+§ hr{border-color:var(--rfo-line)!important;margin:.6rem 0!important}
+/* ---- buttons ---- */
+§ button[kind="secondary"],§ button[data-testid="stBaseButton-secondary"],§ [data-testid="stDownloadButton"] button,§ [data-testid="stPopover"] button{background:var(--rfo-surface);border:1px solid var(--rfo-line);border-radius:4px!important;color:var(--rfo-green);box-shadow:none}
+§ button[kind="secondary"]:hover,§ button[data-testid="stBaseButton-secondary"]:hover{background:var(--rfo-sel);border-color:var(--rfo-green)}
+§ button[kind="primary"],§ button[data-testid="stBaseButton-primary"],§ button[kind="primaryFormSubmit"],§ button[data-testid="stBaseButton-primaryFormSubmit"]{background:var(--rfo-green);border:0;border-bottom:3px solid var(--rfo-gold);border-radius:4px!important;color:var(--rfo-on-green);font-weight:700}
+§ button[kind="primary"] p,§ button[data-testid="stBaseButton-primary"] p{color:var(--rfo-on-green)}
+§ button[kind="primary"]:hover,§ button[data-testid="stBaseButton-primary"]:hover{background:var(--rfo-green-deep)}
+/* ---- fields ---- */
+§ [data-baseweb="input"],§ [data-baseweb="textarea"],§ [data-baseweb="base-input"],§ [data-baseweb="select"]>div,§ [data-testid="stNumberInputContainer"],§ [data-testid="stDateInput"]>div>div{border-radius:3px!important;border-color:var(--rfo-line)!important;background:var(--rfo-surface)!important}
+§ [data-baseweb="input"]:focus-within,§ [data-baseweb="textarea"]:focus-within,§ [data-baseweb="select"]>div:focus-within{border-color:var(--rfo-green)!important;box-shadow:0 0 0 1px var(--rfo-green)!important}
+§ [data-testid="stWidgetLabel"] p{font-weight:600;color:var(--rfo-text)}
+§ [data-testid="stForm"]{border:1px solid var(--rfo-line)!important;border-radius:4px!important;background:var(--rfo-surface)!important}
+§ [data-testid="stFileUploaderDropzone"]{border:1.5px dashed var(--rfo-green3)!important;border-radius:4px!important;background:var(--rfo-band)!important}
+§ [data-testid="stSegmentedControl"] button,§ [data-testid="stRadio"] label{border-radius:3px!important}
+§ [data-testid="stProgress"] [role="progressbar"]>div>div{background:var(--rfo-green3)!important}
+/* ---- st.tabs as sheet tabs ---- */
+§ [data-testid="stTabs"] [data-baseweb="tab-list"]{background:var(--rfo-chrome)!important;border:1px solid var(--rfo-line)!important;border-bottom:1px solid var(--rfo-line)!important;gap:3px!important;padding:.3rem .45rem 0!important}
+§ [data-testid="stTabs"] [data-baseweb="tab"]{background:var(--rfo-tab-idle)!important;border-radius:8px 8px 0 0!important;padding:.3rem .95rem!important;height:auto!important;border-top:3px solid transparent!important;color:var(--rfo-tab-text)!important}
+§ [data-testid="stTabs"] [data-baseweb="tab"] p{font-weight:600!important;color:inherit!important}
+§ [data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"]{background:var(--rfo-surface)!important;border-top-color:var(--rfo-green3)!important;color:var(--rfo-green)!important}
+§ [data-testid="stTabs"] [data-baseweb="tab-highlight"],§ [data-testid="stTabs"] [data-baseweb="tab-border"]{display:none!important}
+§ [data-testid="stTabs"] [data-baseweb="tab-panel"]{background:var(--rfo-surface);border:1px solid var(--rfo-line);border-top:0;padding:.8rem .8rem .6rem!important}
+/* ---- expanders, cards, alerts, metrics ---- */
+§ [data-testid="stExpander"] details{border:1px solid var(--rfo-line)!important;border-radius:4px!important;background:var(--rfo-surface)!important;overflow:hidden}
+§ [data-testid="stExpander"] summary{background:var(--rfo-chrome)!important;border-left:4px solid var(--rfo-green)!important;font-weight:600!important;padding:.45rem .7rem!important;border-radius:0!important}
+§ [data-testid="stExpander"] summary:hover{background:var(--rfo-sel)!important}
+§ [data-testid="stAlert"],§ [data-testid="stAlertContainer"]{border-radius:4px!important}
+§ [data-testid="stMetric"]{background:var(--rfo-surface);border:1px solid var(--rfo-grid);border-top:3px solid var(--rfo-green);border-radius:6px;padding:.55rem .8rem}
+§ [data-testid="stMetricValue"]{color:var(--rfo-text)!important}
+§ .rf-stat,§ [class*="st-key-rf_card"]{border-radius:6px!important;border:1px solid var(--rfo-grid)!important;border-top:3px solid var(--rfo-green)!important;box-shadow:none!important}
+§ .rf-banner,§ .rf-page-header{border-radius:4px!important;border:1px solid var(--rfo-line)!important;border-bottom:3px solid var(--rfo-gold)!important;box-shadow:none!important}
+§ .rf-banner-art,§ .rf-next-art{display:none!important}
+§ .rf-sec{border-left:4px solid var(--rfo-gold);padding-left:.5rem;font-weight:700;color:var(--rfo-head)}
+/* ---- tables and grids ---- */
+§ [data-testid="stTable"] table,§ table.rf-table,§ [data-testid="stMarkdownContainer"] table{border-collapse:collapse!important;width:100%;border:1px solid var(--rfo-grid)!important}
+§ [data-testid="stTable"] th,§ table.rf-table th,§ [data-testid="stMarkdownContainer"] table th{background:var(--rfo-green)!important;color:var(--rfo-on-green)!important;border:1px solid var(--rfo-green-deep)!important;font-weight:600!important;text-align:left!important}
+§ [data-testid="stTable"] td,§ table.rf-table td,§ [data-testid="stMarkdownContainer"] table td{border:1px solid var(--rfo-grid)!important;background:var(--rfo-surface);color:var(--rfo-text)}
+§ [data-testid="stTable"] tr:nth-child(even) td,§ table.rf-table tr:nth-child(even) td,§ [data-testid="stMarkdownContainer"] table tr:nth-child(even) td{background:var(--rfo-band)!important}
+§ [data-testid="stDataFrame"],§ [data-testid="stDataEditor"]{border:1px solid var(--rfo-line)!important;border-top:3px solid var(--rfo-green)!important;border-radius:0!important;--gdg-bg-header:var(--rfo-sel);--gdg-bg-header-has-focus:var(--rfo-sel);--gdg-text-header:var(--rfo-green);--gdg-border-color:var(--rfo-grid);--gdg-accent-color:var(--rfo-green3)}
+/* ---- Stage 2 / 3 accordions as grid rows ---- */
+§ [class*="st-key-s2_row_"] button,§ [class*="st-key-s3_row_"] button,§ [class*="st-key-home_stage_"] button{justify-content:flex-start!important;text-align:left!important;background:var(--rfo-surface)!important;border:1px solid var(--rfo-grid)!important;border-left:4px solid var(--rfo-green)!important;border-radius:0!important;box-shadow:none!important}
+§ [class*="st-key-s2_row_"] button:hover,§ [class*="st-key-s3_row_"] button:hover,§ [class*="st-key-home_stage_"] button:hover{background:var(--rfo-sel)!important}
+§ [class*="st-key-s2_way_"] button,§ [class*="st-key-s3_way_"] button{border-radius:8px 8px 0 0!important;border-bottom:3px solid var(--rfo-line)!important}
+§ [class*="st-key-s2_way_"] button[kind="primary"],§ [class*="st-key-s3_way_"] button[kind="primary"]{border-bottom:3px solid var(--rfo-gold)!important}
+@media (max-width:768px){
+ § [data-testid="stMainBlockContainer"],§ .block-container{padding:.4rem .5rem 4.6rem!important}
+ .rfo-title .rfo-names small{display:none}
+}
+""".replace("§", _M)
+
+
+def shell_css(mode: str | None = None) -> str:
+    """CSS text of the full Office shell (no <style> tag): the palette, the
+    component rules above, then the global widget layer. Pure."""
+    mode = "dark" if str(mode or "").lower() == "dark" else "light"
+    app_vars = ":root,.stApp{" + "".join(f"--rfd-{k}:{v};" for k, v in _SHELL_APP_VARS[mode].items()) + "}"
+    dark = (_M + ' [class*="st-key-rfo_navon_"] button p{color:var(--rfo-gold)!important}') if mode == "dark" else ""
+    return _vars_css(mode) + app_vars + _CSS + _SHELL_CSS + dark
+
+
+def apply_office_shell(mode: str | None = None) -> None:
+    """Inject the full Office shell. Call once per run AFTER rf.apply_theme(),
+    the app's LEGACY_CSS and apply_office_theme() — later CSS wins."""
+    st.markdown("<style>" + shell_css(mode or current_mode()) + "</style>", unsafe_allow_html=True)
+
+
+def shell_title(project: str, user: str = "", version: str = "", app_name: str = "ResearchFlow Master",
+                initials: str = "SM") -> None:
+    """Title bar of the shell: gold RF badge, app name over the user line,
+    the open project in the middle, the version as a gold pill, initials."""
+    sub = _esc(user)
+    st.markdown(
+        '<div class="rfo-title"><div class="rfo-app"><span class="rfo-badge">RF</span>'
+        '<span class="rfo-names">' + _esc(app_name) + (("<small>" + sub + "</small>") if sub else "")
+        + '</span></div><div class="rfo-file">' + _esc(project) + '</div>'
+        + (('<span class="rfo-pill">v' + _esc(version) + '</span>') if version else "")
+        + '<div class="rfo-user">' + _esc(initials) + '</div></div>',
+        unsafe_allow_html=True)
+
+
+def _nav_goto(page) -> None:
+    """Button callback. Uses the same two session keys as the old sidebar
+    (rf_design._goto), so any other code that relies on them keeps working."""
+    st.session_state["rf_page"] = page
+    st.session_state["_rf_clicked"] = True
+
+
+def render_top_nav(stages, current_page=None, top_items=None, bottom_items=None,
+                   stage_targets=None, tools=None, key: str = "rfo_nav"):
+    """Ribbon tab row that replaces the left sidebar. Returns the selected page
+    with the same rule as the old sidebar: a click made on this run wins,
+    otherwise the app's own page is followed.
+
+    stages:       [{"label": str, "pages": [page ids]}] — one tab per stage.
+    top_items / bottom_items: [(page, label)] tabs before / after the stages
+                  (Dashboard · New project, Prompt Library, Profile).
+    stage_targets: page each stage tab opens (default: its first page).
+    tools:        [(label, callback)] small buttons at the right end
+                  (language, theme). Each callback is the app's own.
+    """
+    top_items, bottom_items = list(top_items or []), list(bottom_items or [])
+    items = [{"label": s["label"], "pages": list(s["pages"])} for s in stages]
+    all_pages = [p for s in items for p in s["pages"]] + [t[0] for t in top_items + bottom_items]
+    ss = st.session_state
+    if ss.pop("_rf_clicked", False) and ss.get("rf_page") in all_pages:
+        page = ss["rf_page"]
+    elif current_page is not None:
+        page = current_page
+    else:
+        page = ss.get("rf_page")
+        if page not in all_pages:
+            page = all_pages[0] if all_pages else None
+    ss["rf_page"] = page
+
+    entries = []                       # (key suffix, label, target, active)
+    for i, t in enumerate(top_items):
+        entries.append((f"t{i}", str(t[1]), t[0], t[0] == page))
+    for i, s in enumerate(items):
+        on = page in s["pages"]
+        target = page if on else (stage_targets[i] if stage_targets and i < len(stage_targets)
+                                  and stage_targets[i] in s["pages"] else s["pages"][0])
+        entries.append((f"s{i}", f"{i + 1} · {s['label']}", target, on))
+    for i, t in enumerate(bottom_items):
+        entries.append((f"b{i}", str(t[1]), t[0], t[0] == page))
+    tools = list(tools or [])
+    weights = [3] * len(entries) + [1.4] * len(tools)
+    with st.container(key=key):
+        cols = st.columns(weights) if weights else []
+        for col, (suffix, label, target, on) in zip(cols, entries):
+            with col:
+                st.button(label, key=("rfo_navon_" if on else "rfo_nav_") + suffix,
+                          use_container_width=True, on_click=_nav_goto, args=(target,))
+        for j, (col, tool) in enumerate(zip(cols[len(entries):], tools)):
+            with col:
+                st.button(str(tool[0]), key=f"rfo_navt_{j}", use_container_width=True, on_click=tool[1])
+    return page
+
+
+def substep_strip(substeps, current=None, on_open=None, group_label: str = "", key: str = "rfo_strip"):
+    """Ribbon tool strip: the sub-steps of the open stage as tools, the open
+    one filled green. substeps: [(sid, label)] or [(sid, label, done)].
+    on_open(sid) runs as a button callback."""
+    subs = [tuple(s) + (False,) * (3 - len(s)) for s in substeps]
+    if not subs:
+        return
+    cur = None if current is None else str(current)
+    with st.container(key=key):
+        cols = st.columns(len(subs))
+        for col, (sid, label, done) in zip(cols, subs):
+            with col:
+                on = str(sid) == cur
+                st.button(("✓ " if done else "") + f"{sid}  {label}",
+                          key=("rfo_subon_" if on else "rfo_sub_") + _key(sid),
+                          use_container_width=True, on_click=on_open, args=(str(sid),) if on_open else None)
+        if group_label:
+            st.markdown('<div class="rfo-strip-label">' + _esc(group_label) + "</div>", unsafe_allow_html=True)
+
+
+def shell_formula(ref: str, text: str, right: str = "") -> None:
+    """Formula line of the shell: name box · fx · what is open · a short note."""
+    st.markdown('<div class="rfo-fx"><b>' + _esc(ref) + "</b><i>fx</i><span>" + _esc(text) + "</span>"
+                + (("<em>" + _esc(right) + "</em>") if right else "") + "</div>", unsafe_allow_html=True)

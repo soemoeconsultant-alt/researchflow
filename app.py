@@ -71,7 +71,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.12-office"
+APP_VERSION = "4.12-office2"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -8045,6 +8045,7 @@ rf.apply_theme(mode=_THEME_NAME,
                font_scale=_FONT_SCALES.get(st.session_state.get("font_size", "normal"), 1.0))
 st.markdown(LEGACY_CSS, unsafe_allow_html=True)
 rfo.apply_office_theme(mode=_THEME_NAME)  # office-ui
+rfo.apply_office_shell(mode=_THEME_NAME)  # office-ui: full Office shell, injected last
 
 # v3.24.5 (#2): Myanmar diacritics — full diagnosis, verified 2026-11-16.
 # What was RULED OUT (with evidence):
@@ -8190,6 +8191,7 @@ selected = current
 _ps_target = st.session_state.pop("project_select_target", None)
 if _ps_target in projects:
     selected = _ps_target
+rfo.shell_title(current, "Soe Moe · Research Team", APP_VERSION)  # office-ui: title bar on top
 _tb_picked = rf.render_topbar(
     projects, current, initials="SM", key="main",
     search_placeholder=T("Search projects, pages, or files...", "Project, စာမျက်နှာ၊ ဖိုင် ရှာပါ..."),
@@ -8422,21 +8424,36 @@ def _rf_stage_pages(stage_no):
 
 
 _cur_stage = PAGE_STAGE.get(st.session_state["page"])
-st.session_state["page"] = rf.render_sidebar(
-    [{"label": T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]),
-      "pages": _rf_stage_pages(_n), "icon": _RF_STAGE_ICONS[_n]} for _n in range(1, 4)],
+# office-ui start — the left sidebar is replaced by the ribbon tab row (same
+# destinations, same click rule as rf.render_sidebar; language / theme
+# buttons call the same prefs the Profile page uses).
+def _rfo_toggle_lang():
+    _v = "EN" if st.session_state.get("lang", "EN") == "MM" else "MM"
+    st.session_state["lang"] = _v
+    st.session_state["lang_seg"] = _v
+    _update_ui_prefs(theme=st.session_state.get("theme", "light"), lang=_v)
+
+
+def _rfo_toggle_theme():
+    _v = "light" if st.session_state.get("theme", "light") == "dark" else "dark"
+    st.session_state["theme"] = _v
+    st.session_state["theme_seg"] = _v
+    _update_ui_prefs(theme=_v, lang=st.session_state.get("lang", "EN"))
+
+
+st.session_state["page"] = rfo.render_top_nav(
+    [{"label": T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]), "pages": _rf_stage_pages(_n)} for _n in range(1, 4)],
     st.session_state["page"],
-    page_labels={_p: _PAGE_SHORT.get(_p, page_label(_p)) for _p in PAGE_STAGE},
-    page_icons=_RF_ICONS,
-    # v4.10 (Phase 3): FGD Path is out of the menu — its guided pattern is
-    # now Stage 3's accordion; the page id still redirects (see below).
-    top_items=[("Dashboard", page_label("Dashboard"), "home")],
-    bottom_items=[("New Project", T("New project", "Project အသစ်"), "plus"),
-                  ("Prompt Library", page_label("Prompt Library"), "book"),
-                  ("Profile", page_label("Profile"), "people")],
-    # a stage button reopens the last page used in that stage (as before)
+    top_items=[("Dashboard", page_label("Dashboard"))],
+    bottom_items=[("New Project", T("New project", "Project အသစ်")),
+                  ("Prompt Library", page_label("Prompt Library")),
+                  ("Profile", page_label("Profile"))],
     stage_targets=[st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n]) for _n in range(1, 4)],
+    tools=[("မြန်မာ" if st.session_state.get("lang", "EN") == "EN" else "English", _rfo_toggle_lang),
+           (T("Dark", "အမှောင်") if st.session_state.get("theme", "light") == "light" else T("Light", "အလင်း"),
+            _rfo_toggle_theme)],
 )
+# office-ui end
 
 _storage_label = (
     T("Storage: Google Drive (OAuth)", "သိမ်းဆည်းမှု: Google Drive (OAuth)") if DRIVE_AUTH == "oauth"
@@ -8445,7 +8462,6 @@ _storage_label = (
 )
 # v3.77: Settings moved to the Profile page — the sidebar keeps only the
 # user line and the short footer.
-st.sidebar.divider()
 # v3.71 font size: drag slider, full width, same as v3.69/v3.70.
 # v3.80: Settings rows are segmented controls now (the two-button pills could
 # never be both narrow and joined in a wide column, and the font slider's end
@@ -8470,20 +8486,18 @@ def _font_seg_changed():
     if _v in ("small", "normal", "large"):
         st.session_state["font_size"] = _v
         _update_ui_prefs(font_size=_v)
-st.sidebar.markdown('<div class="rf-side-user">Soe Moe · Research Team</div>', unsafe_allow_html=True)
-st.sidebar.caption(f"ResearchFlow Master · v{APP_VERSION}")
-st.sidebar.caption("Storage: Google Drive")
+# office-ui: user line + version are in the title bar, storage in the status bar.
 
 _pending_q = [i for i in _load_sync_queue()
               if i.get("project", "Default") == st.session_state.get("active_project", "Default")]
 if _pending_q:
-    st.sidebar.warning(T(f"Sync queue: {len(_pending_q)} file(s) waiting to upload to Drive", f"Sync queue: {len(_pending_q)} ဖိုင် Drive ကို တင်ဖို့ စောင့်နေတယ်"))
-    if st.sidebar.button(T("↻ Retry upload", "↻ ပြန်တင်မယ်"), key="retry_queue"):
+    st.warning(T(f"Sync queue: {len(_pending_q)} file(s) waiting to upload to Drive", f"Sync queue: {len(_pending_q)} ဖိုင် Drive ကို တင်ဖို့ စောင့်နေတယ်"))
+    if st.button(T("↻ Retry upload", "↻ ပြန်တင်မယ်"), key="retry_queue"):
         _done, _left = retry_sync_queue()
         if _left:
-            st.sidebar.warning(T(f"{_done} file(s) uploaded, {_left} left", f"{_done} ဖိုင် တင်ပြီးပြီ၊ {_left} ဖိုင် ကျန်သေးတယ်"))
+            st.warning(T(f"{_done} file(s) uploaded, {_left} left", f"{_done} ဖိုင် တင်ပြီးပြီ၊ {_left} ဖိုင် ကျန်သေးတယ်"))
         else:
-            st.sidebar.success(T(f"{_done} file(s) uploaded ✓", f"{_done} ဖိုင် တင်ပြီးပြီ ✓"))
+            st.success(T(f"{_done} file(s) uploaded ✓", f"{_done} ဖိုင် တင်ပြီးပြီ ✓"))
         st.rerun()
 
 page = st.session_state["page"]
@@ -9766,16 +9780,10 @@ if _stage_no:
     # Design copy: 3-step tracker (real status) + one quiet line; the page's own
     # title follows. The section / step radio rows are gone — the sidebar lists the
     # pages of the open stage instead.
-    rfo.title_bar(current_project(), page_label(page))  # office-ui
     with st.container(key="rf_stagebar"):
         # v4.09 (Phase 2): clickable 3-box stage bar + real % (script §3(ခ)).
         # Current = the open stage; done / todo from the 10 sub-steps.
-        # office-ui start — ribbon tabs instead of the 3-box stage bar (APPLY step 11)
-        def _rfo_open_stage(_n):
-            st.session_state["page"] = st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n])
-        rfo.ribbon_tabs([(_n, f"{_n} · " + T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n])) for _n in (1, 2, 3)],
-                        current=_stage_no, on_select=_rfo_open_stage)
-        # office-ui end
+        pass  # office-ui: the shell draws the tabs (rfo.render_top_nav)
     st.markdown(
         '<div class="rf-stage-line"><span>' + T("Stage", "အဆင့်") + f" {_stage_no} / 3</span><b>"
         + html.escape(T(_sh_nm, _STAGE_MM.get(_sh_nm))) + "</b>"
@@ -10097,6 +10105,32 @@ def _rfo_open_substep(sid):
     st.session_state["page"] = _last if _last in _ids else _ids[0]
 # office-ui end
 
+# office-ui start — shell: sub-step strip (ribbon tools) + formula line
+_rfo_all_subs = substep_status()
+_rfo_done_n = sum(1 for _s in _rfo_all_subs if _s[3])
+if _stage_no:
+    _rfo_stage_subs = [_s for _s in _rfo_all_subs if str(_s[0]).startswith(f"{_stage_no}.")]
+    if _stage_no == 3:
+        _rfo_cur_i = _s3_open_index()
+    elif _stage_no == 2:
+        _rfo_cur_i = _s2_open_index()
+    else:
+        _rfo_cur_i = _section_index(_stage_no, page)
+    if not isinstance(_rfo_cur_i, int) or not 0 <= _rfo_cur_i < len(_rfo_stage_subs):
+        _rfo_cur_i = 0
+    _rfo_cur_sid = str(_rfo_stage_subs[_rfo_cur_i][0])
+    rfo.substep_strip([(_s[0], T(_s[1], _s[2]), _s[3]) for _s in _rfo_stage_subs],
+                      current=_rfo_cur_sid, on_open=_rfo_open_substep,
+                      group_label=f"{_stage_no} · " + T(_STAGE_SHORT[_stage_no], _STAGE_SHORT_MM[_stage_no]))
+    rfo.shell_formula(_rfo_cur_sid, f"{page_label(page)} — {current_project()}",
+                      T(f"{_rfo_done_n} / {len(_rfo_all_subs)} done", f"{_rfo_done_n} / {len(_rfo_all_subs)} ပြီး"))
+else:
+    rfo.shell_formula("Home" if page == "Dashboard" else "·",
+                      (T("New project", "Project အသစ်") if page == "New Project" else str(page_label(page)))
+                      + f" — {current_project()}",
+                      T(f"{_rfo_done_n} / {len(_rfo_all_subs)} done", f"{_rfo_done_n} / {len(_rfo_all_subs)} ပြီး"))
+# office-ui end
+
 if _stage_no == 2:
     # v4.11 (Phase 4): Stage 2 is a 3-sub-step accordion (script §3(ဂ)).
     # Rendered here, next to the Stage 3 one above.
@@ -10140,6 +10174,7 @@ if page == "Dashboard":
         stage_names={_n: T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]) for _n in (1, 2, 3)},
         on_open=_rfo_open_substep,
         note=T("Project dashboard", "Project ပင်မစာမျက်နှာ"),
+        show_title=False,
     )
     # office-ui end
 
@@ -13509,11 +13544,11 @@ if PAGE_STAGE.get(page) == 2:
     _render_s2_nav_buttons()
 
 # office-ui start
-if PAGE_STAGE.get(page):
+if page != "Dashboard":
     _rfo_sum_b = rfo.progress_summary(substep_status())
     rfo.status_bar(T(f"{_rfo_sum_b['done']} of {_rfo_sum_b['total']} sub-steps done · {_rfo_sum_b['pct']}%",
                      f"အဆင့်ငယ် {_rfo_sum_b['total']} ခုအနက် {_rfo_sum_b['done']} ခု ပြီးပြီ · {_rfo_sum_b['pct']}%"),
-                   f"v{APP_VERSION}")
+                   f"{_storage_label} · v{APP_VERSION}")
 # office-ui end
 
 # v4.10 (Phase 3): Stage 3 save-and-next / save-only buttons, sticky at
