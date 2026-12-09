@@ -515,11 +515,53 @@ def row_id(*parts) -> str:
     return hashlib.md5(joined.encode("utf-8")).hexdigest()[:12]
 
 
-def findings_to_rows(findings) -> list[dict]:
+TWIN_SEP = " · "      # office10: between the finding names of one quote that sits under several findings
+
+
+def _merge_twin_rows(rows) -> list[dict]:
+    """Pure (office10). The row id of a quote is source + speaker + quote, so
+    the same quote under two findings is two rows with ONE id — the saved
+    file (notes/coded_quotes.json) keeps one row per id. Here the twins
+    become one row: it stays where the first one was (order never changes),
+    keeps the first one's section / analysis_file, and its "finding" lists
+    every distinct finding name, in order, joined by TWIN_SEP. Rows without
+    a quote (evidence=False) are left exactly as they are."""
+    out, at, names = [], {}, {}
+    for r in rows:
+        rid = r.get("id")
+        if not r.get("evidence") or not rid:
+            out.append(r)
+            continue
+        fnd = str(r.get("finding") or "").strip()
+        if rid not in at:
+            at[rid] = len(out)
+            names[rid] = [fnd] if fnd else []
+            out.append(dict(r))
+        elif fnd and fnd not in names[rid]:
+            names[rid].append(fnd)
+            out[at[rid]]["finding"] = TWIN_SEP.join(names[rid])
+    return out
+
+
+def _twins_default() -> bool:
+    """office10: merge twins on the page that holds the 3.3 Quotes sheet
+    (one row = one saved id). The Insights views keep one row per finding
+    and quote, as before."""
+    try:
+        return st.session_state.get("page") == "Data Cleansing"
+    except Exception:
+        return False
+
+
+def findings_to_rows(findings, merge_twins=None) -> list[dict]:
     """Pure. findings: the app's _ins_qual_findings() list — each
     {statement, quotes: [{quote, speaker, source}], section, analysis_file}.
     One row per quote; a finding with no quote gives one row with an empty
-    quote and evidence=False (the evidence rule: it is shown as missing)."""
+    quote and evidence=False (the evidence rule: it is shown as missing).
+
+    merge_twins (office10): True -> one row per row id (see _merge_twin_rows);
+    False -> one row per finding and quote; None -> True only on the page of
+    the 3.3 Quotes sheet (_twins_default)."""
     rows = []
     for f in findings or []:
         base = {"analysis_file": f.get("analysis_file", ""), "section": f.get("section", ""),
@@ -535,6 +577,8 @@ def findings_to_rows(findings) -> list[dict]:
                              speaker=("Speaker " + spk) if spk.isdigit() else spk,
                              source=str(q.get("source") or "").strip(), evidence=True,
                              id=row_id(q.get("source"), spk, q.get("quote"))))
+    if _twins_default() if merge_twins is None else merge_twins:
+        rows = _merge_twin_rows(rows)
     return rows
 
 
