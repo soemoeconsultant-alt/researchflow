@@ -76,7 +76,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.12-office6"
+APP_VERSION = "4.12-office6b"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -429,12 +429,12 @@ DRIVE_SCOPES = [
     "https://www.googleapis.com/auth/drive",
     "https://www.googleapis.com/auth/documents",
 ]
-DRIVE_ROOT_NAME = "ResearchFlow"
+DRIVE_ROOT_NAME = "ResearchFlow Office"  # Office version keeps its own data, separate from the main app (owner, 2026-12-09)
 # The ResearchFlow folder in the consultant's Drive (created 2026-11-14, shared
 # with the service account as Editor). A service account cannot find a shared
 # folder via "'root' in parents" — shared items are not in its own root — so
 # use this folder id directly when it resolves; otherwise fall back to lookup.
-DRIVE_ROOT_ID = "1eiun1ZiNj-9rf3LWfdQEWwJczWjPi3jJ"
+DRIVE_ROOT_ID = ""  # not pinned: the Office version must never open the main app's folder
 
 # dir_key -> Drive folder name (analysis txt + plan txt live in "reports",
 # merged full transcripts live in "transcripts" alongside chunk txt).
