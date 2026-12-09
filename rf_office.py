@@ -946,52 +946,6 @@ _SHELL_CSS = """
 [data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="stSidebarCollapseButton"],[data-testid="collapsedControl"]{display:none!important}
 .stApp,.stApp [data-testid="stAppViewContainer"],.stApp [data-testid="stMain"]{background:var(--rfo-bg)!important}
 § [data-testid="stMainBlockContainer"],§ .block-container{max-width:1280px!important;padding:.6rem 1rem 4.2rem!important}
-/* office3: Streamlit's own fixed header no longer covers the title bar; label under the strip removed; room for "Manage app" */
-[data-testid="stHeader"]{display:none!important}
-.rfo-strip-label{display:none!important}
-.rfo-status{padding-right:15rem!important}
-/* office4: old project/search row removed; closed accordion rows hidden (the strip above already lists the sub-steps) */
-[class*="st-key-rf_topbar_"]{display:none!important}
-[class*="st-key-s2_row_"],[class*="st-key-s3_row_"]{display:none!important}
-§ [class*="st-key-rfo_navt_"] button p{white-space:nowrap!important;overflow:visible!important}
-§ [class*="st-key-rfo_navt_"] button{padding:.2rem .1rem!important;overflow:visible!important}
-§ [class*="st-key-rfo_navt_"] button [data-testid="stIconMaterial"]{display:none!important}
-/* ---- title bar + the project/search row joined under it ---- */
-.rfo-title{background:var(--rfo-title-bg)!important;border-radius:0!important;padding:.45rem .9rem!important;min-height:3rem}
-.rfo-title .rfo-badge{width:2.1rem!important;height:2.1rem!important;border-radius:7px!important;font-size:.85rem!important}
-.rfo-title .rfo-names{display:flex;flex-direction:column;line-height:1.25}
-.rfo-title .rfo-names small{color:var(--rfo-on-green-soft);font-weight:400;font-size:.76rem}
-.rfo-title .rfo-pill{background:var(--rfo-gold);color:var(--rfo-on-gold);border-radius:999px;padding:.05rem .65rem;font-size:.78rem;font-weight:700;white-space:nowrap}
-§ [class*="st-key-rf_topbar_"]{background:var(--rfo-green)!important;border:0!important;border-bottom:3px solid var(--rfo-gold)!important;border-radius:0!important;padding:.35rem .9rem .45rem!important;margin-top:-1rem!important;box-shadow:none!important}
-§ [class*="st-key-rf_topbar_"] .rf-tb-brand{display:none!important}
-§ [class*="st-key-rf_topbar_"] .rf-avatar{background:var(--rfo-on-green)!important;color:var(--rfo-green)!important;border:0!important;font-weight:700}
-/* ---- ribbon tab row ---- */
-§ .st-key-rfo_nav{background:var(--rfo-chrome);border:1px solid var(--rfo-line);border-top:0;border-bottom:0;padding:.35rem .5rem 0;margin-top:-1rem}
-§ .st-key-rfo_nav [data-testid="stHorizontalBlock"]{gap:.2rem;align-items:flex-end}
-§ [class*="st-key-rfo_nav_"] button,§ [class*="st-key-rfo_navon_"] button,§ [class*="st-key-rfo_navt_"] button{background:transparent!important;border:1px solid transparent!important;border-bottom:0!important;border-radius:8px 8px 0 0!important;box-shadow:none!important;min-height:2.5rem!important;white-space:normal!important;padding:.2rem .4rem!important}
-§ [class*="st-key-rfo_nav_"] button p,§ [class*="st-key-rfo_navt_"] button p{color:var(--rfo-tab-text)!important;font-weight:600!important;font-size:.92rem}
-§ [class*="st-key-rfo_nav_"] button:hover,§ [class*="st-key-rfo_navt_"] button:hover{background:var(--rfo-sel)!important;border-color:var(--rfo-line)!important}
-§ [class*="st-key-rfo_navon_"] button{background:var(--rfo-surface)!important;border-color:var(--rfo-line)!important;border-top:3px solid var(--rfo-gold)!important}
-§ [class*="st-key-rfo_navon_"] button p{color:var(--rfo-green)!important;font-weight:700!important;font-size:.92rem}
-§ [class*="st-key-rfo_navt_"] button{border:1px solid var(--rfo-line)!important;border-radius:4px!important;min-height:2rem!important;margin-bottom:.3rem}
-/* ---- ribbon tool strip (sub-steps of the open stage) ---- */
-§ .st-key-rfo_strip{background:var(--rfo-surface);border:1px solid var(--rfo-line);padding:.45rem .6rem .15rem;margin-top:-1rem}
-§ .st-key-rfo_strip [data-testid="stHorizontalBlock"]{gap:.3rem}
-§ [class*="st-key-rfo_sub_"] button,§ [class*="st-key-rfo_subon_"] button{background:transparent!important;border:1px solid transparent!important;border-radius:8px!important;box-shadow:none!important;min-height:3rem!important;white-space:normal!important;line-height:1.3!important;padding:.25rem .4rem!important}
-§ [class*="st-key-rfo_sub_"] button p{color:var(--rfo-text)!important;font-size:.86rem;font-weight:500!important}
-§ [class*="st-key-rfo_sub_"] button:hover{background:var(--rfo-sel)!important;border-color:var(--rfo-green-line,var(--rfo-line))!important}
-§ [class*="st-key-rfo_subon_"] button{background:var(--rfo-green)!important;border-color:var(--rfo-green)!important}
-§ [class*="st-key-rfo_subon_"] button p{color:var(--rfo-on-green)!important;font-weight:700!important;font-size:.86rem}
-.rfo-strip-label{font-size:.74rem;color:var(--rfo-muted);text-align:center;margin:-.35rem 0 .1rem}
-/* ---- formula line ---- */
-.rfo-fx{margin:-1rem 0 .4rem!important;border-top:0!important;padding:.4rem .65rem!important}
-.rfo-fx i{font-style:italic;font-weight:700;color:var(--rfo-muted)}
-.rfo-fx span{flex:1;border:1px solid var(--rfo-line);border-radius:4px;padding:.1rem .55rem;background:var(--rfo-surface);color:var(--rfo-text)!important}
-.rfo-fx em{font-style:normal;color:var(--rfo-muted);font-size:.8rem;white-space:nowrap}
-/* ---- status bar pinned to the bottom; sticky save bars sit above it ---- */
-.rfo-status{position:fixed!important;left:0;right:0;bottom:0;z-index:1000;border-radius:0!important;margin:0!important;min-height:2.1rem;align-items:center}
-§ [class*="st-key-rf_s3_nav"],§ [class*="st-key-rf_s2_nav"]{bottom:2.1rem!important;background:var(--rfo-chrome)!important;border-top:1px solid var(--rfo-line)!important;padding:.5rem .6rem .3rem!important}
-§ [class*="st-key-rf_s3_next"] button,§ [class*="st-key-rf_s2_next"] button{background:var(--rfo-green)!important;border:0!important;border-bottom:3px solid var(--rfo-gold)!important}
 /* ---- old shell pieces the new shell replaces ---- */
 § .rf-stage-line,§ .rf-mobile-stagebar,§ [class*="st-key-rf_mstage_"],§ .rf-stagebar-pct{display:none!important}
 § [data-testid="stHeading"] h1::before{content:none!important;display:none!important}
@@ -1161,3 +1115,538 @@ def shell_formula(ref: str, text: str, right: str = "") -> None:
     """Formula line of the shell: name box · fx · what is open · a short note."""
     st.markdown('<div class="rfo-fx"><b>' + _esc(ref) + "</b><i>fx</i><span>" + _esc(text) + "</span>"
                 + (("<em>" + _esc(right) + "</em>") if right else "") + "</div>", unsafe_allow_html=True)
+
+
+# =========================================================================== #
+# office-5 — shell rebuilt from the two approved samples (2026-12-09)
+#   A: the Office mock picture (title bar -> tabs ON the green band -> icon
+#      ribbon in labelled groups -> formula line -> grid + summary pane ->
+#      sheet tabs -> status bar).
+#   B: the clickable clone (dashboard layout, canvas + summary pane, sheet
+#      tabs fixed above the status bar).
+# The functions below replace the office-2 ones of the same name. Look only:
+# nothing here reads or writes project data. Every button either runs a
+# callback given by the app or is not drawn.
+# =========================================================================== #
+__version__ = "office-5"
+
+_PALETTES["light"].update({
+    "chrome": "#f3f2f1", "line": "#d2d0ce", "tool-on": "#dff1e7", "tool-dn": "#5b6660",
+    "tab-soft": "#dbeee4", "orange": "#d97706", "kpi-gold": "#9a7b14", "kpi-blue": "#2563a8",
+    "green-line": "#bcd8c8", "green-soft": "#e6f2eb",
+})
+_PALETTES["dark"].update({
+    "tool-on": "#24453a", "tool-dn": "#9aa3a0", "tab-soft": "#b9d6c9", "orange": "#e59a3c",
+    "kpi-gold": "#9a7b14", "kpi-blue": "#3b74b8", "green-line": "#3c5a4c", "green-soft": "#24453a",
+})
+
+_SHELL5_CSS = """
+/* ---- frame: one joined Office window, 1280px, centred ---- */
+§ [data-testid="stMainBlockContainer"],§ .block-container{max-width:1280px!important;padding:0 0 5.4rem!important}
+§ [data-testid="stMainBlockContainer"]>[data-testid="stVerticalBlock"]>*:not(:has(>.st-key-rfo_chrome)){padding-left:1rem!important;padding-right:1rem!important}
+[data-testid="stHeader"]{display:none!important}
+§ [data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"]>style:only-child){display:none!important}
+.st-key-rfo_chrome{gap:0!important;background:var(--rfo-chrome);border:1px solid var(--rfo-line);border-top:0}
+.st-key-rfo_chrome [data-testid="stElementContainer"],.st-key-rfo_chrome [data-testid="stMarkdown"]{margin:0!important}
+.st-key-rfo_ribslot{gap:0!important}
+§ [data-testid="stMarkdownContainer"]:has(>[class^="rfo-"]){margin-bottom:0!important}
+/* ---- title bar ---- */
+.rfo-title{background:var(--rfo-green)!important;color:var(--rfo-on-green);display:flex;align-items:center;gap:.65rem;padding:.5rem .8rem .4rem!important;border-radius:0!important;min-height:0!important;flex-wrap:nowrap;font-size:.95rem;line-height:1.3}
+.rfo-title .rfo-app{font-weight:700;display:flex;align-items:center;gap:.5rem;white-space:nowrap}
+.rfo-title .rfo-badge{width:1.55rem!important;height:1.55rem!important;background:var(--rfo-gold);color:var(--rfo-green)!important;border-radius:4px!important;font-weight:800;font-size:.72rem!important;display:flex;align-items:center;justify-content:center}
+.rfo-title .rfo-file{flex:1;text-align:center;opacity:.92;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rfo-title .rfo-user{width:1.75rem;height:1.75rem;flex:none;border-radius:50%;background:#fff;color:var(--rfo-green);font-weight:700;font-size:.7rem;display:flex;align-items:center;justify-content:center}
+/* ---- tab row, on the same green band ---- */
+.st-key-rfo_ntabs{background:var(--rfo-green);padding:0 .55rem!important;gap:2px!important;align-items:flex-end!important;flex-wrap:wrap!important}
+.st-key-rfo_ntabs [data-testid="stElementContainer"]{width:auto!important;flex:0 0 auto!important}
+.st-key-rfo_ntabs button{background:transparent!important;border:0!important;border-radius:6px 6px 0 0!important;box-shadow:none!important;min-height:0!important;height:auto!important;padding:.42rem .9rem!important;white-space:nowrap!important;line-height:1.35!important}
+.st-key-rfo_ntabs button p{font-family:"Segoe UI","Noto Sans Myanmar","Myanmar Text","Pyidaungsu",system-ui,sans-serif!important;overflow:visible!important;color:var(--rfo-tab-soft)!important;font-weight:500!important;font-size:.93rem!important;white-space:nowrap!important}
+/* Myanmar labels are taller than Latin: the label box must not clip them (the cause of the mark over "မြန်မာ") */
+.st-key-rfo_ntabs button [data-testid="stMarkdownContainer"],.st-key-rfo_rib button [data-testid="stMarkdownContainer"],.st-key-rfo_sheets button [data-testid="stMarkdownContainer"]{overflow:visible!important;height:auto!important;max-height:none!important}
+.st-key-rfo_ntabs button p{line-height:1.75!important}
+.st-key-rfo_ntabs button:hover{background:rgba(255,255,255,.13)!important}
+.st-key-rfo_ntabs [class*="st-key-rfo_ntabon_"] button,.st-key-rfo_ntabs [class*="st-key-rfo_ntabon_"] button:hover{background:var(--rfo-chrome)!important}
+.st-key-rfo_ntabs [class*="st-key-rfo_ntabon_"] button p{color:var(--rfo-tabon-ink,var(--rfo-green))!important;font-weight:700!important}
+.st-key-rfo_ntabs [class*="st-key-rfo_ntabdn_"] button p::before{content:"\\2713";color:var(--rfo-gold);font-weight:700;margin-right:.35rem}
+.st-key-rfo_ntabs .st-key-rfo_ntabx_0{margin-left:auto!important}
+.st-key-rfo_ntabs [class*="st-key-rfo_ntabx_"] button{padding:.25rem .8rem!important;margin-bottom:.25rem;border:1px solid rgba(255,255,255,.35)!important;border-radius:5px!important;min-width:4.6rem;line-height:1.7!important;overflow:visible!important}
+.st-key-rfo_ntabs [class*="st-key-rfo_ntabx_"] button p{font-size:.82rem!important;color:#fff!important}
+/* ---- ribbon: icon tools in labelled groups ---- */
+.st-key-rfo_rib{background:var(--rfo-chrome);border-bottom:1px solid var(--rfo-line);padding:.4rem .25rem 0!important;gap:0!important;align-items:stretch!important;flex-wrap:wrap!important}
+.st-key-rfo_rib>[data-testid="stLayoutWrapper"]{width:auto!important;flex:0 0 auto!important;display:flex}
+.st-key-rfo_rib [class*="st-key-rfo_rg_"]{width:auto!important;gap:0!important;padding:0 .5rem .25rem!important;border-right:1px solid var(--rfo-line);align-items:center;justify-content:space-between!important;flex:1 1 auto}
+.st-key-rfo_rib>[data-testid="stLayoutWrapper"]:last-child [class*="st-key-rfo_rg_"]{border-right:0}
+.st-key-rfo_rib [class*="st-key-rfo_rgt_"]{gap:4px!important;flex-wrap:nowrap!important;width:auto!important;align-items:flex-start!important}
+.st-key-rfo_rib [class*="st-key-rfo_rgt_"] [data-testid="stElementContainer"]{width:auto!important;flex:0 0 auto!important}
+.st-key-rfo_rib button{width:4.6rem!important;min-height:0!important;height:auto!important;padding:.3rem .1rem!important;background:transparent!important;border:1px solid transparent!important;border-radius:5px!important;box-shadow:none!important}
+.st-key-rfo_rib button>div{width:100%}
+.st-key-rfo_rib button>div>span{display:flex!important;flex-direction:column!important;align-items:center!important;gap:.15rem!important;width:100%}
+.st-key-rfo_rib button [data-testid="stIconMaterial"]{font-size:1.6rem!important;width:1.6rem!important;height:1.6rem!important;line-height:1!important;color:var(--rfo-ribicon,var(--rfo-green))!important;margin:0!important}
+.st-key-rfo_rib button p{font-size:.76rem!important;line-height:1.25!important;color:var(--rfo-text)!important;font-weight:400!important;white-space:normal!important;text-align:center}
+.st-key-rfo_rib button:hover{background:var(--rfo-sel)!important;border-color:var(--rfo-green-line)!important}
+.st-key-rfo_rib [class*="st-key-rfo_rton_"] button{background:var(--rfo-tool-on)!important;border-color:var(--rfo-ribicon,var(--rfo-green))!important}
+.st-key-rfo_rib [class*="st-key-rfo_rton_"] button p{font-weight:700!important}
+.st-key-rfo_rib [class*="st-key-rfo_rtdn_"] button p{color:var(--rfo-tool-dn)!important}
+.st-key-rfo_rib [class*="st-key-rfo_rtgo_"] button [data-testid="stIconMaterial"]{color:var(--rfo-kpi-gold)!important}
+.rfo-gl{font-size:.7rem;color:var(--rfo-muted);text-align:center;margin-top:.2rem;line-height:1.3;white-space:nowrap}
+/* ---- formula line ---- */
+.rfo-fx{background:var(--rfo-surface)!important;border:0!important;border-bottom:1px solid var(--rfo-line)!important;padding:.34rem .7rem!important;margin:0!important;display:flex;gap:.55rem;align-items:center;font-size:.9rem}
+.rfo-fx b{color:var(--rfo-fx-ink,var(--rfo-green));border:1px solid var(--rfo-line);padding:.02rem .6rem;border-radius:3px;background:var(--rfo-chrome);white-space:nowrap;font-weight:700}
+.rfo-fx i{font-style:italic;font-weight:700;color:var(--rfo-muted)}
+.rfo-fx span{flex:1;border:0!important;padding:0!important;background:transparent!important;color:var(--rfo-muted)!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.rfo-fx em{font-style:normal;color:var(--rfo-muted);font-size:.8rem;white-space:nowrap}
+/* ---- status bar + sheet tabs, fixed to the bottom ---- */
+.rfo-status{position:fixed!important;left:0;right:0;bottom:0;z-index:1000;background:var(--rfo-green);color:var(--rfo-tab-soft);display:flex;justify-content:space-between;gap:.7rem;padding:.3rem 15rem .3rem .9rem!important;font-size:.8rem;border-radius:0!important;margin:0!important;min-height:2.1rem;align-items:center;flex-wrap:nowrap;white-space:nowrap;overflow:hidden}
+.st-key-rfo_sheets{position:fixed!important;left:0;right:0;bottom:2.1rem;z-index:999;width:auto!important;background:var(--rfo-chrome);border-top:1px solid var(--rfo-line);padding:0 .6rem!important;gap:2px!important;align-items:flex-end!important;flex-wrap:nowrap!important;overflow-x:auto}
+.st-key-rfo_sheets [data-testid="stElementContainer"]{width:auto!important;flex:0 0 auto!important}
+.st-key-rfo_sheets button{background:transparent!important;border:0!important;border-bottom:3px solid transparent!important;border-radius:0!important;box-shadow:none!important;min-height:0!important;height:auto!important;padding:.32rem .85rem .2rem!important}
+.st-key-rfo_sheets button p{color:var(--rfo-muted)!important;font-size:.86rem!important;font-weight:500!important;white-space:nowrap!important}
+.st-key-rfo_sheets button:hover{background:var(--rfo-sel)!important}
+.st-key-rfo_sheets [class*="st-key-rfo_sheeton_"] button{background:var(--rfo-surface)!important;border-bottom-color:var(--rfo-fx-ink,var(--rfo-green))!important}
+.st-key-rfo_sheets [class*="st-key-rfo_sheeton_"] button p{color:var(--rfo-fx-ink,var(--rfo-green))!important;font-weight:700!important}
+/* ---- work area: canvas + summary pane ---- */
+.st-key-rfo_work{padding:0!important;gap:14px!important;align-items:flex-start!important;flex-wrap:nowrap!important}
+.st-key-rfo_work>[data-testid="stLayoutWrapper"]:has(>.st-key-rfo_canvas){flex:1 1 0!important;min-width:0!important;width:auto!important}
+.st-key-rfo_work>[data-testid="stLayoutWrapper"]:has(>.st-key-rfo_side){flex:0 0 264px!important;width:264px!important;min-width:0!important;position:sticky;top:.8rem}
+.st-key-rfo_canvas{background:var(--rfo-surface);border:1px solid var(--rfo-line);border-radius:8px;overflow:hidden;gap:0!important;box-shadow:0 2px 10px rgba(20,50,35,.07)}
+.rfo-canvas-h{padding:.85rem 1.1rem .7rem;border-bottom:3px solid var(--rfo-gold);background:var(--rfo-canvas-h,linear-gradient(180deg,#fcfefd,#f4f9f6))}
+.rfo-canvas-h .rfo-crumb{font-size:.78rem;font-weight:700;color:var(--rfo-green2);letter-spacing:.02em}
+.rfo-canvas-h .rfo-h{margin:.15rem 0 .2rem;font-size:1.4rem;line-height:1.3;color:var(--rfo-head);font-weight:700;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.rfo-canvas-h .rfo-d{margin:0;color:var(--rfo-muted);font-size:.88rem}
+.st-key-rfo_canvas_b{padding:1rem 1.1rem 1.1rem!important}
+.st-key-rfo_canvas_b [data-testid="stHeading"]:has(h1){display:none!important}
+.rfo-pill{display:inline-block;font-size:.75rem;font-weight:700;padding:.08rem .6rem;border-radius:99px;white-space:nowrap}
+.rfo-pill.done{background:var(--rfo-green-soft);color:var(--rfo-fx-ink,var(--rfo-green))}
+.rfo-pill.now{background:var(--rfo-gold-soft);color:var(--rfo-gold-ink);border:1px solid var(--rfo-gold-line)}
+.rfo-pill.todo{background:var(--rfo-tab-idle);color:var(--rfo-muted)}
+.st-key-rfo_side{background:var(--rfo-surface);border:1px solid var(--rfo-line);border-radius:8px;overflow:hidden;gap:0!important;padding:0!important}
+.rfo-side-h{background:var(--rfo-green);color:#fff;padding:.6rem .9rem;font-weight:700;font-size:.95rem}
+.rfo-side-b{padding:.5rem .9rem .2rem}
+.rfo-sum-row{display:flex;justify-content:space-between;gap:.6rem;padding:.42rem 0;border-bottom:1px dashed var(--rfo-grid);font-size:.88rem;color:var(--rfo-text)}
+.rfo-sum-row:last-child{border-bottom:0}
+.rfo-sum-row b{color:var(--rfo-head);text-align:right}
+.st-key-rfo_side_btns{padding:.3rem .9rem .9rem!important;gap:.5rem!important}
+§ .st-key-rfo_side_btns [class*="st-key-rf_s3_nav"],§ .st-key-rfo_side_btns [class*="st-key-rf_s2_nav"]{position:static!important;padding:0!important;border:0!important;background:transparent!important;gap:.5rem!important}
+.st-key-rfo_side_btns [data-testid="stHorizontalBlock"]{flex-direction:column!important;gap:.5rem!important}
+.st-key-rfo_side_btns [data-testid="stColumn"]{width:100%!important;flex:1 1 auto!important;min-width:0!important}
+.st-key-rfo_side_btns button{width:100%!important;border-radius:6px!important;min-height:2.6rem!important;white-space:normal!important}
+.st-key-rfo_side_btns button[kind="primary"],.st-key-rfo_side_btns [class*="st-key-rfo_next"] button{background:var(--rfo-green)!important;border:0!important;border-bottom:3px solid var(--rfo-gold)!important}
+.st-key-rfo_side_btns button[kind="primary"] p,.st-key-rfo_side_btns [class*="st-key-rfo_next"] button p{color:#fff!important;font-weight:700!important}
+.st-key-rfo_side_btns button[kind="secondary"]{background:var(--rfo-surface)!important;border:1.5px solid var(--rfo-green2)!important}
+.st-key-rfo_side_btns button[kind="secondary"] p{color:var(--rfo-fx-ink,var(--rfo-green))!important;font-weight:700!important}
+.st-key-rfo_side_btns .st-key-rfo_back button{border:0!important;background:transparent!important;min-height:0!important;padding:.1rem!important}
+.st-key-rfo_side_btns .st-key-rfo_back button p{color:var(--rfo-muted)!important;font-weight:400!important;text-decoration:underline;font-size:.84rem}
+/* ---- dashboard (sample B) ---- */
+.st-key-rfo_dash{padding:.2rem 0 0!important;gap:14px!important}
+.rfo-dash-head{display:flex;align-items:flex-end;gap:.9rem;flex-wrap:wrap}
+.rfo-dash-head h1,§ .rfo-dash-head h1{margin:0!important;padding:0!important;border:0!important;font-size:1.5rem!important;line-height:1.3;color:var(--rfo-head)!important;font-weight:700!important}
+.rfo-dash-head p{margin:.1rem 0 0;color:var(--rfo-muted);font-size:.88rem}
+.rfo-dash-head .rfo-sp{flex:1}
+.rfo-prog{background:var(--rfo-surface);border:1px solid var(--rfo-line);border-radius:10px;padding:.5rem .9rem;display:flex;align-items:center;gap:.75rem}
+.rfo-prog b{font-size:1.25rem;color:var(--rfo-fx-ink,var(--rfo-green));display:block;line-height:1.2}
+.rfo-prog small{font-size:.75rem;color:var(--rfo-muted)}
+.rfo-pbar{width:150px;height:10px;background:var(--rfo-tab-idle);border-radius:99px;overflow:hidden}
+.rfo-pbar i{display:block;height:100%;background:linear-gradient(90deg,var(--rfo-green2),var(--rfo-green3));border-radius:99px}
+.rfo-kpis{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px!important;margin:0!important}
+.rfo-kpi{flex:none!important;background:var(--rfo-surface);border:1px solid var(--rfo-line)!important;border-radius:12px!important;padding:.85rem 1rem!important;display:flex;gap:.75rem;align-items:center;box-shadow:0 1px 3px rgba(20,50,35,.06)}
+.rfo-kpi .rfo-ic{width:46px;height:46px;flex:0 0 46px;border-radius:10px;display:grid;place-items:center;background:var(--rfo-green2)}
+.rfo-kpi.gold .rfo-ic{background:var(--rfo-kpi-gold)}.rfo-kpi.blue .rfo-ic{background:var(--rfo-kpi-blue)}.rfo-kpi.orange .rfo-ic{background:var(--rfo-orange)}.rfo-kpi.red .rfo-ic{background:var(--rfo-red)}
+.rfo-kpi .rfo-ic svg{width:25px;height:25px;fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.rfo-kpi b{display:block;font-size:1.55rem!important;line-height:1.15!important;color:var(--rfo-text)}
+.rfo-kpi span{font-size:.82rem!important;color:var(--rfo-muted);line-height:1.35;display:block}
+[class*="st-key-rfo_panel_"]{padding:0!important;background:var(--rfo-surface);border:1px solid var(--rfo-line);border-radius:12px;box-shadow:0 1px 3px rgba(20,50,35,.06);overflow:hidden;gap:0!important}
+.rfo-panel-h{display:flex;align-items:baseline;gap:.6rem;padding:.6rem 1rem;background:var(--rfo-panel-h,linear-gradient(90deg,#e6f2eb,#f7faf8));border-bottom:1px solid var(--rfo-grid);flex-wrap:wrap}
+.rfo-panel-h b{font-size:1.02rem;color:var(--rfo-head)}
+.rfo-panel-h span{font-size:.82rem;color:var(--rfo-muted)}
+[class*="st-key-rfo_panelb_"]{padding:1rem!important}
+.st-key-rfo_mapgrid{gap:0!important;align-items:stretch!important;flex-wrap:nowrap!important}
+.st-key-rfo_mapgrid>[data-testid="stLayoutWrapper"]{flex:1 1 0!important;min-width:0!important;width:auto!important}
+.st-key-rfo_mapgrid>[data-testid="stElementContainer"]{flex:0 0 44px!important;width:44px!important;display:flex;align-items:center;justify-content:center}
+[class*="st-key-rfo_sbox_"],[class*="st-key-rfo_sboxnow_"]{border:2px solid var(--rfo-green-line);border-radius:12px;overflow:hidden;background:var(--rfo-surface);gap:0!important;height:100%}
+[class*="st-key-rfo_sboxnow_"]{border-color:var(--rfo-gold);box-shadow:0 0 0 3px rgba(212,175,55,.25)}
+.rfo-sbox-h{background:var(--rfo-green);color:#fff;padding:.55rem .85rem;display:flex;align-items:center;gap:.6rem}
+.rfo-sbox-h.now{background:linear-gradient(90deg,#8a6d10,#b8912a)}
+.rfo-sbox-h .rfo-num{width:30px;height:30px;flex:0 0 30px;border-radius:50%;background:rgba(255,255,255,.18);border:2px solid rgba(255,255,255,.6);display:grid;place-items:center;font-weight:800}
+.rfo-sbox-h b{font-size:1rem;line-height:1.25;display:block}
+.rfo-sbox-h small{font-size:.78rem;color:#d9ecdf;display:block;line-height:1.3}
+.rfo-sbox-h.now small{color:#fdf3d0}
+[class*="st-key-rfo_sboxb_"]{padding:8px!important;gap:6px!important}
+[class*="st-key-rfo_sboxb_"] button{justify-content:flex-start!important;text-align:left!important;background:var(--rfo-surface)!important;border:1px solid var(--rfo-grid)!important;border-radius:9px!important;box-shadow:none!important;min-height:2.5rem!important;padding:.3rem .6rem!important;width:100%!important}
+[class*="st-key-rfo_sboxb_"] button>div{width:100%;flex:1 1 100%;max-width:100%;justify-content:flex-start!important}
+[class*="st-key-rfo_sboxb_"] button [data-testid="stMarkdownContainer"]{flex:1 1 auto;text-align:left;min-width:0}
+[class*="st-key-rfo_sboxb_"] button>div>span{width:100%;display:flex!important;align-items:center;gap:.55rem}
+[class*="st-key-rfo_sboxb_"] button p{color:var(--rfo-text)!important;font-size:.9rem!important;text-align:left;flex:1}
+[class*="st-key-rfo_sboxb_"] button:hover{border-color:var(--rfo-green3)!important;background:var(--rfo-green-soft)!important}
+[class*="st-key-rfo_sboxb_"] button>div>span::before{content:"\\25CB";width:24px;height:24px;flex:0 0 24px;border-radius:50%;display:grid;place-items:center;font-size:.8rem;font-weight:800;border:2px solid var(--rfo-line);color:var(--rfo-muted);background:var(--rfo-surface)}
+[class*="st-key-rfo_sboxb_"] button>div>span::after{content:var(--rfo-t-todo,"Not started");font-size:.72rem;font-weight:700;padding:.08rem .55rem;border-radius:99px;background:var(--rfo-tab-idle);color:var(--rfo-muted);white-space:nowrap}
+[class*="st-key-rfo_msdone_"] button>div>span::before{content:"\\2713";background:var(--rfo-green2);border-color:var(--rfo-green2);color:#fff}
+[class*="st-key-rfo_msdone_"] button>div>span::after{content:var(--rfo-t-done,"Done");background:var(--rfo-green-soft);color:var(--rfo-fx-ink,var(--rfo-green))}
+[class*="st-key-rfo_msnow_"] button{border-color:var(--rfo-gold)!important;background:var(--rfo-gold-soft)!important}
+[class*="st-key-rfo_msnow_"] button p{font-weight:700!important}
+[class*="st-key-rfo_msnow_"] button>div>span::before{content:"\\25CF";background:var(--rfo-gold);border-color:var(--rfo-gold);color:#2b2103}
+[class*="st-key-rfo_msnow_"] button>div>span::after{content:var(--rfo-t-now,"In progress");background:var(--rfo-gold);color:#2b2103}
+.rfo-arrow2{color:var(--rfo-green2)}
+.rfo-arrow2 svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;display:block}
+.st-key-rfo_dashgrid{gap:14px!important;align-items:flex-start!important;flex-wrap:nowrap!important}
+.st-key-rfo_dashgrid>[data-testid="stLayoutWrapper"]:first-child{flex:1 1 0!important;min-width:0!important;width:auto!important}
+.st-key-rfo_dashgrid>[data-testid="stLayoutWrapper"]:last-child{flex:1.35 1 0!important;min-width:0!important;width:auto!important}
+.rfo-code-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.25rem .75rem;padding:.5rem 0;border-bottom:1px dashed var(--rfo-grid)}
+.rfo-code-row:last-child{border-bottom:0}
+.rfo-code-row .nm{font-size:.9rem;display:flex;gap:.5rem;align-items:center;min-width:0;color:var(--rfo-text)}
+.rfo-code-row .dot{width:12px;height:12px;flex:0 0 12px;border-radius:3px}
+.rfo-code-row .ct{font-weight:700;color:var(--rfo-tab-text)}
+.rfo-code-row .bar{grid-column:1/-1;height:9px;background:var(--rfo-tab-idle);border-radius:99px;overflow:hidden}
+.rfo-code-row .bar i{display:block;height:100%;border-radius:99px}
+.rfo-grid-wrap{overflow-x:auto;border:1px solid var(--rfo-line);border-radius:8px}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid{width:100%;border-collapse:collapse;font-size:.9rem;background:var(--rfo-surface);margin:0!important;border:0!important}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid th{background:var(--rfo-green)!important;color:#fff!important;text-align:left!important;padding:.55rem .75rem!important;font-size:.85rem;line-height:1.35;border:0!important;border-right:1px solid rgba(255,255,255,.25)!important;font-weight:700!important}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid td{padding:.5rem .75rem!important;border:0!important;border-top:1px solid var(--rfo-grid)!important;border-right:1px solid var(--rfo-grid)!important;vertical-align:top;color:var(--rfo-text);background:var(--rfo-surface)}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid tr:nth-child(odd) td{background:var(--rfo-band)!important}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid td.rn{background:var(--rfo-chrome)!important;color:var(--rfo-muted);font-weight:700;text-align:center;width:44px}
+.st-key-rfo_continue button{background:linear-gradient(90deg,var(--rfo-green),var(--rfo-green2))!important;border:0!important;border-radius:12px!important;min-height:3.4rem!important;box-shadow:0 4px 14px rgba(15,81,50,.3)!important}
+.st-key-rfo_continue button p{font-size:1.1rem!important;font-weight:700!important;color:#fff!important}
+/* ---- old pieces the new frame replaces ---- */
+.st-key-rfo_old_stages{display:none!important}
+.st-key-rfo_side_btns hr,.st-key-rfo_side_btns [data-testid="stElementContainer"]:has(hr){display:none!important}
+[class*="st-key-rf_topbar_"],[class*="st-key-s2_row_"],[class*="st-key-s3_row_"],.st-key-rf_stagebar{display:none!important}
+§ [class*="st-key-s2_way_"],§ [class*="st-key-s3_way_"]{display:none!important}
+@media (max-width:1020px){
+ .st-key-rfo_work{flex-wrap:wrap!important}
+ .st-key-rfo_work>[data-testid="stLayoutWrapper"]:has(>.st-key-rfo_side){flex:1 1 100%!important;width:100%!important;position:static}
+ .st-key-rfo_dashgrid,.st-key-rfo_mapgrid{flex-wrap:wrap!important}
+ .st-key-rfo_dashgrid>[data-testid="stLayoutWrapper"],.st-key-rfo_mapgrid>[data-testid="stLayoutWrapper"]{flex:1 1 100%!important}
+ .st-key-rfo_mapgrid>[data-testid="stElementContainer"]{flex:1 1 100%!important;width:100%!important}
+ .rfo-arrow2 svg{transform:rotate(90deg)}
+ .rfo-kpis{grid-template-columns:1fr 1fr}
+}
+@media (max-width:640px){.rfo-title .rfo-file{display:none}.st-key-rfo_work,.st-key-rfo_dash{padding-left:.5rem!important;padding-right:.5rem!important}}
+""".replace("§", _M)
+
+_SHELL5_DARK = (":root{--rfo-tabon-ink:#f5f7f6;--rfo-ribicon:#3fb98a;--rfo-fx-ink:#7fd6b1;"
+                "--rfo-canvas-h:linear-gradient(180deg,#323537,#2c2e30);"
+                "--rfo-panel-h:linear-gradient(90deg,#24453a,#2c2e30)}")
+
+
+def shell_css(mode: str | None = None) -> str:
+    """CSS text of the full Office shell (no <style> tag). Pure."""
+    mode = "dark" if str(mode or "").lower() == "dark" else "light"
+    app_vars = ":root,.stApp{" + "".join(f"--rfd-{k}:{v};" for k, v in _SHELL_APP_VARS[mode].items()) + "}"
+    return (_vars_css(mode) + app_vars + _CSS + _SHELL_CSS + _SHELL5_CSS
+            + (_SHELL5_DARK if mode == "dark" else ""))
+
+
+def shell_title(project: str, user: str = "", version: str = "", app_name: str = "ResearchFlow Master",
+                initials: str = "SM", note: str = "") -> None:
+    """Title bar (sample A): gold RF badge + app name, the open project in the
+    middle (plus a short note), round initials. `version` is kept for the old
+    call and shown as the avatar's tooltip only — the status bar shows it."""
+    mid = _esc(project) + ((" · " + _esc(note)) if note else "")
+    tip = " · ".join(x for x in (str(user or ""), ("v" + str(version)) if version else "") if x)
+    st.markdown(
+        '<div class="rfo-title"><div class="rfo-app"><span class="rfo-badge">RF</span>' + _esc(app_name)
+        + '</div><div class="rfo-file">' + mid + '</div><div class="rfo-user" title="' + _esc(tip) + '">'
+        + _esc(initials) + '</div></div>', unsafe_allow_html=True)
+
+
+def render_top_nav(stages, current_page=None, top_items=None, bottom_items=None,
+                   stage_targets=None, tools=None, key: str = "rfo_ntabs", stage_done=None):
+    """Tab row on the green band (sample A). Same return rule as before: a
+    click made on this run wins, otherwise the app's own page is followed.
+
+    stages: [{"label": str, "pages": [page ids]}]; top_items / bottom_items:
+    [(page, label)]; stage_targets: page each stage tab opens; tools:
+    [(label, callback)] small buttons at the right end; stage_done: [bool]
+    per stage — a finished stage shows a gold tick."""
+    top_items, bottom_items = list(top_items or []), list(bottom_items or [])
+    items = [{"label": s["label"], "pages": list(s["pages"])} for s in stages]
+    all_pages = [p for s in items for p in s["pages"]] + [t[0] for t in top_items + bottom_items]
+    ss = st.session_state
+    if ss.pop("_rf_clicked", False) and ss.get("rf_page") in all_pages:
+        page = ss["rf_page"]
+    elif current_page is not None:
+        page = current_page
+    else:
+        page = ss.get("rf_page")
+        if page not in all_pages:
+            page = all_pages[0] if all_pages else None
+    ss["rf_page"] = page
+
+    entries = []                       # (key, label, target)
+    for i, t in enumerate(top_items):
+        entries.append((("rfo_ntabon_" if t[0] == page else "rfo_ntab_") + f"t{i}", str(t[1]), t[0]))
+    for i, s in enumerate(items):
+        on = page in s["pages"]
+        target = page if on else (stage_targets[i] if stage_targets and i < len(stage_targets)
+                                  and stage_targets[i] in s["pages"] else s["pages"][0])
+        done = bool(stage_done[i]) if stage_done and i < len(stage_done) else False
+        pre = "rfo_ntabon_" if on else ("rfo_ntabdn_" if done else "rfo_ntab_")
+        entries.append((pre + f"s{i}", f"{i + 1} {s['label']}", target))
+    for i, t in enumerate(bottom_items):
+        entries.append((("rfo_ntabon_" if t[0] == page else "rfo_ntab_") + f"b{i}", str(t[1]), t[0]))
+    with st.container(key="rfo_ntabs", horizontal=True):
+        for k, label, target in entries:
+            st.button(label, key=k, on_click=_nav_goto, args=(target,))
+        for j, tool in enumerate(list(tools or [])):
+            st.button(str(tool[0]), key=f"rfo_ntabx_{j}", on_click=tool[1])
+    return page
+
+
+def mark_stage_done(flags) -> None:
+    """Gold tick on the tab of each finished stage (flags: [bool] per stage).
+    Drawn by CSS on the idle stage tab, so it can be called after the tabs."""
+    css = "".join('.st-key-rfo_ntabs .st-key-rfo_ntab_s' + str(i)
+                  + ' button p::before{content:"\\2713";color:var(--rfo-gold);font-weight:700;margin-right:.35rem}'
+                  for i, f in enumerate(flags or []) if f)
+    if css:
+        st.markdown("<style>" + css + "</style>", unsafe_allow_html=True)
+
+
+def shell_ribbon(groups, key: str = "rfo_rib") -> None:
+    """Ribbon (sample A): icon tool buttons in groups, a thin line between
+    groups and a small grey name under each.
+
+    groups: [{"label": str, "tools": [tool, ...]}]; tool is a dict:
+      id (unique), label, icon (":material/…:"), on_click, args,
+      on (bool, the open one), done (bool), go (bool, gold icon).
+    A tool without on_click is not drawn — no dead buttons."""
+    with st.container(key="rfo_rib", horizontal=True):
+        for gi, g in enumerate(groups):
+            tools = [t for t in (g.get("tools") or []) if t.get("on_click")]
+            if not tools:
+                continue
+            with st.container(key=f"rfo_rg_{gi}"):
+                with st.container(key=f"rfo_rgt_{gi}", horizontal=True):
+                    for t in tools:
+                        pre = ("rfo_rton_" if t.get("on") else "rfo_rtgo_" if t.get("go")
+                               else "rfo_rtdn_" if t.get("done") else "rfo_rt_")
+                        st.button(str(t["label"]), key=pre + _key(t["id"]), icon=t.get("icon") or None,
+                                  on_click=t["on_click"], args=tuple(t.get("args") or ()))
+                st.markdown('<div class="rfo-gl">' + _esc(g.get("label", "")) + "</div>", unsafe_allow_html=True)
+
+
+def shell_formula(ref: str, text: str, right: str = "") -> None:
+    """Formula line: name box · fx · what is open · a short note at the right."""
+    st.markdown('<div class="rfo-fx"><b>' + _esc(ref) + "</b><i>fx</i><span>" + _esc(text) + "</span>"
+                + (("<em>" + _esc(right) + "</em>") if right else "") + "</div>", unsafe_allow_html=True)
+
+
+def sheet_tabs(sheets, key: str = "rfo_sheets") -> None:
+    """Sheet tabs, fixed above the status bar (samples A and B).
+    sheets: [(label, active_bool, on_click, args)] — each tab opens one of the
+    page choices the sub-step already has."""
+    sheets = [s for s in (sheets or []) if s]
+    if not sheets:
+        return
+    with st.container(key="rfo_sheets", horizontal=True):
+        for i, s in enumerate(sheets):
+            label, on = s[0], bool(s[1])
+            cb = s[2] if len(s) > 2 else None
+            args = tuple(s[3]) if len(s) > 3 and s[3] is not None else ()
+            st.button(str(label), key=("rfo_sheeton_" if on else "rfo_sheet_") + str(i),
+                      on_click=cb, args=args if cb else None)
+
+
+class Frame:
+    """Handle returned by frame_begin(): the page body is written inside it
+    until close(); `buttons` is the place for the pane's buttons."""
+
+    def __init__(self):
+        self._open = []
+        self.buttons = None
+        self.body = None
+
+    def _enter(self, cm):
+        cm.__enter__()
+        self._open.append(cm)
+
+    def close(self):
+        while self._open:
+            self._open.pop().__exit__(None, None, None)
+
+
+def frame_begin(crumb: str = "", title: str = "", desc: str = "", status=None, summary=None,
+                sheets=None, side: bool = True, side_title: str | None = None) -> Frame:
+    """Open the work area of a page (sample B): a white canvas with a header
+    (crumb, title, one line) and — when side is True — a summary pane at the
+    right. Sheet tabs go to the fixed bar at the bottom. Everything the page
+    draws after this call lands inside the canvas, until frame.close().
+
+    status:  (text, kind) with kind done / now / todo — a pill after the title.
+    summary: [(label, value)] rows of the pane — real values from the app."""
+    sheet_tabs(sheets)
+    f = Frame()
+    row = st.container(key="rfo_work", horizontal=True)
+    canvas = row.container(key="rfo_canvas")
+    if side:
+        pane = row.container(key="rfo_side")
+        rows = "".join('<div class="rfo-sum-row"><span>' + _esc(a) + "</span><b>" + _esc(b) + "</b></div>"
+                       for a, b in (summary or []))
+        pane.markdown('<div class="rfo-side-h">' + _esc(side_title or L("Summary", "အကျဉ်းချုပ်")) + "</div>"
+                      + '<div class="rfo-side-b">' + rows + "</div>", unsafe_allow_html=True)
+        f.buttons = pane.container(key="rfo_side_btns")
+    pill = ""
+    if status:
+        pill = '<span class="rfo-pill ' + (status[1] if status[1] in ("done", "now", "todo") else "todo") + '">' \
+               + _esc(status[0]) + "</span>"
+    canvas.markdown(
+        '<div class="rfo-canvas-h">' + (('<div class="rfo-crumb">' + _esc(crumb) + "</div>") if crumb else "")
+        + '<div class="rfo-h">' + _esc(title) + pill + "</div>"
+        + (('<p class="rfo-d">' + _esc(desc) + "</p>") if desc else "") + "</div>", unsafe_allow_html=True)
+    f.body = canvas.container(key="rfo_canvas_b")
+    f._enter(f.body)
+    return f
+
+
+_KPI_ICONS = [
+    '<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5.5"/>',
+    '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+    '<rect x="3" y="4" width="18" height="12" rx="1"/><path d="M12 16v3M8 21l4-2 4 2M7 12l3-3 2.5 2.5L16 8"/>',
+    '<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>',
+]
+_KPI_TONES = ["", "blue", "gold", "orange"]
+_DOT_COLORS = ["#146c43", "#2563a8", "#d4af37", "#d97706", "#6d4fc2"]
+
+
+def kpi_cards(items) -> None:
+    """Four number cards with a coloured icon square (sample B).
+    items: [(value, label)] or [(value, label, tone)] — values as given."""
+    cards = []
+    for i, it in enumerate(items):
+        value, label = it[0], it[1]
+        tone = it[2] if len(it) > 2 and it[2] in ("gold", "blue", "red", "orange") else _KPI_TONES[i % 4]
+        cards.append('<div class="rfo-kpi ' + tone + '"><div class="rfo-ic"><svg viewBox="0 0 24 24">'
+                     + _KPI_ICONS[i % 4] + "</svg></div><div><b>" + _esc(value) + "</b><span>"
+                     + _esc(label) + "</span></div></div>")
+    st.markdown('<div class="rfo-kpis">' + "".join(cards) + "</div>", unsafe_allow_html=True)
+
+
+def _panel(key: str, title: str, sub: str = ""):
+    """A white panel with a soft green header; returns the body container."""
+    box = st.container(key=f"rfo_panel_{key}")
+    box.markdown('<div class="rfo-panel-h"><b>' + _esc(title) + "</b>"
+                 + (("<span>" + _esc(sub) + "</span>") if sub else "") + "</div>", unsafe_allow_html=True)
+    return box.container(key=f"rfo_panelb_{key}")
+
+
+def project_map(substeps, stage_names=None, on_open=None, current=None, key: str = "rfo_map",
+                stage_subs=None):
+    """The 3 stages as boxes joined by arrows (sample B); each lists its
+    sub-steps as buttons with a done / current / not-started mark. No locks."""
+    names = dict(DEFAULT_STAGE_NAMES)
+    names.update(stage_names or {})
+    summ = progress_summary(substeps)
+    cur = current if current is not None else summ["current"]
+    cur_stage = int(str(cur).split(".")[0]) if cur else None
+    stage_nos = sorted(summ["stages"])
+    if not stage_nos:
+        return None
+    st.markdown("<style>:root{--rfo-t-done:\"" + L("Done", "ပြီး") + "\";--rfo-t-now:\""
+                + L("In progress", "လုပ်နေဆဲ") + "\";--rfo-t-todo:\"" + L("Not started", "မစရသေး") + "\"}</style>",
+                unsafe_allow_html=True)
+    with st.container(key="rfo_mapgrid", horizontal=True):
+        for i, n in enumerate(stage_nos):
+            info = summ["stages"][n]
+            now = n == cur_stage and info["done"] < info["total"]
+            box = st.container(key=("rfo_sboxnow_" if now else "rfo_sbox_") + str(n))
+            sub = (stage_subs or {}).get(n) or L(f"{info['done']} of {info['total']} done",
+                                                 f"{info['total']} ခုအနက် {info['done']} ခု ပြီး")
+            box.markdown('<div class="rfo-sbox-h' + (" now" if now else "") + '"><span class="rfo-num">' + str(n)
+                         + "</span><div><b>" + _esc(f"{n} · {names.get(n, n)}") + "</b><small>" + _esc(sub)
+                         + "</small></div></div>", unsafe_allow_html=True)
+            with box.container(key=f"rfo_sboxb_{n}"):
+                for sid, en, mm, done in substeps:
+                    sid = str(sid)
+                    if int(sid.split(".")[0]) != n:
+                        continue
+                    pre = "rfo_msdone_" if done else ("rfo_msnow_" if sid == cur else "rfo_mstodo_")
+                    st.button(f"{sid}  {L(en, mm)}", key=pre + _key(sid), use_container_width=True,
+                              on_click=on_open, args=(sid,) if on_open else None)
+            if i < len(stage_nos) - 1:
+                st.markdown('<div class="rfo-arrow2"><svg viewBox="0 0 24 24"><path d="M4 12h15M14 6l6 6-6 6"/></svg></div>',
+                            unsafe_allow_html=True)
+    return None
+
+
+def code_summary(rows, title: str | None = None, limit: int = 8, unit: str = "") -> None:
+    """Rows with a coloured dot, the count, and a bar (sample B). rows:
+    [(label, count)] — real counts only; an empty list shows one plain line."""
+    rows = [(str(a), int(b)) for a, b in (rows or []) if b is not None]
+    if not rows:
+        st.caption(L("Nothing to count yet.", "ရေတွက်စရာ မရှိသေးဘူး။"))
+        return
+    rows = sorted(rows, key=lambda r: -r[1])[:limit]
+    top = max(r[1] for r in rows) or 1
+    parts = []
+    for i, (label, n) in enumerate(rows):
+        c = _DOT_COLORS[i % len(_DOT_COLORS)]
+        parts.append('<div class="rfo-code-row"><span class="nm"><span class="dot" style="background:' + c
+                     + '"></span>' + _esc(label) + '</span><span class="ct">' + str(n) + (" " + _esc(unit) if unit else "")
+                     + '</span><span class="bar"><i style="width:' + f"{n / top * 100:.0f}" + "%;background:" + c
+                     + '"></i></span></div>')
+    st.markdown("<div>" + "".join(parts) + "</div>", unsafe_allow_html=True)
+
+
+def files_table(rows, columns, status_col: str | None = None, title: str | None = None) -> None:
+    """Excel-style grid: green header, row numbers, banded rows. rows: list of
+    dicts; columns: [(dict key, header)]; status_col values are (text, kind)."""
+    if not rows:
+        st.caption(L("No files yet.", "ဖိုင် မရှိသေးဘူး။"))
+        return
+    head = '<th style="width:44px">#</th>' + "".join("<th>" + _esc(h) + "</th>" for _k, h in columns)
+    body = []
+    for i, r in enumerate(rows):
+        tds = ['<td class="rn">' + str(i + 1) + "</td>"]
+        for k, _h in columns:
+            v = r.get(k, "")
+            if k == status_col and isinstance(v, (tuple, list)) and len(v) == 2:
+                kind = {"done": "done", "wip": "now", "now": "now"}.get(str(v[1]), "todo")
+                tds.append('<td><span class="rfo-pill ' + kind + '">' + _esc(v[0]) + "</span></td>")
+            else:
+                tds.append("<td>" + _esc(v) + "</td>")
+        body.append("<tr>" + "".join(tds) + "</tr>")
+    st.markdown('<div class="rfo-grid-wrap"><table class="rfo-grid"><thead><tr>' + head + "</tr></thead><tbody>"
+                + "".join(body) + "</tbody></table></div>", unsafe_allow_html=True)
+
+
+def render_dashboard(project: str, substeps, kpis, code_rows=None, file_rows=None,
+                     file_columns=None, file_status_col=None, stage_names=None,
+                     on_open=None, on_continue=None, note: str = "", show_title: bool = True,
+                     sub: str = "", code_title: str | None = None, code_unit: str = "",
+                     stage_subs=None, top=None) -> None:
+    """The dashboard in the layout of sample B: heading + progress pill, four
+    number cards, the project map panel, summary + files panels, one big
+    continue button, the status bar. All arguments are plain data computed by
+    the app from saved files. `top` (optional) is a function drawn first,
+    inside the dashboard — the app's own project picker."""
+    summ = progress_summary(substeps)
+    with st.container(key="rfo_dash"):
+        if top:
+            top()
+        st.markdown(
+            '<div class="rfo-dash-head"><div><h1>Dashboard — ' + _esc(project) + "</h1>"
+            + (("<p>" + _esc(sub) + "</p>") if sub else "") + '</div><div class="rfo-sp"></div>'
+            + '<div class="rfo-prog"><div><b>' + str(summ["pct"]) + "%</b><small>"
+            + _esc(L(f"{summ['done']} of {summ['total']} sub-steps done",
+                     f"အဆင့်ငယ် {summ['total']} ခုထဲက {summ['done']} ခု ပြီး"))
+            + '</small></div><div class="rfo-pbar"><i style="width:' + str(summ["pct"]) + '%"></i></div></div></div>',
+            unsafe_allow_html=True)
+        kpi_cards(kpis)
+        with _panel("map", L("Project map", "Project မြေပုံ"),
+                    L("3 linked stages — click a sub-step to go straight there; nothing is locked",
+                      "အဆင့် ၃ ဆင့် ဆက်ထားပုံ — အဆင့်ငယ်ကို နှိပ်ရင် အဲဒီနေရာ တန်းရောက်မယ်၊ သော့ခတ်မထားပါ")):
+            project_map(substeps, stage_names, on_open=on_open, stage_subs=stage_subs)
+        with st.container(key="rfo_dashgrid", horizontal=True):
+            with _panel("codes", code_title or L("Summary", "အကျဉ်းချုပ်")):
+                code_summary(code_rows or [], unit=code_unit)
+            with _panel("files", L("Files", "ဖိုင်များ")):
+                files_table(file_rows or [], file_columns or [], status_col=file_status_col)
+        cur = summ["current"]
+        if cur:
+            label_row = next((s for s in substeps if str(s[0]) == cur), None)
+            nm = L(label_row[1], label_row[2]) if label_row else cur
+            continue_button(L(f"Continue — {cur} {nm}  →", f"ဆက်လုပ်ရန် — {cur} {nm}  →"),
+                            on_click=on_open, args=(cur,))
+        else:
+            st.success(L("All sub-steps are done.", "အဆင့်ငယ် အားလုံး ပြီးပြီ။"))
+    status_bar("Dashboard · " + L(f"{summ['done']} / {summ['total']} done", f"{summ['done']} / {summ['total']} ပြီး"),
+               note)

@@ -71,7 +71,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.12-office4"
+APP_VERSION = "4.12-office5"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -8191,7 +8191,9 @@ selected = current
 _ps_target = st.session_state.pop("project_select_target", None)
 if _ps_target in projects:
     selected = _ps_target
-rfo.shell_title(current, "Soe Moe · Research Team", APP_VERSION)  # office-ui: title bar on top
+_rfo_chrome = st.container(key="rfo_chrome")  # office5: one joined Office window top
+with _rfo_chrome:
+    rfo.shell_title(current, "Soe Moe · Research Team", APP_VERSION)
 _tb_picked = rf.render_topbar(
     projects, current, initials="SM", key="main",
     search_placeholder=T("Search projects, pages, or files...", "Project, စာမျက်နှာ၊ ဖိုင် ရှာပါ..."),
@@ -8441,18 +8443,20 @@ def _rfo_toggle_theme():
     _update_ui_prefs(theme=_v, lang=st.session_state.get("lang", "EN"))
 
 
-st.session_state["page"] = rfo.render_top_nav(
-    [{"label": T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]), "pages": _rf_stage_pages(_n)} for _n in range(1, 4)],
-    st.session_state["page"],
-    top_items=[("Dashboard", page_label("Dashboard"))],
-    bottom_items=[("New Project", T("New project", "Project အသစ်")),
-                  ("Prompt Library", page_label("Prompt Library")),
-                  ("Profile", page_label("Profile"))],
-    stage_targets=[st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n]) for _n in range(1, 4)],
-    tools=[("မြန်မာ" if st.session_state.get("lang", "EN") == "EN" else "English", _rfo_toggle_lang),
-           (T("Dark", "အမှောင်") if st.session_state.get("theme", "light") == "light" else T("Light", "အလင်း"),
-            _rfo_toggle_theme)],
-)
+with _rfo_chrome:
+    st.session_state["page"] = rfo.render_top_nav(
+        [{"label": T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]), "pages": _rf_stage_pages(_n)} for _n in range(1, 4)],
+        st.session_state["page"],
+        top_items=[("Dashboard", page_label("Dashboard"))],
+        bottom_items=[("New Project", T("New project", "Project အသစ်")),
+                      ("Prompt Library", page_label("Prompt Library")),
+                      ("Profile", page_label("Profile"))],
+        stage_targets=[st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n]) for _n in range(1, 4)],
+        tools=[("မြန်မာ" if st.session_state.get("lang", "EN") == "EN" else "English", _rfo_toggle_lang),
+               (T("Dark", "အမှောင်") if st.session_state.get("theme", "light") == "light" else T("Light", "အလင်း"),
+                _rfo_toggle_theme)],
+    )
+    _rfo_ribslot = st.container(key="rfo_ribslot")
 # office-ui end
 
 _storage_label = (
@@ -9263,9 +9267,7 @@ def _render_s3_accordion():
                    else (T("● In progress", "● လုပ်နေဆဲ") if _started
                          else T("○ Not started", "○ မစရသေးဘူး")))
         if _i == _open:
-            st.markdown(f"**{_num} · {T(_name, _mm_name)}**  {_status}")
-            st.caption(T(_S3_WHAT_EN[_i], _S3_WHAT_MM[_i]))
-            st.caption(T(_sum_en, _sum_mm))
+            pass  # office5: the canvas header shows the title and status
             _warn = _s3_warning(_i)
             if _warn:
                 _w_en, _w_mm, _w_target = _warn
@@ -9297,7 +9299,6 @@ def _render_s3_accordion():
             if st.button(_label, key=f"s3_row_{_i}", use_container_width=True):
                 _s3_go_substep(_i)
                 st.rerun()
-    st.divider()
 
 
 def _render_s3_nav_buttons():
@@ -9616,10 +9617,8 @@ def _render_s2_accordion():
                    else (T("● In progress", "● လုပ်နေဆဲ") if _started
                          else T("○ Not started", "○ မစရသေးဘူး")))
         if _i == _open:
-            st.markdown(f"**{_num} · {T(_name, _mm_name)}**  {_status}")
+            pass  # office5: the canvas header shows the title and status
             _what_en, _what_mm = _s2_what(_i)
-            st.caption(T(_what_en, _what_mm))
-            st.caption(T(_sum_en, _sum_mm))
             _warn = _s2_warning(_i)
             if _warn:
                 _w_en, _w_mm, _w_page, _w_target = _warn
@@ -9653,7 +9652,6 @@ def _render_s2_accordion():
             if st.button(_label, key=f"s2_row_{_i}", use_container_width=True):
                 _s2_go_substep(_i)
                 st.rerun()
-    st.divider()
 
 
 def _render_s2_nav_buttons():
@@ -10105,9 +10103,38 @@ def _rfo_open_substep(sid):
     st.session_state["page"] = _last if _last in _ids else _ids[0]
 # office-ui end
 
-# office-ui start — shell: sub-step strip (ribbon tools) + formula line
+# office-ui start — office5: icon ribbon + formula line (inside the chrome), then the page frame
+def _rfo_goto(_p):
+    st.session_state["page"] = _p
+
+
+def _rfo_go_way2(_i, _pid, _tab):
+    st.session_state["s2_open"] = _i
+    _s2_go_way(_pid, _tab)
+
+
+_RFO_ICON = {
+    "1.1": ":material/description:", "1.2": ":material/request_quote:",
+    "2.1": ":material/fact_check:", "2.2": ":material/group_add:", "2.3": ":material/forum:",
+    "3.1": ":material/mic:", "3.2": ":material/filter_alt:", "3.3": ":material/sell:",
+    "3.4": ":material/bar_chart:", "3.5": ":material/co_present:",
+}
+_RFO_GROUPS = {
+    1: [(T("Brief", "Brief"), ["1.1", "1.2"])],
+    2: [(T("People", "လူရွေး"), ["2.1", "2.2"]), (T("Questions", "မေးခွန်း"), ["2.3"])],
+    3: [(T("Prepare data", "ဒေတာ ပြင်ဆင်"), ["3.1", "3.2"]), (T("Analyse", "ခွဲခြမ်းစိတ်ဖြာ"), ["3.3", "3.4"]),
+        (T("Publish", "ထုတ်ပြန်"), ["3.5"])],
+}
 _rfo_all_subs = substep_status()
 _rfo_done_n = sum(1 for _s in _rfo_all_subs if _s[3])
+_rfo_n_txt = T(f"{_rfo_done_n} / {len(_rfo_all_subs)} done", f"{_rfo_done_n} / {len(_rfo_all_subs)} ပြီး")
+_rfo_by_sid = {str(_s[0]): _s for _s in _rfo_all_subs}
+_rfo_order = [str(_s[0]) for _s in _rfo_all_subs]
+_rfo_first_open = next((_x for _x in _rfo_order if not _rfo_by_sid[_x][3]), None)
+rfo.mark_stage_done([all(_s[3] for _s in _rfo_all_subs if str(_s[0]).startswith(f"{_n}.")) for _n in (1, 2, 3)])
+_rfo_frame = None
+_rfo_next_sid = None
+_rfo_status_left = str(page_label(page))
 if _stage_no:
     _rfo_stage_subs = [_s for _s in _rfo_all_subs if str(_s[0]).startswith(f"{_stage_no}.")]
     if _stage_no == 3:
@@ -10119,16 +10146,94 @@ if _stage_no:
     if not isinstance(_rfo_cur_i, int) or not 0 <= _rfo_cur_i < len(_rfo_stage_subs):
         _rfo_cur_i = 0
     _rfo_cur_sid = str(_rfo_stage_subs[_rfo_cur_i][0])
-    rfo.substep_strip([(_s[0], T(_s[1], _s[2]), _s[3]) for _s in _rfo_stage_subs],
-                      current=_rfo_cur_sid, on_open=_rfo_open_substep,
-                      group_label=f"{_stage_no} · " + T(_STAGE_SHORT[_stage_no], _STAGE_SHORT_MM[_stage_no]))
-    rfo.shell_formula(_rfo_cur_sid, f"{page_label(page)} — {current_project()}",
-                      T(f"{_rfo_done_n} / {len(_rfo_all_subs)} done", f"{_rfo_done_n} / {len(_rfo_all_subs)} ပြီး"))
+    _rfo_cur_nm = T(_rfo_by_sid[_rfo_cur_sid][1], _rfo_by_sid[_rfo_cur_sid][2])
+    _rfo_pos = _rfo_order.index(_rfo_cur_sid)
+    _rfo_next_sid = _rfo_order[_rfo_pos + 1] if _rfo_pos + 1 < len(_rfo_order) else None
+    _rfo_groups = [
+        {"label": _gl, "tools": [
+            {"id": _sid, "label": T(_rfo_by_sid[_sid][1], _rfo_by_sid[_sid][2]), "icon": _RFO_ICON.get(_sid),
+             "on_click": _rfo_open_substep, "args": (_sid,), "on": _sid == _rfo_cur_sid,
+             "done": bool(_rfo_by_sid[_sid][3])} for _sid in _gs if _sid in _rfo_by_sid]}
+        for _gl, _gs in _RFO_GROUPS[_stage_no]]
+    _rfo_go_tools = [{"id": "dash", "label": "Dashboard", "icon": ":material/home:",
+                      "on_click": _rfo_goto, "args": ("Dashboard",)}]
+    if _rfo_next_sid:
+        _rfo_go_tools.append({"id": "next", "label": T("Next step", "နောက်တစ်ဆင့်"), "icon": ":material/arrow_forward:",
+                              "on_click": _rfo_open_substep, "args": (_rfo_next_sid,), "go": True})
+    _rfo_groups.append({"label": T("Go to", "သွားရန်"), "tools": _rfo_go_tools})
+    # real state of the open sub-step (same functions the accordion uses)
+    if _stage_no == 3:
+        _rfo_done, _rfo_started, _rfo_sum_en, _rfo_sum_mm = _s3_substep_state()[_rfo_cur_i]
+        _rfo_what = T(_S3_WHAT_EN[_rfo_cur_i], _S3_WHAT_MM[_rfo_cur_i])
+    elif _stage_no == 2:
+        _rfo_done, _rfo_started, _rfo_sum_en, _rfo_sum_mm = _s2_substep_state()[_rfo_cur_i]
+        _rfo_what = T(*_s2_what(_rfo_cur_i))
+    else:
+        _rfo_done = bool(_rfo_by_sid[_rfo_cur_sid][3])
+        _rfo_started, _rfo_sum_en, _rfo_sum_mm, _rfo_what = _rfo_done, "", "", ""
+    _rfo_st = ((T("Done", "ပြီး"), "done") if _rfo_done else
+               ((T("In progress", "လုပ်နေဆဲ"), "now") if _rfo_started else (T("Not started", "မစရသေး"), "todo")))
+    with _rfo_ribslot:
+        rfo.shell_ribbon(_rfo_groups)
+        rfo.shell_formula(_rfo_cur_sid, f"{_rfo_cur_nm}" + (f" — {_rfo_what}" if _rfo_what else ""), _rfo_n_txt)
+    # sheet tabs = the page choices this sub-step already has
+    _rfo_sheets = []
+    if _stage_no == 3:
+        _rfo_ids = [_p for _p, _a, _b in _STAGE_SECTIONS[3][_rfo_cur_i][2]]
+        if _rfo_cur_i == 3:
+            _rfo_ids = _s34_visible_pages(_rfo_ids)
+        if len(_rfo_ids) > 1:
+            _rfo_sheets = [(_PAGE_SHORT.get(_pid, page_label(_pid)), page == _pid, _rfo_goto, (_pid,)) for _pid in _rfo_ids]
+    elif _stage_no == 2:
+        _rfo_ways = _s2_ways(_rfo_cur_i)
+        if len(_rfo_ways) > 1:
+            for _pid, _tab, _wlen, _wlmm in _rfo_ways:
+                if _pid == "Research Design":
+                    _rfo_ct = st.session_state.get("rd_tab_request", st.session_state.get("rd_tab_radio", 0))
+                else:
+                    _rfo_ct = st.session_state.get("fw_tab_request", st.session_state.get("fw_tab_radio", 0))
+                _rfo_sheets.append((T(_wlen, _wlmm), page == _pid and _rfo_ct == _tab, _rfo_go_way2,
+                                    (_rfo_cur_i, _pid, _tab)))
+    _rfo_summary = [(T("Status", "အခြေအနေ"), _rfo_st[0])]
+    if _rfo_sum_en:
+        _rfo_summary.append((T("Saved so far", "သိမ်းပြီးသား"), T(_rfo_sum_en, _rfo_sum_mm)))
+    if _rfo_next_sid:
+        _rfo_summary.append((T("Next step", "နောက်တစ်ဆင့်"),
+                             f"{_rfo_next_sid} " + T(_rfo_by_sid[_rfo_next_sid][1], _rfo_by_sid[_rfo_next_sid][2])))
+    _rfo_summary.append((T("Overall progress", "စုစုပေါင်း တိုးတက်မှု"), f"{_rfo_done_n} / {len(_rfo_all_subs)}"))
+    _rfo_stage_nm = T(_STAGE_SHORT[_stage_no], _STAGE_SHORT_MM[_stage_no])
+    _rfo_status_left = f"{_rfo_cur_sid} {_rfo_cur_nm}"
+    _rfo_frame = rfo.frame_begin(
+        crumb=f"{_stage_no} · {_rfo_stage_nm} › {_rfo_cur_sid} {_rfo_cur_nm} · {current_project()}",
+        title=f"{_rfo_cur_sid} {_rfo_cur_nm}" + (f" — {page_label(page)}" if len(_rfo_sheets) > 1 and _stage_no == 3 else ""),
+        desc=_rfo_what, status=_rfo_st, summary=_rfo_summary, sheets=_rfo_sheets)
 else:
-    rfo.shell_formula("Home" if page == "Dashboard" else "·",
-                      (T("New project", "Project အသစ်") if page == "New Project" else str(page_label(page)))
-                      + f" — {current_project()}",
-                      T(f"{_rfo_done_n} / {len(_rfo_all_subs)} done", f"{_rfo_done_n} / {len(_rfo_all_subs)} ပြီး"))
+    _rfo_home_groups = [
+        {"label": "Project", "tools": [
+            {"id": "dash", "label": "Dashboard", "icon": ":material/home:", "on_click": _rfo_goto,
+             "args": ("Dashboard",), "on": page == "Dashboard"},
+            {"id": "new", "label": T("New project", "Project အသစ်"), "icon": ":material/add_circle:",
+             "on_click": _rfo_goto, "args": ("New Project",), "on": page == "New Project"}]},
+        {"label": T("Stages", "အဆင့်များ"), "tools": [
+            {"id": f"st{_n}", "label": f"{_n} · " + T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]),
+             "icon": {1: ":material/description:", 2: ":material/groups:", 3: ":material/bar_chart:"}[_n],
+             "on_click": _rfo_goto, "args": (st.session_state.get(f"stage_last_{_n}", _STAGE_HOME[_n]),)}
+            for _n in (1, 2, 3)]},
+    ]
+    if _rfo_first_open:
+        _rfo_home_groups.append({"label": T("Go to", "သွားရန်"), "tools": [
+            {"id": "cont", "label": T("Continue", "ဆက်လုပ်ရန်") + f" {_rfo_first_open}", "icon": ":material/arrow_forward:",
+             "on_click": _rfo_open_substep, "args": (_rfo_first_open,), "go": True}]})
+    with _rfo_ribslot:
+        rfo.shell_ribbon(_rfo_home_groups)
+        rfo.shell_formula("Home" if page == "Dashboard" else "·",
+                          T("New project", "Project အသစ်") if page == "New Project" else str(page_label(page)),
+                          _rfo_n_txt)
+    if page != "Dashboard":
+        _rfo_frame = rfo.frame_begin(
+            crumb=current_project(),
+            title=T("New project", "Project အသစ်") if page == "New Project" else str(page_label(page)),
+            side=False)
 # office-ui end
 
 if _stage_no == 2:
@@ -10184,12 +10289,15 @@ if page == "Dashboard":
         file_status_col="status",
         stage_names={_n: T(_STAGE_SHORT[_n], _STAGE_SHORT_MM[_n]) for _n in (1, 2, 3)},
         on_open=_rfo_open_substep,
-        note=T("Project dashboard", "Project ပင်မစာမျက်နှာ"),
+        note=f"{_storage_label} · v{APP_VERSION}",
         show_title=False,
+        sub=T("Every number below is counted from this project's saved files.",
+              "အောက်က ကိန်းဂဏန်းအားလုံး ဒီ project ရဲ့ သိမ်းထားတဲ့ ဖိုင်တွေကနေ ရေတွက်ထားတာပါ။"),
+        code_title=T("Themes across interviews", "Theme အကျဉ်းချုပ်"),
     )
     # office-ui end
 
-    with st.expander(T("Stages", "အဆင့်များ")):
+    with st.container(key="rfo_old_stages"):  # office5: the project map above replaces these cards
         # v3.81: the card IS the button — no "Open stage" pill. Active stage
         # keeps its cyan border via this <style> (keyed by stage number).
         st.markdown(
@@ -13537,35 +13645,34 @@ elif page == "Prompt Library":
                 st.code(_vtext, language="text")
 
 # v3.23: move on to the next stage from the bottom of any stage page.
-if _stage_no and _stage_no < 3:
-    st.divider()
-    _nx = _stage_no + 1
-    _nx_nm = _STAGE_NAME_EN[_nx]
-    if st.button(
-        T(f"Next: Stage {_nx} · {_nx_nm} →", f"နောက်တစ်ဆင့်: အဆင့် {_nx} · {_STAGE_MM.get(_nx_nm, _nx_nm)} →"),
-        key=f"next_stage_{_stage_no}",
-    ):
-        st.session_state["page"] = st.session_state.get(f"stage_last_{_nx}", _STAGE_HOME[_nx])
-        st.rerun()
-
-# v4.11 (Phase 4): Stage 2 save-and-next / save-only buttons, sticky at
-# the bottom of every Stage 2 page (script §3(ဃ)). From 2.3 the main
-# button goes to 3.1, the next stage's first sub-step.
-if PAGE_STAGE.get(page) == 2:
-    _render_s2_nav_buttons()
+# office5: close the canvas; the step buttons live in the summary pane (sample B)
+if _rfo_frame is not None:
+    _rfo_frame.close()
+_rfo_btn_box = (_rfo_frame.buttons if (_rfo_frame is not None and _rfo_frame.buttons is not None)
+                else st.container(key="rfo_tail"))
+with _rfo_btn_box:
+    # v4.11 / v4.10: Stage 2 and Stage 3 save-and-next / save-only buttons (unchanged functions)
+    if PAGE_STAGE.get(page) == 2:
+        _render_s2_nav_buttons()
+    if PAGE_STAGE.get(page) == 3:
+        _render_s3_nav_buttons()
+    if _stage_no == 1 and _rfo_next_sid:
+        st.button(T("Next step →", "နောက်တစ်ဆင့် →"), key="rfo_next", type="primary", use_container_width=True,
+                  on_click=_rfo_open_substep, args=(_rfo_next_sid,))
+    if _stage_no and _stage_no < 3:
+        _nx = _stage_no + 1
+        _nx_nm = _STAGE_NAME_EN[_nx]
+        if st.button(
+            T(f"Next: Stage {_nx} · {_nx_nm} →", f"နောက်တစ်ဆင့်: အဆင့် {_nx} · {_STAGE_MM.get(_nx_nm, _nx_nm)} →"),
+            key=f"next_stage_{_stage_no}",
+        ):
+            st.session_state["page"] = st.session_state.get(f"stage_last_{_nx}", _STAGE_HOME[_nx])
+            st.rerun()
+    if _stage_no:
+        st.button(T("← Back to Dashboard", "← Dashboard ကို ပြန်သွားရန်"), key="rfo_back",
+                  on_click=_rfo_goto, args=("Dashboard",))
 
 # office-ui start
 if page != "Dashboard":
-    _rfo_sum_b = rfo.progress_summary(substep_status())
-    rfo.status_bar(T(f"{_rfo_sum_b['done']} of {_rfo_sum_b['total']} sub-steps done · {_rfo_sum_b['pct']}%",
-                     f"အဆင့်ငယ် {_rfo_sum_b['total']} ခုအနက် {_rfo_sum_b['done']} ခု ပြီးပြီ · {_rfo_sum_b['pct']}%"),
-                   f"{_storage_label} · v{APP_VERSION}")
+    rfo.status_bar(_rfo_status_left + " · " + _rfo_n_txt, f"{_storage_label} · v{APP_VERSION}")
 # office-ui end
-
-# v4.10 (Phase 3): Stage 3 save-and-next / save-only buttons, sticky at
-# the bottom of every Stage 3 page (script §3(ဃ)).
-# v4.12 (Phase 5): on narrow screens (<=640px) the sticky bar is
-# full-bleed at the bottom (see LEGACY_CSS @media block); the buttons
-# themselves are unchanged.
-if PAGE_STAGE.get(page) == 3:
-    _render_s3_nav_buttons()
