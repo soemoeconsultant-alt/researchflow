@@ -64,7 +64,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.14"
+APP_VERSION = "4.15"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -7921,6 +7921,28 @@ html, [data-testid="stMain"] { scroll-padding-top: 6rem; }
 .stApp button, .stApp label { line-height: 1.8; }
 /* wide pages (tables, reports) may use the full width */
 .block-container { max-width: 82.5rem; }
+/* --- v4.15 (owner mockup): stage heading + open step card ----------------- */
+.rf-stage-head { margin: .2rem 0 .8rem; }
+.rf-stage-title { color: var(--rfd-text); font-weight: 800; font-size: 1.25rem; line-height: 1.5; }
+.rf-stage-sub { color: var(--rfd-text2); font-size: var(--rf-body); line-height: 1.7; }
+.rf-step-open { border: 2px solid var(--rfd-ink); border-radius: 12px; padding: .7rem .9rem .4rem; margin: .2rem 0 .6rem; background: var(--rfd-card); }
+.rf-step-num { display: inline-block; width: 1.6rem; height: 1.6rem; line-height: 1.6rem; text-align: center;
+  border-radius: 999px; background: var(--rfd-warn); color: var(--rfd-card); font-weight: 800; margin-right: .4rem; }
+.rf-step-open-title { color: var(--rfd-text); font-weight: 700; font-size: 1.05rem; line-height: 1.6; }
+.rf-step-open-sub { color: var(--rfd-text2); font-size: var(--rf-small); line-height: 1.7; }
+/* --- v4.15: dark green header bar (owner mockup) --------------------------- */
+[class*="st-key-rf_header"] { background: var(--rfd-ink2) !important; border-radius: 12px 12px 0 0; padding: .5rem .9rem; }
+[class*="st-key-rf_header"] [data-testid="stMarkdownContainer"] p { color: var(--rfd-on-ink) !important; }
+.rf-hdr-name { color: var(--rfd-on-ink); font-weight: 800; font-size: 1.15rem; line-height: 1.3; }
+.rf-hdr-proj { color: var(--rfd-on-ink); opacity: .78; font-size: .85rem; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rf-hdr-menu { display: none; color: var(--rfd-on-ink); font-weight: 800; margin-right: .45rem; }
+[class*="st-key-rf_hdr_"] button { background: transparent !important; border: 1px solid rgba(255,255,255,.55) !important; color: var(--rfd-on-ink) !important; min-height: 2.5rem; white-space: normal !important; }
+[class*="st-key-rf_hdr_"] button p { color: var(--rfd-on-ink) !important; }
+[class*="st-key-rf_hdr_"] button:hover { border-color: var(--rfd-on-ink) !important; }
+/* --- v4.15: phone-only bottom note (owner mobile mockup) ------------------- */
+.rf-mobile-bottom-note { display: none; }
+.rf-stagebar-pct { display: flex; justify-content: space-between; align-items: baseline; }
+.rf-stagebar-pct .rf-pct-right { font-weight: 700; color: var(--rfd-text); }
 /* --- stage line above a stage page ---------------------------------------- */
 .rf-stage-line { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin: .6rem 0 .4rem;
   color: var(--rfd-text2); font-size: var(--rf-body); line-height: 1.7; }
@@ -7938,6 +7960,7 @@ html, [data-testid="stMain"] { scroll-padding-top: 6rem; }
 .rf-mseg.done { background: var(--rfd-ink2); }
 .rf-mseg.current { background: var(--rfd-warn); }
 [class*="st-key-rf_mstage_"] { display: none; }
+.rf-mstage-pct { display: none; }
 .rf-mobile-note { display: none; }
 /* --- dashboard stage cards (inside the "Stages" expander) ----------------- */
 /* v3.81: the card IS the button now — no separate "Open stage" pill (Ko Soe
@@ -7987,17 +8010,26 @@ html, [data-testid="stMain"] { scroll-padding-top: 6rem; }
   .rf-mobile-stagebar { display: block; }
   [class*="st-key-rf_mstage_"] { display: block; }
   [class*="st-key-rf_mstage_"] button { min-height: 44px !important; white-space: normal !important; text-align: left; }
+  .rf-mstage-pct { display: block; text-align: right; font-weight: 700; color: var(--rfd-text); line-height: 2.75rem; }
+  /* v4.15: header shows ☰ + name only on phones; Projects/Profile live in the sidebar. */
+  .rf-hdr-menu { display: inline; }
+  [class*="st-key-rf_header"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+  [class*="st-key-rf_header"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(3) { display: none !important; }
   /* accordion rows: touch target at least 44px (already 2.75rem; restated). */
-  [class*="st-key-s2_row_"] button, [class*="st-key-s3_row_"] button { min-height: 44px !important; }
+  [class*="st-key-s1_row_"] button, [class*="st-key-s2_row_"] button, [class*="st-key-s3_row_"] button { min-height: 44px !important; }
   /* sticky save-and-next: full-bleed at the bottom, thumb-height buttons. */
-  [class*="st-key-rf_s2_nav"], [class*="st-key-rf_s3_nav"] { margin-left: -1rem !important; margin-right: -1rem !important; padding-left: 1rem !important; padding-right: 1rem !important; padding-bottom: calc(.6rem + env(safe-area-inset-bottom, 0px)) !important; }
-  [class*="st-key-rf_s2_nav"] button, [class*="st-key-rf_s3_nav"] button { min-height: 3rem !important; }
+  [class*="st-key-rf_s1_nav"], [class*="st-key-rf_s2_nav"], [class*="st-key-rf_s3_nav"] { margin-left: -1rem !important; margin-right: -1rem !important; padding-left: 1rem !important; padding-right: 1rem !important; padding-bottom: calc(.6rem + env(safe-area-inset-bottom, 0px)) !important; }
+  [class*="st-key-rf_s1_nav"] button, [class*="st-key-rf_s2_nav"] button, [class*="st-key-rf_s3_nav"] button { min-height: 3rem !important; }
+  /* v4.15: bottom-bar buttons stack full-width on phones (owner mobile mockup). */
+  [class*="st-key-rf_s1_nav"] [data-testid="stColumn"], [class*="st-key-rf_s2_nav"] [data-testid="stColumn"], [class*="st-key-rf_s3_nav"] [data-testid="stColumn"] { flex: 1 1 100% !important; min-width: 100% !important; }
   /* wide tables / editors scroll sideways inside their own box; media never overflows. */
   [data-testid="stDataFrame"], [data-testid="stDataEditor"] { max-width: 100%; }
   .rf-table-wrap { overflow-x: auto; }
   img, video { max-width: 100% !important; height: auto; }
   /* phone-only note (audio upload / report edit). */
   .rf-mobile-note { display: block; color: var(--rfd-text2); font-size: var(--rf-small); line-height: 1.7; margin: .2rem 0 .6rem; }
+  /* v4.15: phone-only bottom note under the bottom bar (owner mobile mockup). */
+  .rf-mobile-bottom-note { display: block; color: var(--rfd-text2); font-size: var(--rf-small); line-height: 1.7; margin: .4rem 0 .6rem; text-align: center; }
 }
 </style>
 """
@@ -8253,7 +8285,10 @@ _STAGE_MM = {
     "Brief & Proposal": "Brief နဲ့ Proposal", "Fieldwork": "ကွင်းဆင်းလုပ်ငန်း",
     "Transcripts & Cleansing": "Transcript နဲ့ ဒေတာ သန့်စင်ခြင်း",
     # v4.08: the 3 new stage names (display only; page ids unchanged).
-    "Brief": "Brief", "Analysis + Report": "ခွဲခြမ်းစိတ်ဖြာမှုနဲ့ Report",
+    # v4.15: stage 1 is "Brief – Proposal" in both languages, as in the
+    # owner's mockup (the name stays Latin in the MM view too).
+    "Brief": "Brief", "Brief – Proposal": "Brief – Proposal",
+    "Analysis + Report": "ခွဲခြမ်းစိတ်ဖြာမှုနဲ့ Report",
 }
 
 
@@ -8276,7 +8311,7 @@ def _sl(label):
 # The old pages are kept (same internal page ids, same code); each stage groups
 # them into sections / steps shown at the top of the stage page.
 # v4.08 (Phase 1): 5 stages -> 3. Names match the owner's 3-stage mockup.
-_STAGE_NAME_EN = {1: "Brief", 2: "Fieldwork", 3: "Analysis + Report"}
+_STAGE_NAME_EN = {1: "Brief – Proposal", 2: "Fieldwork", 3: "Analysis + Report"}
 # v3.66: sidebar-only short labels — the icon + number already say which stage
 # it is, so one short word is enough (same word in EN and MM; the app already
 # shows English words in MM mode). Full names stay on page headers, the
@@ -8284,7 +8319,7 @@ _STAGE_NAME_EN = {1: "Brief", 2: "Fieldwork", 3: "Analysis + Report"}
 # 224px sidebar, e.g. "Transcripts & Cleansing" and "Transcript နဲ့ ဒေတာ သန့်စင်ခြင်း".
 # v4.08: stage 3 keeps its full mockup name "Analysis + Report" (not one
 # word) — the name must match the owner's mockup; the button wraps if needed.
-_STAGE_SHORT = {1: "Brief", 2: "Fieldwork", 3: "Analysis + Report"}
+_STAGE_SHORT = {1: "Brief – Proposal", 2: "Fieldwork", 3: "Analysis + Report"}
 _PAGE_SHORT = {
     "Proposal & Quotation": "Proposal", "Upload & Transcribe": "Upload",
     "Batch Processing": "Batch", "Upload & Split": "Split",
@@ -8301,7 +8336,11 @@ _NEXT_STEP_GO_MM = {_n: _PAGE_MM.get(_d) or _STAGE_MM.get(_d) or _d for _n, _d i
 # row still fits the 224px sidebar on one line; Brief / Transcript / Report
 # stay English, as everywhere else in the MM view. v4.08: 3 stages; stage 3
 # keeps the full mockup name "Analysis + Report".
-_STAGE_SHORT_MM = {1: "Brief", 2: "ကွင်းဆင်း", 3: "Analysis + Report"}
+_STAGE_SHORT_MM = {1: "Brief – Proposal", 2: "ကွင်းဆင်း", 3: "Analysis + Report"}
+# v4.15 (owner mockup): one-line subtitle under each stage name on the
+# stage cards. Stage 2's subtitle is Latin in both languages.
+_STAGE_SUB_EN = {1: "Design step by step", 2: "Screener · Recruitment · Survey", 3: "Transcript to Report"}
+_STAGE_SUB_MM = {1: "Design အဆင့်ဆင့်", 2: "Screener · Recruitment · Survey", 3: "Transcript + Report အထိ"}
 _STAGE_HOME = {1: "Client Brief", 2: "Research Design", 3: "Upload & Transcribe"}
 # stage -> [(sub-step EN, sub-step MM, [(page id, step EN, step MM), ...]), ...]
 # v4.08 (Phase 1): the 10 sub-steps of the 3-stage redesign (script §2).
@@ -8639,6 +8678,27 @@ def _ui_next_visible(stage_no, canon_i):
         return _vis[0] if _vis else None
     _pos = _vis.index(canon_i)
     return _vis[_pos + 1] if _pos + 1 < len(_vis) else None
+
+
+def _ui_prev_visible(stage_no, canon_i):
+    """Mirror of _ui_next_visible (v4.15, Back button): canonical index
+    of the previous VISIBLE real sub-step before canon_i, or None when
+    canon_i is the first visible one. A canon_i that is hidden yields
+    the last visible step."""
+    _vis = [r["canon"] for r in _ui_display_rows(stage_no)
+            if not r["custom"] and not r["hidden"]]
+    if canon_i not in _vis:
+        return _vis[-1] if _vis else None
+    _pos = _vis.index(canon_i)
+    return _vis[_pos - 1] if _pos > 0 else None
+
+
+def _ui_last_visible(stage_no):
+    """Canonical index of the last VISIBLE real sub-step in display
+    order, or None when the stage has none visible (v4.15, Back button)."""
+    _vis = [r["canon"] for r in _ui_display_rows(stage_no)
+            if not r["custom"] and not r["hidden"]]
+    return _vis[-1] if _vis else None
 
 
 # --- Customization mutators: load, change one thing, save. ---
@@ -9462,7 +9522,7 @@ def stage_status():
     count as 0%."""
     _subs = substep_status()
     return [
-        (_ui_stage_label(1, "Brief"),
+        (_ui_stage_label(1, "Brief – Proposal"),
          T("Define objectives & scope", "ရည်ရွယ်ချက်နဲ့ scope သတ်မှတ်ခြင်း"),
          all(_d for _i, _e, _m, _d in _subs[_SUBSTEP_STAGE[1][0]:_SUBSTEP_STAGE[1][1]]),
          [_stage_item(_e, _m, "done" if _d else "todo")
@@ -9501,6 +9561,33 @@ def _mobile_stage_label(n):
              f"အဆင့် {n} / 3 · {_ui_stage_display(n, short=True)}")
 
 
+def _render_app_header():
+    """Dark green header bar (v4.15, owner mockup): 'ResearchFlow' + the
+    current project name on the left; 'Projects' (→ Dashboard, where the
+    project switcher lives) and 'Profile' buttons on the right. Colours
+    use the theme variables, so Light / Dark both work. On phones the
+    ☰ glyph shows before the name and the two buttons hide (they live in
+    the sidebar there); the real sidebar toggle is Streamlit's own
+    collapse control — there is no API to open the sidebar from code."""
+    _proj = current_project()
+    with st.container(key="rf_header"):
+        _c1, _c2, _c3 = st.columns([5, 1, 1])
+        with _c1:
+            st.markdown(
+                '<span class="rf-hdr-menu">☰</span>'
+                '<span class="rf-hdr-name">ResearchFlow</span> '
+                f'<span class="rf-hdr-proj">{html.escape(_proj)}</span>',
+                unsafe_allow_html=True)
+        with _c2:
+            if st.button(T("Projects", "Projects"), key="rf_hdr_projects", use_container_width=True):
+                st.session_state["page"] = "Dashboard"
+                st.rerun()
+        with _c3:
+            if st.button(T("Profile", "Profile"), key="rf_hdr_profile", use_container_width=True):
+                st.session_state["page"] = "Profile"
+                st.rerun()
+
+
 def _render_stage_bar(current_stage=None):
     """Clickable 3-box stage bar + real progress (v4.09, Phase 2, script §3(ခ)).
     Each box navigates to its stage — no locks: the last page used in that
@@ -9513,9 +9600,15 @@ def _render_stage_bar(current_stage=None):
     different count than the stages shown).
     `current_stage`: the open stage on a stage page; on the Dashboard the
     first stage that is not fully done (None when all 3 are done).
+    v4.15 (owner mockup): each card shows its number, stage name (bold)
+    and one-line subtitle; the CURRENT stage has a cream/gold fill, a
+    DONE stage a green border + ✓, a not-started stage white/grey. The
+    progress line reads "အဆင့် X / 10 ပြီးပြီ" on the left and "Y%" on
+    the right (the % is still done ÷ 10 — the mockup's sample "1/10 done
+    but 0%" is inconsistent and is NOT copied).
     Colours use the theme variables (--rfd-ink2 dark green, --rfd-warn gold,
     --rfd-soft grey), so Light / Dark both work. Labels stay short
-    (_STAGE_SHORT) so nothing clips at 390px — the box grows taller
+    (_STAGE_SHORT + one-line subtitle) so nothing clips at 390px — the box grows taller
     instead of cutting text."""
     _subs = substep_status()
     _done_n = sum(1 for _s in _subs if _s[3])
@@ -9528,7 +9621,8 @@ def _render_stage_bar(current_stage=None):
             None)
     # Base button shape first (same specificity as the state rules below,
     # so the state rules — written after — win).
-    _css = ['[class*="st-key-rf_stagebar_"] button { border-radius: 12px !important; min-height: 3.2rem; line-height: 1.35; white-space: normal; }']
+    _css = ['[class*="st-key-rf_stagebar_"] button { border-radius: 12px !important; min-height: 4.2rem; line-height: 1.4; white-space: normal; text-align: left; }',
+            '[class*="st-key-rf_stagebar_"] button p { text-align: left !important; }']
     _labels = {}
     for _n in (1, 2, 3):
         _stage_subs = _subs[_SUBSTEP_STAGE[_n][0]:_SUBSTEP_STAGE[_n][1]]
@@ -9540,16 +9634,16 @@ def _render_stage_bar(current_stage=None):
         # The counts above still come from substep_status() — the 10 real
         # sub-steps — so hiding/renaming/reordering never changes them.
         _nm = _ui_stage_display(_n, short=True)
-        _labels[_n] = (("✓ " if _state == "done" else "") + f"{_n} · {_nm}  \n"
-                       f"{_d_n}/{_t_n}" + (f" {T('done', 'ပြီးပြီ')}" if _state == "done" else ""))
+        _sub = T(_STAGE_SUB_EN[_n], _STAGE_SUB_MM[_n])
+        _labels[_n] = (("✓ " if _state == "done" else "") + f"{_n} · {_nm}  \n{_sub}")
         if _state == "done":
             _css.append(
-                f'[class*="st-key-rf_stagebar_{_n}"] button {{ background: var(--rfd-ink2) !important; border: 2px solid var(--rfd-ink2) !important; color: var(--rfd-on-ink) !important; }}'
-                f'[class*="st-key-rf_stagebar_{_n}"] button p {{ color: var(--rfd-on-ink) !important; }}'
-                f'[class*="st-key-rf_stagebar_{_n}"] button:hover {{ background: var(--rfd-ink2) !important; border-color: var(--rfd-ink2) !important; }}')
+                f'[class*="st-key-rf_stagebar_{_n}"] button {{ background: var(--rfd-card) !important; border: 2px solid var(--rfd-ink) !important; color: var(--rfd-text) !important; }}'
+                f'[class*="st-key-rf_stagebar_{_n}"] button p {{ color: var(--rfd-text) !important; }}'
+                f'[class*="st-key-rf_stagebar_{_n}"] button:hover {{ border-color: var(--rfd-ink) !important; }}')
         elif _state == "current":
             _css.append(
-                f'[class*="st-key-rf_stagebar_{_n}"] button {{ background: var(--rfd-card) !important; border: 2px solid var(--rfd-warn) !important; color: var(--rfd-text) !important; font-weight: 700 !important; }}'
+                f'[class*="st-key-rf_stagebar_{_n}"] button {{ background: var(--rfd-card) !important; background: color-mix(in srgb, var(--rfd-warn) 16%, var(--rfd-card)) !important; border: 2px solid var(--rfd-warn) !important; color: var(--rfd-text) !important; font-weight: 700 !important; }}'
                 f'[class*="st-key-rf_stagebar_{_n}"] button p {{ color: var(--rfd-text) !important; font-weight: 700 !important; }}'
                 f'[class*="st-key-rf_stagebar_{_n}"] button:hover {{ border-color: var(--rfd-warn) !important; }}')
         else:
@@ -9568,9 +9662,10 @@ def _render_stage_bar(current_stage=None):
                     st.session_state["page"] = _target
                     st.rerun()
     st.markdown(
-        '<div class="rf-stagebar-pct" style="text-align: right;">' + html.escape(
-            T(f"{_done_n} of {_total} sub-steps done · {_pct}%",
-              f"အဆင့်ငယ် {_total} ခုအနက် {_done_n} ခု ပြီးပြီ · {_pct}%")) + "</div>",
+        '<div class="rf-stagebar-pct"><span>' + html.escape(
+            T(f"{_done_n} of {_total} done",
+              f"အဆင့် {_done_n} / {_total} ပြီးပြီ")) + "</span>"
+        f'<span class="rf-pct-right">{_pct}%</span></div>',
         unsafe_allow_html=True,
     )
     # v4.12 (Phase 5): narrow-screen stage lines (script §4). The desktop
@@ -9589,9 +9684,18 @@ def _render_stage_bar(current_stage=None):
     _m_segs = "".join(f'<span class="rf-mseg {_st}"></span>' for _st in _m_states)
     st.markdown(f'<div class="rf-mobile-stagebar"><div class="rf-mseg-row">{_m_segs}</div></div>',
                 unsafe_allow_html=True)
-    if st.button(_mobile_stage_label(_m_cur), key="rf_mstage_toggle", use_container_width=True):
-        st.session_state["rf_mstage_open"] = not st.session_state.get("rf_mstage_open", False)
-        st.rerun()
+    # v4.15 (owner mobile mockup): the stage line reads "အဆင့် X / 3 ·
+    # <stage name>" with the % on the right, like the desktop progress line.
+    # The row lives in its own container so it stays hidden on desktop
+    # (the base rule hides every st-key-rf_mstage_* element there).
+    with st.container(key="rf_mstage_row"):
+        _mc1, _mc2 = st.columns([5, 1])
+        with _mc1:
+            if st.button(_mobile_stage_label(_m_cur), key="rf_mstage_toggle", use_container_width=True):
+                st.session_state["rf_mstage_open"] = not st.session_state.get("rf_mstage_open", False)
+                st.rerun()
+        with _mc2:
+            st.markdown(f'<div class="rf-mstage-pct">{_pct}%</div>', unsafe_allow_html=True)
     if st.session_state.get("rf_mstage_open"):
         for _n in (1, 2, 3):
             if st.button(_labels[_n], key=f"rf_mstage_{_n}", use_container_width=True):
@@ -9760,9 +9864,8 @@ def _s3_row_body(_i, _state, _row):
     _status = (T("✅ Done", "✅ ပြီးပြီ") if _done
                else (T("● In progress", "● လုပ်နေဆဲ") if _started
                      else T("○ Not started", "○ မစရသေးဘူး")))
-    st.markdown(f"**{_row['num']} · {T(_row['name_en'], _row['name_mm'])}**  {_status}")
-    st.caption(T(_S3_WHAT_EN[_i], _S3_WHAT_MM[_i]))
-    st.caption(T(_sum_en, _sum_mm))
+    _step_open_card(_row["num"], _i + 1, T(_row["name_en"], _row["name_mm"]), _status,
+                    _S3_WHAT_EN[_i], _S3_WHAT_MM[_i], _sum_en, _sum_mm)
     _warn = _s3_warning(_i)
     if _warn:
         _w_en, _w_mm, _w_target = _warn
@@ -9891,61 +9994,8 @@ def _render_s3_accordion():
 
 
 def _render_s3_nav_buttons():
-    """Sticky bottom buttons for Stage 3 (script §3(ဃ)). The main button
-    moves to the next sub-step — from a stage's last sub-step it goes to
-    the next stage's first; on 3.5 it reads 'Report ထုတ်မယ်' and goes to
-    the Reports page, where the export controls live. It saves nothing by
-    itself: each sub-step saves through its own controls (upload,
-    QC save, codebook save, analysis, report export), so navigating never
-    loses saved work and never writes an unconfirmed draft. 'Save only'
-    stays put and reports what is actually saved for this sub-step, from
-    real files. No locks anywhere: the buttons never block."""
-    _open = st.session_state.get("s3_open", 0)
-    if not isinstance(_open, int) or _open < 0 or _open > 4:
-        _open = 0
-    _state = _s3_substep_state()
-    _done, _started, _sum_en, _sum_mm = _state[_open]
-    _sec_en = _STAGE_SECTIONS[3][_open][0]
-    # v4.13: "next" is the next VISIBLE sub-step in display order — a
-    # hidden step is skipped by the button (its page stays reachable
-    # directly). Custom steps are notes, never a next destination.
-    _next = _ui_next_visible(3, _open)
-    _is_last = _next is None
-    _main_en = "Generate the report" if _is_last else "Save and go to next step →"
-    _main_mm = "Report ထုတ်မယ်" if _is_last else "သိမ်းပြီး နောက်တစ်ဆင့် →"
-    st.markdown(
-        "<style>"
-        '[class*="st-key-rf_s3_nav"] { position: sticky; bottom: 0; z-index: 999; '
-        'background: var(--rfd-card); padding: .6rem 0 .2rem; border-top: 1px solid var(--rfd-line); }'
-        '[class*="st-key-rf_s3_next"] button { background: var(--rfd-ink2) !important; '
-        'border: 2px solid var(--rfd-ink2) !important; color: var(--rfd-on-ink) !important; font-weight: 700 !important; }'
-        '[class*="st-key-rf_s3_next"] button p { color: var(--rfd-on-ink) !important; font-weight: 700 !important; }'
-        '[class*="st-key-rf_s3_next"] button:hover { background: var(--rfd-ink2) !important; }'
-        "</style>", unsafe_allow_html=True)
-    with st.container(key="rf_s3_nav"):
-        _c1, _c2 = st.columns([3, 1])
-        with _c1:
-            if st.button(T(_main_en, _main_mm), key="rf_s3_next", use_container_width=True, type="primary"):
-                if _is_last:
-                    if st.session_state.get("page") != "Reports":
-                        st.session_state["page"] = "Reports"
-                    else:
-                        _flash(T("Pick an analysis and report type above, then export — the files appear in the deliverables list.",
-                                 "အပေါ်မှာ analysis နဲ့ report type ရွေးပြီး export လုပ်ပါ — ဖိုင်တွေ deliverable စာရင်းမှာ ပေါ်မယ်။"), kind="info")
-                    st.rerun()
-                else:
-                    _s3_go_substep(_next)
-                    st.rerun()
-        with _c2:
-            if st.button(T("Save only", "သိမ်းရုံပဲ"), key="rf_s3_save_only", use_container_width=True):
-                if _done:
-                    _flash(T(f"Saved — {_sum_en}", f"သိမ်းပြီးသား — {_sum_mm}"))
-                elif _started:
-                    _flash(T(f"Saved so far — {_sum_en}", f"အခုထိ သိမ်းပြီးသား — {_sum_mm}"), kind="info")
-                else:
-                    _flash(T(f"Nothing saved in {_sec_en} yet — use the controls above to save your work.",
-                             f"{_sec_en} မှာ သိမ်းထားတာ မရှိသေးဘူး — အပေါ်က ခလုတ်တွေနဲ့ အလုပ်ကို သိမ်းပါ။"), kind="info")
-                st.rerun()
+    """Stage 3 bottom bar — see _render_stage_nav_buttons (v4.15)."""
+    _render_stage_nav_buttons(3)
 
 
 # --- Stage 2 accordion (v4.11, Phase 4 of the 3-stage redesign) ---
@@ -10197,10 +10247,9 @@ def _s2_row_body(_i, _state, _row):
     _status = (T("✅ Done", "✅ ပြီးပြီ") if _done
                else (T("● In progress", "● လုပ်နေဆဲ") if _started
                      else T("○ Not started", "○ မစရသေးဘူး")))
-    st.markdown(f"**{_row['num']} · {T(_row['name_en'], _row['name_mm'])}**  {_status}")
     _what_en, _what_mm = _s2_what(_i)
-    st.caption(T(_what_en, _what_mm))
-    st.caption(T(_sum_en, _sum_mm))
+    _step_open_card(_row["num"], _i + 1, T(_row["name_en"], _row["name_mm"]), _status,
+                    _what_en, _what_mm, _sum_en, _sum_mm)
     _warn = _s2_warning(_i)
     if _warn:
         _w_en, _w_mm, _w_page, _w_target = _warn
@@ -10331,47 +10380,317 @@ def _render_s2_accordion():
 
 
 def _render_s2_nav_buttons():
-    """Sticky bottom buttons for Stage 2 (script §3(ဃ)). The main button
-    moves to the next sub-step — from 2.3 it goes to 3.1, the next stage's
-    first sub-step. It saves nothing by itself: each sub-step saves
-    through its own controls (screener save, participant/session save,
-    DG save), so navigating never loses saved work and never writes an
-    unconfirmed draft. 'Save only' stays put and reports what is actually
-    saved for this sub-step, from real files. No locks anywhere: the
-    buttons never block."""
-    _open = st.session_state.get("s2_open", 0)
-    if not isinstance(_open, int) or _open < 0 or _open > 2:
+    """Stage 2 bottom bar — see _render_stage_nav_buttons (v4.15)."""
+    _render_stage_nav_buttons(2)
+
+
+def _step_open_card(_num_label, _step_no, _title, _status, _what_en, _what_mm, _sum_en, _sum_mm):
+    """Green-bordered open-step card header (v4.15, owner mockup): gold
+    number circle, title, status, one line 'what to do here', one-line
+    summary. The work area (the page below) and the way buttons follow
+    outside the card — Streamlit cannot wrap later page content in this
+    div, so the card is the step's header, as in Stage 2/3 already."""
+    st.markdown(
+        '<div class="rf-step-open">'
+        f'<span class="rf-step-num">{_step_no}</span> '
+        f'<span class="rf-step-open-title">{html.escape(_num_label)} · {html.escape(_title)}</span> {_status}<br>'
+        f'<span class="rf-step-open-sub">{html.escape(T(_what_en, _what_mm))}</span><br>'
+        f'<span class="rf-step-open-sub">{html.escape(T(_sum_en, _sum_mm))}</span>'
+        "</div>",
+        unsafe_allow_html=True)
+
+
+def _stage_nav_back(stage_no, canon_i):
+    """Where Back goes (v4.15, owner mockup): the previous visible
+    sub-step in this stage; from the first sub-step, the previous stage's
+    last visible sub-step; from 1.1, the Dashboard. Returns
+    ("dashboard",) or ("stage", n, i). Custom steps are notes, never a
+    Back destination."""
+    _prev = _ui_prev_visible(stage_no, canon_i)
+    if _prev is not None:
+        return ("stage", stage_no, _prev)
+    if stage_no == 1:
+        return ("dashboard",)
+    _last = _ui_last_visible(stage_no - 1)
+    return ("stage", stage_no - 1, _last if _last is not None else 0)
+
+
+# --- Stage 1 accordion (v4.15, owner mockup) ---
+# Same pattern as Stage 2 (v4.11) and Stage 3 (v4.10): one sub-step open
+# at a time, the rest one line each, yellow warning (never a lock) when a
+# requirement is unmet, and save-and-next / save-only buttons at the
+# bottom. The open row shows its title in a green-bordered card with a
+# gold number circle (owner mockup); the page below is the work area.
+# Page ids and saved data formats are unchanged.
+_S1_WHAT_EN = {
+    0: "Fill the client brief — or let AI fill it from pasted text.",
+    1: "Draft the proposal and quotation, and record the client's approval.",
+}
+_S1_WHAT_MM = {
+    0: "Client brief ဖြည့် — Brief စာသား ကူးထည့်ပြီး AI နဲ့ ဖြည့်ခိုင်းလို့ရတယ်။",
+    1: "Proposal နဲ့ Quotation ရေး၊ Client အတည်ပြုချက် မှတ်မယ်။",
+}
+
+
+def _s1_substep_state():
+    """[(done, started, summary EN, summary MM), ...] for 1.1–1.2.
+    Done rules are substep_status() (§6, unchanged). Summaries are one
+    line from real files only."""
+    _subs = substep_status()
+    _done = {s[0]: s[3] for s in _subs}
+    _brief = load_brief()
+    _design = load_design()
+    _bf_done, _bf_total, _bf_missing = brief_completeness(_brief)
+    _bf_pct = int(round(100 * _bf_done / _bf_total)) if _bf_total else 0
+    _prop_saved = (NOTES_DIR / "proposal.docx").exists()
+    _quote_saved = bool(_quotation_versions())
+    _plan_saved = bool(_design.get("approach") in DESIGN_APPROACHES and _design.get("methods"))
+    return [
+        (_done["1.1"], _done["1.1"],
+         f"Completeness: {_bf_done} of {_bf_total} required fields filled ({_bf_pct}%)",
+         f"ပြည့်စုံမှု: မဖြစ်မနေ ဖြည့်ရမယ့် {_bf_total} ခုမှာ {_bf_done} ခု ဖြည့်ပြီး ({_bf_pct}%)"),
+        (_done["1.2"], _prop_saved or _quote_saved or _plan_saved,
+         "Proposal saved" if _prop_saved else
+         ("Quotation saved" if _quote_saved else
+          ("Plan saved" if _plan_saved else "No proposal yet")),
+         "Proposal သိမ်းပြီးပြီ" if _prop_saved else
+         ("Quotation သိမ်းပြီးပြီ" if _quote_saved else
+          ("Plan သိမ်းပြီးပြီ" if _plan_saved else "Proposal မရှိသေးဘူး"))),
+    ]
+
+
+def _s1_warning(open_i):
+    """(warning EN, warning MM, target page) when the open sub-step's
+    requirement is unmet — warning only, never a lock. None when met.
+    1.2 points back at 1.1 when no Brief is saved."""
+    if open_i == 1 and not substep_status()[0][3]:
+        return ("Proposal needs the Brief first — go to 1.1.",
+                "Proposal လုပ်ဖို့ Brief အရင်လိုတယ် — 1.1 ကိုသွားပါ။",
+                "Client Brief")
+    return None
+
+
+def _s1_go_substep(i):
+    """Open sub-step i (0–1): its page. Stage 1 pages map 1:1, so no tab
+    or last-used-page logic is needed."""
+    _ids = [p for p, _a, _b in _STAGE_SECTIONS[1][i][2]]
+    st.session_state["s1_open"] = i
+    st.session_state["page"] = _ids[0]
+
+
+def _s1_open_index():
+    """Which Stage 1 sub-step is open. The two pages map 1:1 to the
+    sub-steps, so the page itself decides. Also records sec_last_1_<i>."""
+    _secs = _STAGE_SECTIONS[1]
+    _page = st.session_state.get("page")
+    _hits = [i for i, _sec in enumerate(_secs)
+             if any(p == _page for p, _a, _b in _sec[2])]
+    if len(_hits) == 1:
+        st.session_state["s1_open"] = _hits[0]
+    _open = st.session_state.get("s1_open", _hits[0] if _hits else 0)
+    if not isinstance(_open, int) or _open < 0 or _open > 1:
         _open = 0
-    _state = _s2_substep_state()
-    _done, _started, _sum_en, _sum_mm = _state[_open]
-    _sec_en = _STAGE_SECTIONS[2][_open][0]
-    # v4.13: "next" is the next VISIBLE sub-step in display order — a
-    # hidden step is skipped by the button (its page stays reachable
-    # directly). From the last visible step of Stage 2 it goes to the
-    # first visible step of Stage 3 (3.1 unless hidden).
-    _next = _ui_next_visible(2, _open)
-    _is_last = _next is None
+    if _page in [p for p, _a, _b in _secs[_open][2]]:
+        st.session_state[f"sec_last_1_{_open}"] = _page
+    return _open
+
+
+def _s1_row_body(_i, _state, _row):
+    """Expanded body of one real Stage 1 sub-step: the open-step card
+    (green border, gold number circle), a yellow warning when a
+    requirement is unmet. `_row` is the display row (its name may be a
+    rename override); the canonical index `_i` drives everything."""
+    _done, _started, _sum_en, _sum_mm = _state[_i]
+    _status = (T("✅ Done", "✅ ပြီးပြီ") if _done
+               else (T("● In progress", "● လုပ်နေဆဲ") if _started
+                     else T("○ Not started", "○ မစရသေးဘူး")))
+    _step_open_card(_row["num"], _i + 1, T(_row["name_en"], _row["name_mm"]), _status,
+                    _S1_WHAT_EN[_i], _S1_WHAT_MM[_i], _sum_en, _sum_mm)
+    _warn = _s1_warning(_i)
+    if _warn:
+        _w_en, _w_mm, _w_page = _warn
+        st.warning(T(_w_en, _w_mm))
+        if st.button(T(f"Go to {_w_page}", f"{_w_page} ကိုသွားမယ်"), key=f"s1_warn_go_{_i}"):
+            st.session_state["page"] = _w_page
+            st.rerun()
+
+
+def _s1_status_line(_i, _state):
+    _done, _started, _sum_en, _sum_mm = _state[_i]
+    _status = (T("✅ Done", "✅ ပြီးပြီ") if _done
+               else (T("● In progress", "● လုပ်နေဆဲ") if _started
+                     else T("○ Not started", "○ မစရသေးဘူး")))
+    return _status, _sum_en, _sum_mm
+
+
+def _render_s1_accordion():
+    """Stage 1's 2 sub-steps as an accordion: one open at a time, the rest
+    one line each (number · name · status · one-line summary). The open
+    sub-step shows its title in the green-bordered card, one line 'what
+    to do here', its work area (the page below), and a yellow warning
+    when a requirement is unmet. No locks: every row opens directly.
+    v4.13 (Phase 6): the rows come from _ui_display_rows() — the saved
+    order, rename overrides, and hidden steps of THIS project. View modes:
+    guided (default, one open at a time), all (every row expanded),
+    board (all rows as cards). A hidden step is hidden from the list
+    only — its pages stay reachable. Custom steps show their notes
+    editor; they never count toward progress."""
+    _state = _s1_substep_state()
+    _open = _s1_open_index()
+    _render_customize_bar(1)
+    _mode = _ui_view_mode()
+    _customizing = bool(st.session_state.get("rf_customize"))
+    _rows = [r for r in _ui_display_rows(1) if not r["hidden"] or _customizing]
+    _open_custom = st.session_state.get("s1_open_custom")
     st.markdown(
         "<style>"
-        '[class*="st-key-rf_s2_nav"] { position: sticky; bottom: 0; z-index: 999; '
-        'background: var(--rfd-card); padding: .6rem 0 .2rem; border-top: 1px solid var(--rfd-line); }'
-        '[class*="st-key-rf_s2_next"] button { background: var(--rfd-ink2) !important; '
-        'border: 2px solid var(--rfd-ink2) !important; color: var(--rfd-on-ink) !important; font-weight: 700 !important; }'
-        '[class*="st-key-rf_s2_next"] button p { color: var(--rfd-on-ink) !important; font-weight: 700 !important; }'
-        '[class*="st-key-rf_s2_next"] button:hover { background: var(--rfd-ink2) !important; }'
+        '[class*="st-key-s1_row_"] button { white-space: normal !important; text-align: left; min-height: 2.75rem; }'
+        '[class*="st-key-s1_board_"] button { white-space: normal !important; text-align: left; min-height: 3rem; }'
+        '[class*="st-key-uic_"] button { white-space: normal !important; }'
         "</style>", unsafe_allow_html=True)
-    with st.container(key="rf_s2_nav"):
-        _c1, _c2 = st.columns([3, 1])
-        with _c1:
-            if st.button(T("Save and go to next step →", "သိမ်းပြီး နောက်တစ်ဆင့် →"), key="rf_s2_next", use_container_width=True, type="primary"):
-                if _is_last:
-                    _first3 = _ui_next_visible(3, -1)
-                    _s3_go_substep(_first3 if _first3 is not None else 0)
+    if _mode == "board":
+        _cols = st.columns(2)
+        for _k, _row in enumerate(_rows):
+            with _cols[_k % 2]:
+                if _row["custom"]:
+                    _lbl = f"{T(_row['name_en'], _row['name_mm'])} · {T('✎ Your notes', '✎ ကိုယ့်မှတ်စု')}"
+                    if st.button(_lbl, key=f"s1_board_{_row['id']}", use_container_width=True,
+                                 type="primary" if _open_custom == _row["id"] else "secondary"):
+                        st.session_state["s1_open_custom"] = _row["id"]
+                        st.rerun()
                 else:
-                    _s2_go_substep(_next)
+                    _status, _sum_en, _sum_mm = _s1_status_line(_row["canon"], _state)
+                    _lbl = (f"{_row['num']} · {T(_row['name_en'], _row['name_mm'])} · {_status} · "
+                            f"{T(_sum_en, _sum_mm)}")
+                    if st.button(_lbl, key=f"s1_board_{_row['canon']}", use_container_width=True,
+                                 type="primary" if _row["canon"] == _open and not _open_custom else "secondary"):
+                        st.session_state.pop("s1_open_custom", None)
+                        _s1_go_substep(_row["canon"])
+                        st.rerun()
+        if _customizing:
+            # Board + Customize: the row list below the grid carries every
+            # row's controls (the grid itself stays clean cards).
+            _render_ui_custom_row_list(1, "uic_s1acc")
+        elif _open_custom:
+            _crow = next((r for r in _rows if r["custom"] and r["id"] == _open_custom), None)
+            if _crow is not None:
+                st.markdown(f"**{T(_crow['name_en'], _crow['name_mm'])}**")
+                _render_ui_custom_notes(_crow, "uic_s1acc")
+        st.divider()
+        return
+    for _row in _rows:
+        if _row["custom"]:
+            _is_open = _open_custom == _row["id"]
+            if _mode == "all" or _is_open:
+                st.markdown(f"**{T(_row['name_en'], _row['name_mm'])}**  {T('✎ Your notes', '✎ ကိုယ့်မှတ်စု')}")
+                if _customizing:
+                    _render_ui_row_controls(1, _row, "uic_s1acc")
+                _render_ui_custom_notes(_row, "uic_s1acc")
+            else:
+                _label = f"{T(_row['name_en'], _row['name_mm'])} · {T('✎ Your notes', '✎ ကိုယ့်မှတ်စု')}"
+                if st.button(_label, key=f"s1_row_{_row['id']}", use_container_width=True):
+                    st.session_state["s1_open_custom"] = _row["id"]
+                    st.rerun()
+                if _customizing:
+                    _render_ui_row_controls(1, _row, "uic_s1acc")
+            continue
+        _i = _row["canon"]
+        _status, _sum_en, _sum_mm = _s1_status_line(_i, _state)
+        _is_open = (_i == _open and not _open_custom)
+        if _mode == "all" or _is_open:
+            _s1_row_body(_i, _state, _row)
+            if _customizing:
+                _render_ui_row_controls(1, _row, "uic_s1acc")
+        else:
+            _label = f"{_row['num']} · {T(_row['name_en'], _row['name_mm'])} · {_status} · {T(_sum_en, _sum_mm)}"
+            if st.button(_label, key=f"s1_row_{_i}", use_container_width=True):
+                st.session_state.pop("s1_open_custom", None)
+                _s1_go_substep(_i)
                 st.rerun()
-        with _c2:
-            if st.button(T("Save only", "သိမ်းရုံပဲ"), key="rf_s2_save_only", use_container_width=True):
+            if _customizing:
+                _render_ui_row_controls(1, _row, "uic_s1acc")
+    st.divider()
+
+
+def _render_stage_nav_buttons(stage_no):
+    """Bottom bar shared by all three stages (v4.15, owner mockup):
+    breadcrumb ("<stage> · <current sub-step>"), Back ("← အနောက်"), big
+    dark-green save-and-next, small save-only. Sticky at the bottom.
+    Back goes to the previous visible sub-step; from a stage's first
+    sub-step it goes to the previous stage's last sub-step; from 1.1 it
+    goes to the Dashboard. Save-and-next goes to the next visible
+    sub-step; from a stage's last it goes to the next stage's first; on
+    3.5 it reads "Report ထုတ်မယ်" and goes to Reports.
+    It saves nothing by itself (same as v4.10/v4.11): each sub-step saves
+    through its own controls — the Brief through its form's "Save brief"
+    button, the screener / DG / transcripts / QC / codebook / analysis /
+    report through theirs. Navigating never loses SAVED work and never
+    writes an unconfirmed draft: form widgets only commit their values
+    on submit, so a nav button cannot save an in-progress form.
+    "Save only" reports what is actually saved for this sub-step, from
+    real files. No locks anywhere: the buttons never block."""
+    _n_steps = {1: 2, 2: 3, 3: 5}[stage_no]
+    _open = st.session_state.get(f"s{stage_no}_open", 0)
+    if not isinstance(_open, int) or _open < 0 or _open >= _n_steps:
+        _open = 0
+    if stage_no == 1:
+        _state = _s1_substep_state()
+    elif stage_no == 2:
+        _state = _s2_substep_state()
+    else:
+        _state = _s3_substep_state()
+    _done, _started, _sum_en, _sum_mm = _state[_open]
+    _sec_en = _STAGE_SECTIONS[stage_no][_open][0]
+    _next = _ui_next_visible(stage_no, _open)
+    _is_last = _next is None
+    if stage_no == 3 and _is_last:
+        _main_en, _main_mm = "Generate the report", "Report ထုတ်မယ်"
+    else:
+        _main_en, _main_mm = "Save and go to next step →", "သိမ်းပြီး နောက်တစ်ဆင့် →"
+    _rows = _ui_display_rows(stage_no)
+    _row = next((r for r in _rows if not r["custom"] and r["canon"] == _open), None)
+    _crumb_name = T(_row["name_en"], _row["name_mm"]) if _row else _sec_en
+    st.markdown(
+        "<style>"
+        '[class*="st-key-rf_s1_nav"], [class*="st-key-rf_s2_nav"], [class*="st-key-rf_s3_nav"] { position: sticky; bottom: 0; z-index: 999; '
+        'background: var(--rfd-card); padding: .6rem 0 .2rem; border-top: 1px solid var(--rfd-line); }'
+        '[class*="st-key-rf_s1_next"] button, [class*="st-key-rf_s2_next"] button, [class*="st-key-rf_s3_next"] button { background: var(--rfd-ink2) !important; '
+        'border: 2px solid var(--rfd-ink2) !important; color: var(--rfd-on-ink) !important; font-weight: 700 !important; }'
+        '[class*="st-key-rf_s1_next"] button p, [class*="st-key-rf_s2_next"] button p, [class*="st-key-rf_s3_next"] button p { color: var(--rfd-on-ink) !important; font-weight: 700 !important; }'
+        '[class*="st-key-rf_s1_next"] button:hover, [class*="st-key-rf_s2_next"] button:hover, [class*="st-key-rf_s3_next"] button:hover { background: var(--rfd-ink2) !important; }'
+        ".rf-nav-crumb { color: var(--rfd-text2); font-size: var(--rf-small); line-height: 1.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }"
+        "</style>", unsafe_allow_html=True)
+    with st.container(key=f"rf_s{stage_no}_nav"):
+        _b0, _b1, _b2, _b3 = st.columns([3, 1, 2, 1])
+        with _b0:
+            st.markdown(f'<div class="rf-nav-crumb">{html.escape(_ui_stage_display(stage_no, short=True))} · {html.escape(_crumb_name)}</div>', unsafe_allow_html=True)
+        with _b1:
+            if st.button(T("← Back", "← အနောက်"), key=f"rf_s{stage_no}_back", use_container_width=True):
+                _dest = _stage_nav_back(stage_no, _open)
+                if _dest[0] == "dashboard":
+                    st.session_state["page"] = "Dashboard"
+                else:
+                    {1: _s1_go_substep, 2: _s2_go_substep, 3: _s3_go_substep}[_dest[1]](_dest[2])
+                st.rerun()
+        with _b2:
+            if st.button(T(_main_en, _main_mm), key=f"rf_s{stage_no}_next", use_container_width=True, type="primary"):
+                if _is_last:
+                    if stage_no == 3:
+                        if st.session_state.get("page") != "Reports":
+                            st.session_state["page"] = "Reports"
+                        else:
+                            _flash(T("Pick an analysis and report type above, then export — the files appear in the deliverables list.",
+                                     "အပေါ်မှာ analysis နဲ့ report type ရွေးပြီး export လုပ်ပါ — ဖိုင်တွေ deliverable စာရင်းမှာ ပေါ်မယ်။"), kind="info")
+                    else:
+                        _nxt_stage = stage_no + 1
+                        _first = _ui_next_visible(_nxt_stage, -1)
+                        {1: _s1_go_substep, 2: _s2_go_substep, 3: _s3_go_substep}[_nxt_stage](
+                            _first if _first is not None else 0)
+                else:
+                    {1: _s1_go_substep, 2: _s2_go_substep, 3: _s3_go_substep}[stage_no](_next)
+                st.rerun()
+        with _b3:
+            if st.button(T("Save only", "သိမ်းရုံပဲ"), key=f"rf_s{stage_no}_save_only", use_container_width=True):
                 if _done:
                     _flash(T(f"Saved — {_sum_en}", f"သိမ်းပြီးသား — {_sum_mm}"))
                 elif _started:
@@ -10380,6 +10699,18 @@ def _render_s2_nav_buttons():
                     _flash(T(f"Nothing saved in {_sec_en} yet — use the controls above to save your work.",
                              f"{_sec_en} မှာ သိမ်းထားတာ မရှိသေးဘူး — အပေါ်က ခလုတ်တွေနဲ့ အလုပ်ကို သိမ်းပါ။"), kind="info")
                 st.rerun()
+    # v4.15 (owner mobile mockup): small note under the bottom bar, shown
+    # on phones only (CSS hides it on desktop).
+    st.markdown(
+        '<div class="rf-mobile-bottom-note">' + html.escape(
+            T("Complete the details before moving to the next step.",
+              "အချက်အလက် ပြည့်စုံမှ နောက်တစ်ဆင့်ကို သွားပါ။")) + "</div>",
+        unsafe_allow_html=True)
+
+
+def _render_s1_nav_buttons():
+    """Stage 1 bottom bar — see _render_stage_nav_buttons (v4.15)."""
+    _render_stage_nav_buttons(1)
 
 
 def recent_activity(limit=5):
@@ -10455,10 +10786,15 @@ _stage_no = PAGE_STAGE.get(page)
 if _stage_no:
     st.session_state[f"stage_last_{_stage_no}"] = page
     _stg = stage_status()[_stage_no - 1]
-    _sh_txt, _sh_cls = _stage_badge(_stg)
     # v4.13: the stage name follows the rename override (display only);
     # _ui_stage_display already returns the current language's text.
     _sh_nm = _ui_stage_display(_stage_no)
+    # v4.15 (owner mockup): dark green header bar on top, then the
+    # 3-card stage bar, then the stage heading + one-line subtitle.
+    # The old .rf-stage-line (Stage N/3 + badge + project name) is gone —
+    # the project name lives in the header now and the state lives in
+    # the cards.
+    _render_app_header()
     # Design copy: 3-step tracker (real status) + one quiet line; the page's own
     # title follows. The section / step radio rows are gone — the stage bar
     # above is the only stage navigation; the sidebar holds no stage entries
@@ -10468,10 +10804,9 @@ if _stage_no:
         # Current = the open stage; done / todo from the 10 sub-steps.
         _render_stage_bar(current_stage=_stage_no)
     st.markdown(
-        '<div class="rf-stage-line"><span>' + T("Stage", "အဆင့်") + f" {_stage_no} / 3</span><b>"
-        + html.escape(_sh_nm) + "</b>"
-        '<span class="rf-pill ' + _sh_cls + '">' + html.escape(_sh_txt.split(" ", 1)[-1]) + "</span>"
-        "<span>" + html.escape(current_project()) + "</span></div>",
+        '<div class="rf-stage-head"><div class="rf-stage-title">'
+        + T(f"Stage {_stage_no} · ", f"အဆင့် {_stage_no} · ") + html.escape(_sh_nm)
+        + '</div><div class="rf-stage-sub">' + html.escape(_stg[1]) + "</div></div>",
         unsafe_allow_html=True,
     )
     _secs = _STAGE_SECTIONS.get(_stage_no)
@@ -10773,11 +11108,9 @@ def batch_run_queue(queue, status_box=None, mode="fgd"):
 
 
 if _stage_no == 1:
-    # v4.13 (Phase 6): Stage 1 has no accordion — the customize bar
-    # renders here, with this stage's row list while Customize is on.
-    _render_customize_bar(1)
-    if st.session_state.get("rf_customize"):
-        _render_ui_custom_row_list(1, "uic_s1")
+    # v4.15 (owner mockup): Stage 1 is a 2-sub-step accordion (1.1 Client
+    # Brief, 1.2 Proposal) with the bottom bar, like Stages 2 and 3.
+    _render_s1_accordion()
 
 if _stage_no == 2:
     # v4.11 (Phase 4): Stage 2 is a 3-sub-step accordion (script §3(ဂ)).
@@ -10792,6 +11125,8 @@ if _stage_no == 3:
     _render_s3_accordion()
 
 if page == "Dashboard":
+    # v4.15 (owner mockup): dark green header bar on top of the Dashboard too.
+    _render_app_header()
     rf.render_banner(
         current_project(),
         T("From brief to evidence-backed report.",
@@ -14165,21 +14500,15 @@ elif page == "Prompt Library":
                 st.markdown(f"**Variant: {_vname}**")
                 st.code(_vtext, language="text")
 
-# v3.23: move on to the next stage from the bottom of any stage page.
-if _stage_no and _stage_no < 3:
-    st.divider()
-    _nx = _stage_no + 1
-    _nx_nm = _STAGE_NAME_EN[_nx]
-    if st.button(
-        T(f"Next: Stage {_nx} · {_nx_nm} →", f"နောက်တစ်ဆင့်: အဆင့် {_nx} · {_STAGE_MM.get(_nx_nm, _nx_nm)} →"),
-        key=f"next_stage_{_stage_no}",
-    ):
-        st.session_state["page"] = st.session_state.get(f"stage_last_{_nx}", _STAGE_HOME[_nx])
-        st.rerun()
-
+# v4.15: the v3.23 "Next: Stage" button is gone — the bottom bar's
+# save-and-next already moves to the next stage's first sub-step, and
+# the mockup has no second next button.
 # v4.11 (Phase 4): Stage 2 save-and-next / save-only buttons, sticky at
 # the bottom of every Stage 2 page (script §3(ဃ)). From 2.3 the main
 # button goes to 3.1, the next stage's first sub-step.
+if PAGE_STAGE.get(page) == 1:
+    _render_s1_nav_buttons()
+
 if PAGE_STAGE.get(page) == 2:
     _render_s2_nav_buttons()
 
