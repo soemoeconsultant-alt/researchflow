@@ -1333,7 +1333,7 @@ def shell_css(mode: str | None = None) -> str:
     mode = "dark" if str(mode or "").lower() == "dark" else "light"
     app_vars = ":root,.stApp{" + "".join(f"--rfd-{k}:{v};" for k, v in _SHELL_APP_VARS[mode].items()) + "}"
     return (_vars_css(mode) + app_vars + _CSS + _SHELL_CSS + _SHELL5_CSS
-            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", "") + globals().get("_SHELL7_CSS", ""))
+            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", "") + globals().get("_SHELL7_CSS", "") + globals().get("_SHELL8_CSS_A1", "") + globals().get("_SHELL8_CSS_A2", "") + globals().get("_SHELL8_CSS_B", ""))
 
 
 def shell_title(project: str, user: str = "", version: str = "", app_name: str = "ResearchFlow Master",
@@ -1876,3 +1876,527 @@ _SHELL7_CSS += """
 /* office7 · a long (renamed) sub-step name never makes the ribbon taller: two lines, then … */
 .st-key-rfo_rib button p{display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden!important}
 """
+
+
+# ============================ office8 · lane A2 ============================
+# Navigation hardening (N1) + look faults L1–L6. Look/helpers only: no data
+# function, no saved file, no AI call. Later defs override earlier ones.
+_SHELL8_CSS_A2 = """
+/* L1 · summary pane: the rows are never squeezed or half-covered — the button block gives way (and scrolls) instead */
+.st-key-rfo_side{max-height:max(15rem,calc(100vh - var(--rfo-chrome-h,14.1rem) - 5.8rem))!important}
+.st-key-rfo_side>[data-testid="stElementContainer"]{flex:0 0 auto!important;min-height:0!important;max-height:11.5rem!important;overflow-y:auto!important}
+.st-key-rfo_side>[data-testid="stLayoutWrapper"]{flex:0 1 auto!important;min-height:2.7rem!important;overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:thin}
+.st-key-rfo_side_btns{flex-direction:row!important;flex-wrap:wrap!important;align-items:center!important;padding:.3rem .8rem .35rem!important;gap:.25rem .4rem!important}
+.st-key-rfo_side_btns>*{flex:1 1 100%!important;width:100%!important;min-width:0!important}
+.st-key-rfo_side_btns>.st-key-rfo_prev,.st-key-rfo_side_btns>.st-key-rfo_back{flex:1 1 auto!important;width:auto!important}
+.st-key-rfo_side_btns>.st-key-rfo_prev button,.st-key-rfo_side_btns>.st-key-rfo_back button{width:auto!important;min-height:1.5rem!important}
+.st-key-rfo_side_btns>.st-key-rfo_prev{flex:0 0 auto!important}
+.st-key-rfo_side_btns>.st-key-rfo_back>div,.st-key-rfo_side_btns>.st-key-rfo_back{display:flex!important;justify-content:flex-end!important}
+.st-key-rfo_side_btns>.st-key-rfo_prev:only-of-type~.st-key-rfo_back{justify-content:flex-end!important}
+.st-key-rfo_side_btns button{min-height:1.9rem!important}
+.st-key-rfo_side_btns [data-testid="stHorizontalBlock"]{gap:.25rem!important}
+/* L2 · the last controls of the sheet and of the pane can always be scrolled clear of the two fixed bottom bars */
+§ [data-testid="stMainBlockContainer"],§ .block-container{padding-bottom:8rem!important}
+[data-testid="stMain"]{scroll-padding-bottom:5.5rem}
+/* L3 · the host's fixed "Manage app" button (bottom right): sheet tabs end before it and scroll inside the rest */
+.st-key-rfo_sheets{padding-right:.6rem!important;border-right:150px solid var(--rfo-chrome)!important;box-sizing:border-box!important;scrollbar-width:thin}
+.st-key-rfo_dash{padding-bottom:1.5rem!important}
+/* L6 · 1.2 sessions table: a little more room so all 11 headers show in full */
+.st-key-rfo_p12_0 [data-testid="stElementContainer"]:has(>[data-testid="stDataFrame"]),.st-key-rfo_p12_0 [data-testid="stElementContainer"]:has(>div>[data-testid="stDataFrame"]){margin-left:-.7rem!important;margin-right:-.7rem!important;width:calc(100% + 1.4rem)!important;max-width:none!important}
+/* N1 · session-restart note on the Dashboard */
+.st-key-rfo_resume_box{align-items:center!important;gap:.6rem!important;background:var(--rfo-gold-soft);border:1px solid var(--rfo-gold-line);border-radius:8px;padding:.45rem .8rem!important;flex-wrap:wrap!important}
+.st-key-rfo_resume_box [data-testid="stElementContainer"]{width:auto!important;flex:0 1 auto!important}
+.st-key-rfo_resume_box p{margin:0!important;font-size:.9rem}
+.st-key-rfo_resume_box button{min-height:1.9rem!important;padding:.1rem .7rem!important}
+""".replace("§", _M)
+
+# N1 · while a page change is loading, the old page's sheet tabs cannot be clicked either
+_VEIL8_EXTRA = """
+§ .st-key-rfo_sheets [data-stale="true"]{pointer-events:none!important}
+""".replace("§", _M)
+
+# L5 · pane buttons that change the page only at the END of their own run ("Save and go to next step", "Next: Stage N"):
+# the sheet body is covered for that run. It always comes back by itself: nav_seen() clears it at the end of the run,
+# the next run does not write it, and the animation ends it after 20 s even if neither happens.
+_VEIL8_HARD = """
+@keyframes rfo8hide{from{visibility:hidden}to{visibility:visible}}
+@keyframes rfo8lab{from{max-height:3rem;padding:.9rem 1.1rem;opacity:1}to{max-height:0;padding:0 1.1rem;opacity:0}}
+§ .st-key-rfo_canvas_b{animation:rfo8hide 20s steps(1,end) 1 both}
+§ .st-key-rfo_canvas::before{content:"%s";display:block;overflow:hidden;font-size:.95rem;color:var(--rfo-muted);animation:rfo8lab 20s steps(1,end) 1 both}
+""".replace("§", _M)
+
+_NAV_SIG = "_rfo_seen_sig"      # (page, s2_open, s3_open) of the last run that finished drawing
+_NAV_LAST = "_rfo_last_page"    # last valid page — a plain key, never a widget key
+_NAV_URL = "rfo"                # query parameter that names the open page (read only when a NEW session starts)
+_STYLE_ONLY = ('[data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"]>style:only-child)'
+               '{display:none!important}')
+
+
+def _nav_sig():
+    ss = st.session_state
+    return (ss.get("page"), ss.get("s2_open"), ss.get("s3_open"))
+
+
+def nav_flag_hard() -> None:
+    """on_click of a pane button whose own code changes the page at the end of
+    the run (the owner's function is untouched): cover the sheet now."""
+    nav_flag()
+    st.session_state["_rfo_nav_hard"] = True
+
+
+def nav_veil() -> None:
+    """office8: call once per run, first thing. Writes exactly one element.
+    The veil is raised when a navigation callback flagged it OR when the page
+    / open sub-step differs from the last run that finished drawing — so every
+    page change is covered, whichever button made it. Flags are consumed here,
+    once; an ordinary rerun writes an empty style, which clears the veil."""
+    ss = st.session_state
+    if "_rfo_resume" not in ss:                 # once per session: where the browser says we were
+        try:
+            ss["_rfo_resume"] = str(st.query_params.get(_NAV_URL, "") or "")
+        except Exception:
+            ss["_rfo_resume"] = ""
+    flagged = bool(ss.pop("_rfo_nav", False))
+    hard = bool(ss.pop("_rfo_nav_hard", False))
+    seen = ss.get(_NAV_SIG)
+    moved = seen is not None and tuple(seen) != _nav_sig()
+    label = L("Opening…", "ဖွင့်နေသည်…")
+    css = _STYLE_ONLY
+    if flagged or hard or moved:
+        css += (_VEIL_CSS % label) + _VEIL8_EXTRA
+    hard = hard and not moved
+    if hard:
+        css += _VEIL8_HARD % label
+    ph = st.empty()
+    ph.markdown("<style>" + css + "</style>", unsafe_allow_html=True)
+    ss["_rfo_veil_hard"] = hard
+    if hard:
+        try:
+            ss["_rfo_veil_ph"] = ph
+        except Exception:
+            pass
+
+
+def nav_last(default="Dashboard"):
+    """Page for a session_state without "page": the last valid page when one is known."""
+    return st.session_state.get(_NAV_LAST) or default
+
+
+def nav_guard(page, valid, default="Dashboard"):
+    """A page the app can draw: `page` when valid, else the last valid page, else default."""
+    if page in valid:
+        return page
+    last = st.session_state.get(_NAV_LAST)
+    return last if last in valid else default
+
+
+def nav_seen(valid=None, sub=None) -> None:
+    """Call once at the very end of a run that drew the page: remembers what
+    was drawn (veil rule), the last valid page, and — in the URL — the open
+    sub-step id (`sub`, e.g. "2.2") or else the page name; lifts the
+    pane-button veil when the page did not change after all."""
+    ss = st.session_state
+    ss[_NAV_SIG] = _nav_sig()
+    page = ss.get("page")
+    ok = bool(page) and (valid is None or page in valid)
+    if ok:
+        ss[_NAV_LAST] = page
+    if ss.pop("_rfo_veil_hard", False):
+        ph = ss.pop("_rfo_veil_ph", None)
+        if ph is not None:
+            try:
+                ph.markdown("<style>" + _STYLE_ONLY + "</style>", unsafe_allow_html=True)
+            except Exception:
+                pass
+    else:
+        ss.pop("_rfo_veil_ph", None)
+    if ok and page != "Dashboard":
+        ss["_rfo_resume"] = ""                  # the note is for a fresh session's Dashboard only
+    try:
+        qp = st.query_params
+        if ok and page != "Dashboard":
+            mark = str(sub) if sub in SUBSTEP_IDS else str(page)
+            if qp.get(_NAV_URL) != mark:
+                qp[_NAV_URL] = mark
+        elif _NAV_URL in qp and not ss.get("_rfo_resume"):
+            del qp[_NAV_URL]
+    except Exception:
+        pass
+
+
+def _resume_go(on_open, page) -> None:
+    st.session_state["_rfo_resume"] = ""
+    if on_open:
+        on_open(page)
+
+
+def nav_resume_note(valid, on_open, label=None, key: str = "rfo_resume") -> None:  # noqa: D401
+    """Dashboard only. A NEW session (page reloaded, connection lost, app
+    restarted) cannot keep the open page — code cannot prevent that. When the
+    address still names the page that was open, say so and offer one click
+    back. Nothing is opened automatically. The address holds a sub-step id
+    ("2.2") or a page name; on_open(value) and label(value) get that value."""
+    ss = st.session_state
+    page = ss.get("_rfo_resume")
+    if not page or page == "Dashboard" or ss.get("page") != "Dashboard" or not (page in SUBSTEP_IDS or page in valid):
+        return
+    name = str(label(page)) if label else str(page)
+    with st.container(key="rfo_resume_box", horizontal=True):
+        st.markdown(L("The session restarted (page reloaded or app restarted). You were on: **%s**",
+                      "Session အသစ် ပြန်စသွားတယ် (စာမျက်နှာ reload သို့မဟုတ် app restart)။ အရင်က ဖွင့်ထားတာ: **%s**") % name)
+        st.button(L("Reopen", "ပြန်ဖွင့်") + " " + name, key=key + "_go", type="primary", on_click=_resume_go, args=(on_open, page))
+        st.button(L("Stay here", "ဒီမှာပဲနေမယ်"), key=key + "_no", on_click=_resume_go, args=(None, page))
+
+
+def _click8(cb, args) -> None:
+    """Every sheet-tab / ribbon click: an older top-tab click that an
+    interrupted run never finished must not override this one (the flag is
+    dropped here, once), then the button's own callback runs."""
+    st.session_state.pop("_rf_clicked", None)
+    if cb:
+        cb(*tuple(args or ()))
+
+
+def _h8(*parts) -> str:
+    import hashlib
+    return hashlib.md5("|".join(repr(p) for p in parts).encode("utf-8")).hexdigest()[:6]
+
+
+def sheet_tabs(sheets, key: str = "rfo_sheets") -> None:
+    """office8: same bar. Each tab's key now carries its own label + target, so
+    the 3rd tab of one page and the 3rd tab of another are different buttons
+    (a click can never run another page's tab), and every click goes through
+    _click8."""
+    sheets = [s for s in (sheets or []) if s]
+    if not sheets:
+        return
+    with st.container(key="rfo_sheets", horizontal=True):
+        for i, s in enumerate(sheets):
+            label, on = s[0], bool(s[1])
+            cb = s[2] if len(s) > 2 else None
+            args = tuple(s[3]) if len(s) > 3 and s[3] is not None else ()
+            st.button(str(label), key=("rfo_sheeton_" if on else "rfo_sheet_") + str(i) + "_" + _h8(label, args),
+                      on_click=_click8 if cb else None, args=(cb, args) if cb else None)
+
+
+_shell_ribbon_pre8 = shell_ribbon
+
+
+def shell_ribbon(groups, key: str = "rfo_rib") -> None:
+    """office8: same ribbon (drawn by the definition above); every tool click
+    goes through _click8, and a tool whose target changes from page to page
+    ("Next step", "Continue") is a different button on each page."""
+    out = []
+    for g in groups or []:
+        tools = []
+        for t in (g.get("tools") or []):
+            if not t.get("on_click"):
+                continue
+            t2 = dict(t)
+            args = tuple(t.get("args") or ())
+            if t.get("go"):
+                t2["id"] = str(t["id"]) + "_" + _h8(args)
+            t2["on_click"], t2["args"] = _click8, (t["on_click"], args)
+            tools.append(t2)
+        out.append(dict(g, tools=tools))
+    _shell_ribbon_pre8(out, key)
+
+
+
+# ============================ office8 · lane B ============================
+# 3.3 Coding · "Personas" sheet: a READ-ONLY view of what is already saved —
+# the coded quotes (notes/coded_quotes.json) and the project's codebook
+# (codes + their persona dimension). Counting is plain Python. No AI call,
+# nothing is written, no file is read here: the app passes plain data in.
+#
+# Saved quote row (app.py _coded_quotes_clean): id, quote, speaker, source,
+# analysis_file, finding, section, codes[<=3 code ids], rating, note.
+# There is NO group/segment field and NO timestamp in that row today.
+_PV_SEGMENT_KEYS = ("group", "segment", "department")   # shown only if a saved row really carries one
+_PV_NO_DIM = ""                                          # dimension id of a code that has no (known) dimension
+
+
+def _pv_txt(v) -> str:
+    return re.sub(r"\s+", " ", str(v if v is not None else "")).strip()
+
+
+def _pv_rows(rows) -> list:
+    """Only well-formed saved rows that carry at least one code (a row with
+    only a rating or a note is not a coded quote)."""
+    out = []
+    for r in rows if isinstance(rows, (list, tuple)) else []:
+        if not isinstance(r, dict):
+            continue
+        codes = r.get("codes")
+        codes = [_pv_txt(c) for c in codes if _pv_txt(c)] if isinstance(codes, (list, tuple)) else []
+        codes = list(dict.fromkeys(codes))
+        if codes:
+            out.append(dict(r, codes=codes))
+    return out
+
+
+def persona_split_fields(rows) -> list:
+    """Pure. The split choices that really exist in the saved rows:
+    [(key, label_en, label_mm, is_segment)]. "source" (transcript) and
+    "speaker" are the two fields the Quotes sheet saves; a group/segment
+    key is listed only when at least one saved row has a value for it."""
+    rows = _pv_rows(rows)
+    out = []
+    if any(_pv_txt(r.get("source")) for r in rows):
+        out.append(("source", "Transcript", "Transcript", False))
+    if any(_pv_txt(r.get("speaker")) for r in rows):
+        out.append(("speaker", "Speaker (within a transcript)", "Speaker (transcript တစ်ခုအတွင်း)", False))
+    for k in _PV_SEGMENT_KEYS:
+        if any(_pv_txt(r.get(k)) for r in rows):
+            out.append((k, k.capitalize(), k.capitalize(), True))
+    if not out and rows:
+        out.append(("source", "Transcript", "Transcript", False))
+    return out
+
+
+def _pv_group_key(r, split):
+    src = _pv_txt(r.get("source"))
+    if split == "speaker":
+        # "Speaker 1" of one transcript is not "Speaker 1" of another: the key is transcript + speaker
+        return (src, _pv_txt(r.get("speaker")))
+    return (_pv_txt(r.get(split)),)
+
+
+def persona_counts(rows, codebook, split: str = "source") -> dict:
+    """Pure. Count saved coded quotes per split value -> dimension -> code.
+
+    rows:     the "quotes" list of notes/coded_quotes.json.
+    codebook: the project's codebook dict ({"dimensions": [...], "codes":
+              [{"id", "dimension", "name_en", "name_mm"}, ...]}).
+    Returns {"split", "n_quotes", "n_sources", "n_speakers", "n_not_coded",
+             "dimensions": [(dim id, name_en, name_mm)],          # codebook order, "" = no dimension (last)
+             "codes": {code id: (dim id, name_en, name_mm, known)},
+             "groups": [{"key", "n_quotes", "n_sources", "n_speakers",
+                         "matrix": [(dim id, code id, count)],    # codebook order
+                         "dim_quotes": {dim id: distinct quotes},
+                         "quotes": [row, ...]}]}                   # sorted by key
+    A quote with two codes counts once under each code; n_quotes is always
+    the number of distinct coded quotes (the base). Bad input -> all zero."""
+    cb = codebook if isinstance(codebook, dict) else {}
+    dims = [(str(d.get("id")), str(d.get("name_en") or d.get("id")), str(d.get("name_mm") or d.get("name_en") or d.get("id")))
+            for d in (cb.get("dimensions") if isinstance(cb.get("dimensions"), list) else [])
+            if isinstance(d, dict) and _pv_txt(d.get("id"))]
+    dim_ids = [d[0] for d in dims]
+    codes, order = {}, {}
+    for c in (cb.get("codes") if isinstance(cb.get("codes"), list) else []):
+        if not isinstance(c, dict) or not _pv_txt(c.get("id")):
+            continue
+        cid = _pv_txt(c.get("id"))
+        dim = _pv_txt(c.get("dimension"))
+        name = _pv_txt(c.get("name_en")) or cid
+        codes[cid] = (dim if dim in dim_ids else _PV_NO_DIM, name, _pv_txt(c.get("name_mm")) or name, True)
+        order.setdefault(cid, len(order))
+    all_rows = rows if isinstance(rows, (list, tuple)) else []
+    good = _pv_rows(all_rows)
+    for r in good:                       # a code id that is no longer in the codebook: shown by its id, no dimension
+        for cid in r["codes"]:
+            if cid not in codes:
+                codes[cid] = (_PV_NO_DIM, cid, cid, False)
+                order.setdefault(cid, len(order))
+    dim_rank = {d: i for i, d in enumerate(dim_ids)}
+    dim_rank[_PV_NO_DIM] = len(dim_ids)
+
+    def _base(rs):
+        srcs = {_pv_txt(r.get("source")) for r in rs}
+        spk = {(_pv_txt(r.get("source")), _pv_txt(r.get("speaker"))) for r in rs if _pv_txt(r.get("speaker"))}
+        return len(rs), len(srcs), len(spk)
+
+    buckets = {}
+    for r in good:
+        buckets.setdefault(_pv_group_key(r, split), []).append(r)
+    groups = []
+    for key in sorted(buckets, key=lambda k: tuple(_pv_natural(x) for x in k)):
+        rs = buckets[key]
+        n = {}
+        dq = {}
+        for r in rs:
+            for cid in r["codes"]:
+                n[cid] = n.get(cid, 0) + 1
+            for dim in {codes[cid][0] for cid in r["codes"]}:
+                dq[dim] = dq.get(dim, 0) + 1
+        matrix = sorted(((codes[cid][0], cid, k) for cid, k in n.items()),
+                        key=lambda m: (dim_rank.get(m[0], 99), order.get(m[1], 9999)))
+        nq, ns, nsp = _base(rs)
+        groups.append({"key": key, "n_quotes": nq, "n_sources": ns, "n_speakers": nsp,
+                       "matrix": matrix, "dim_quotes": dq, "quotes": rs})
+    nq, ns, nsp = _base(good)
+    used_dims = {codes[cid][0] for r in good for cid in r["codes"]}
+    out_dims = list(dims) + ([(_PV_NO_DIM, "No dimension", "Dimension မရှိ")] if _PV_NO_DIM in used_dims else [])
+    return {"split": split, "n_quotes": nq, "n_sources": ns, "n_speakers": nsp,
+            "n_not_coded": sum(1 for r in all_rows if isinstance(r, dict)) - len(good),
+            "dimensions": out_dims, "codes": codes, "groups": groups}
+
+
+def _pv_natural(s):
+    """Sort key: 'Speaker 10' after 'Speaker 2'."""
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p.lower()) for p in re.split(r"(\d+)", str(s)) if p != ""]
+
+
+def _pv_group_label(key, split, L=L) -> str:
+    if split == "speaker":
+        return (key[1] or L("(no speaker)", "(speaker မပါ)")) + " · " + (key[0] or L("(no transcript)", "(transcript မပါ)"))
+    return key[0] or (L("(no transcript)", "(transcript မပါ)") if split == "source" else L("(blank)", "(အလွတ်)"))
+
+
+def _pv_source(r, L=L) -> str:
+    """Where a quote comes from: transcript · speaker (· time, only when the saved row has one)."""
+    parts = [_pv_txt(r.get("source")) or L("(no transcript)", "(transcript မပါ)"),
+             _pv_txt(r.get("speaker")) or L("(no speaker)", "(speaker မပါ)")]
+    t = _pv_txt(r.get("time") or r.get("timestamp"))
+    if t:
+        parts.append(t)
+    return " · ".join(parts)
+
+
+def _pv_base_text(nq, ns, nsp, L=L) -> str:
+    return L(f"n = {nq} coded quote(s) · {ns} transcript(s) · {nsp} speaker(s)",
+             f"n = code တပ်ပြီး quote {nq} ခု · transcript {ns} ခု · speaker {nsp} ဦး")
+
+
+def _pv_table(head, body_rows, cls="") -> None:
+    st.markdown('<div class="rfo-grid-wrap"><table class="rfo-grid wrap rfo-pv ' + cls + '"><thead><tr>'
+                + "".join("<th" + (' class="num"' if num else "") + ">" + _esc(h) + "</th>" for h, num in head)
+                + "</tr></thead><tbody>" + "".join(body_rows) + "</tbody></table></div>", unsafe_allow_html=True)
+
+
+def render_persona_view(rows, codebook, L=L, key: str = "rfo_pv", corrupt: bool = False,
+                        codebook_corrupt: bool = False, quotes_tab: str | None = None) -> dict:
+    """The "Personas" sheet of 3.3 Coding. READ-ONLY: draws counts and the
+    quotes behind them from the data passed in; writes nothing, calls nothing.
+
+    rows / codebook: see persona_counts(). corrupt: the saved coding file
+    exists but could not be read. Returns the persona_counts() result."""
+    quotes_tab = quotes_tab or L("Quotes", "Quote များ")
+    st.subheader(L("Personas — what the coded quotes say, by group", "Persona များ — code တပ်ပြီး quote တွေက အုပ်စုအလိုက် ဘာပြောလဲ"))
+    st.caption(L("Read-only. Built only from the saved coded quotes (notes/coded_quotes.json) and this project's codebook. "
+                 "Counted in the app, not by AI. Nothing is saved or changed here.",
+                 "ကြည့်ရန်သာ။ သိမ်းပြီးသား code တပ် quote တွေ (notes/coded_quotes.json) နဲ့ ဒီ project ရဲ့ codebook ကနေပဲ တည်ဆောက်ထားတယ်။ "
+                 "AI မဟုတ်ဘဲ app က ရေတွက်တာ။ ဒီမှာ ဘာမှ မသိမ်း၊ မပြင်ဘူး။"))
+    if corrupt:
+        st.warning(L("The saved coding file could not be read, so no coded quotes can be shown. The file was not changed.",
+                     "သိမ်းထားတဲ့ coding ဖိုင်ကို ဖတ်မရလို့ code တပ် quote တွေ မပြနိုင်ဘူး။ ဖိုင်ကို မပြင်ထားဘူး။"))
+    if codebook_corrupt:
+        st.warning(L("The saved codebook could not be read — the default codebook is used for code names and dimensions.",
+                     "သိမ်းထားတဲ့ codebook ကို ဖတ်မရဘူး — code နာမည်နဲ့ dimension အတွက် default codebook ကို သုံးထားတယ်။"))
+    fields = persona_split_fields(rows)
+    if not fields:
+        st.info(L(f"No coded quotes saved yet. Open the “{quotes_tab}” sheet (bottom tabs), attach codes to quotes and press “Save codes” — they will be counted here.",
+                  f"Code တပ်ပြီး သိမ်းထားတဲ့ quote မရှိသေးဘူး။ အောက်ခြေက “{quotes_tab}” sheet ကိုဖွင့်၊ quote တွေကို code တပ်ပြီး “Code တွေ သိမ်းမယ်” နှိပ်ပါ — ဒီမှာ ရေတွက်ပြမယ်။"))
+        return persona_counts([], codebook)
+    has_segment = any(f[3] for f in fields)
+    if not has_segment:
+        st.markdown('<div class="rfo-pv-note">' + _esc(L(
+            "Split is by transcript and by speaker only — the saved data has no group/segment field yet "
+            "(no department, role level or persona segment). Nothing is guessed: a transcript is treated as one group only because it is one file.",
+            "Transcript အလိုက်နဲ့ speaker အလိုက်ပဲ ခွဲပြနိုင်တယ် — သိမ်းထားတဲ့ ဒေတာမှာ အုပ်စု/segment အကွက် မရှိသေးဘူး "
+            "(ဌာန၊ ရာထူးအဆင့်၊ persona segment မပါ)။ ဘာမှ မခန့်မှန်းထားဘူး: transcript တစ်ခုကို ဖိုင်တစ်ခုဖြစ်လို့သာ အုပ်စုတစ်ခုအဖြစ် ပြထားတာ။")) + "</div>",
+            unsafe_allow_html=True)
+    keys = [f[0] for f in fields]
+    labels = {f[0]: L(f[1], f[2]) for f in fields}
+    split = st.radio(L("Split by", "ဘာအလိုက် ခွဲမလဲ"), keys, format_func=lambda k: labels[k], horizontal=True, key=key + "_split")
+    res = persona_counts(rows, codebook, split if split in keys else keys[0])
+    split = res["split"]
+    codes = res["codes"]
+    dim_name = {d[0]: L(d[1], d[2]) for d in res["dimensions"]}
+    dim_name.setdefault(_PV_NO_DIM, L("No dimension", "Dimension မရှိ"))
+
+    def code_name(cid):
+        c = codes[cid]
+        return L(c[1], c[2]) + ("" if c[3] else " " + L("(not in the codebook)", "(codebook ထဲ မရှိတော့)"))
+
+    st.markdown('<div class="rfo-pv-base"><b>' + _esc(L("Base", "အခြေခံ")) + "</b> " + _esc(_pv_base_text(res["n_quotes"], res["n_sources"], res["n_speakers"], L))
+                + " — " + _esc(L("a quote with two codes is counted once under each code, so code counts can add up to more than n.",
+                                 "code နှစ်ခုတပ်ထားတဲ့ quote ကို code တစ်ခုစီအောက်မှာ တစ်ခါစီ ရေတယ်၊ ဒါကြောင့် code အရေအတွက် ပေါင်းလဒ်က n ထက် များနိုင်တယ်။"))
+                + ((" " + _esc(L(f"{res['n_not_coded']} saved row(s) have only a rating or a note and are not counted.",
+                                 f"သိမ်းထားတဲ့ {res['n_not_coded']} ကြောင်းမှာ rating သို့မဟုတ် မှတ်စုပဲ ရှိလို့ မရေတွက်ဘူး။"))) if res["n_not_coded"] else "")
+                + "</div>", unsafe_allow_html=True)
+    groups = res["groups"]
+
+    # --- side by side (only when it fits: 2–6 groups) ---
+    if 2 <= len(groups) <= 6:
+        box = _panel(key + "_x", L("Side by side", "ယှဉ်ကြည့်ရန်"),
+                     L("number of coded quotes per code; n under each name is that group's base",
+                       "code တစ်ခုစီအတွက် code တပ် quote အရေအတွက်; နာမည်အောက်က n က အဲဒီအုပ်စုရဲ့ အခြေခံ"))
+        with box:
+            cells = {}
+            for gi, g in enumerate(groups):
+                for dim, cid, k in g["matrix"]:
+                    cells.setdefault((dim, cid), {})[gi] = k
+            order = []
+            for g in groups:
+                for dim, cid, _k in g["matrix"]:
+                    if (dim, cid) not in order:
+                        order.append((dim, cid))
+            rank = {d[0]: i for i, d in enumerate(res["dimensions"])}
+            pos = {cid: i for i, cid in enumerate(codes)}
+            order.sort(key=lambda m: (rank.get(m[0], 99), pos.get(m[1], 9999)))
+            body, last = [], None
+            for dim, cid in order:
+                span = sum(1 for d, _c in order if d == dim)
+                tr = "<tr>"
+                if dim != last:
+                    tr += '<td class="dim" rowspan="%d">%s</td>' % (span, _esc(dim_name.get(dim, dim)))
+                    last = dim
+                tr += "<td>" + _esc(code_name(cid)) + "</td>"
+                for gi in range(len(groups)):
+                    k = cells[(dim, cid)].get(gi, 0)
+                    tr += '<td class="num' + ("" if k else " zero") + '">' + str(k) + "</td>"
+                body.append(tr + "</tr>")
+            head = [(L("Dimension", "Dimension"), False), (L("Code", "Code"), False)] + [
+                (_pv_group_label(g["key"], split, L) + "  (n=" + str(g["n_quotes"]) + ")", True) for g in groups]
+            _pv_table(head, body, "x")
+
+    # --- one panel per split value: matrix, then the quotes with their source ---
+    open_quotes = res["n_quotes"] <= 60
+    for gi, g in enumerate(groups):
+        box = _panel(key + "_g%d" % gi, _pv_group_label(g["key"], split, L), _pv_base_text(g["n_quotes"], g["n_sources"], g["n_speakers"], L))
+        with box:
+            body, last = [], None
+            for dim, cid, k in g["matrix"]:
+                span = sum(1 for d, _c, _k in g["matrix"] if d == dim)
+                tr = "<tr>"
+                if dim != last:
+                    tr += ('<td class="dim" rowspan="%d">%s<small>%s</small></td>'
+                           % (span, _esc(dim_name.get(dim, dim)),
+                              _esc(L(f"{g['dim_quotes'].get(dim, 0)} of {g['n_quotes']} quotes",
+                                     f"quote {g['n_quotes']} ခုအနက် {g['dim_quotes'].get(dim, 0)} ခု"))))
+                    last = dim
+                body.append(tr + "<td>" + _esc(code_name(cid)) + '</td><td class="num">' + str(k) + "</td></tr>")
+            _pv_table([(L("Dimension", "Dimension"), False), (L("Code", "Code"), False),
+                       (L(f"Coded quotes (n = {g['n_quotes']})", f"Code တပ် quote (n = {g['n_quotes']})"), True)], body, "m")
+            with st.expander(L(f"Quotes behind these counts ({g['n_quotes']})", f"ဒီအရေအတွက်တွေရဲ့ နောက်ကွယ်က quote များ ({g['n_quotes']})"),
+                             expanded=open_quotes):
+                qbody = []
+                for qi, r in enumerate(g["quotes"], 1):
+                    qbody.append('<tr><td class="rn">' + str(qi) + "</td><td>“" + _esc(_pv_txt(r.get("quote"))) + "”</td><td>"
+                                 + "<br>".join(_esc(code_name(cid)) for cid in r["codes"]) + "</td><td>" + _esc(_pv_source(r, L)) + "</td></tr>")
+                _pv_table([("#", False), (L("Quote", "Quote"), False), (L("Code", "Code"), False),
+                           (L("Source (transcript · speaker)", "ရင်းမြစ် (transcript · speaker)"), False)], qbody, "q")
+    return res
+
+
+_SHELL8_CSS_B = """
+/* office8 · lane B · Personas sheet (3.3) */
+.rfo-pv-note{border:1px solid var(--rfo-line);border-left:4px solid var(--rfo-gold,#d4af37);background:var(--rfo-band);color:var(--rfo-text);padding:.55rem .8rem;border-radius:6px;font-size:.9rem;margin:.1rem 0 .5rem}
+.rfo-pv-base{font-size:.86rem;color:var(--rfo-muted);margin:.1rem 0 .6rem}
+.rfo-pv-base b{color:var(--rfo-text)}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv th.num,§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv td.num{text-align:right!important;white-space:nowrap}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv td.num{font-weight:700;font-variant-numeric:tabular-nums}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv td.num.zero{font-weight:400;color:var(--rfo-muted)}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv td.dim{font-weight:700;background:var(--rfo-surface)!important;white-space:normal!important;min-width:9rem}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv td.dim small{display:block;font-weight:400;color:var(--rfo-muted);font-size:.78rem}
+/* side-by-side: up to 6 group columns must fit the sheet at 1280px — fixed layout, long file names wrap */
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv.x{table-layout:fixed}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv.x th{white-space:normal!important;overflow-wrap:anywhere;font-size:.78rem;padding:.45rem .5rem!important}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv.x th:nth-child(1){width:9.5rem}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv.x th:nth-child(2){width:11.5rem}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv.x td{overflow-wrap:anywhere}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv.x td.dim{min-width:0}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv.q td:nth-child(2){min-width:16rem}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.rfo-pv.q td:nth-child(4){white-space:nowrap}
+""".replace("§", _M)

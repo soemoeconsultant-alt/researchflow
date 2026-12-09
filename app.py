@@ -77,7 +77,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office7"
+APP_VERSION = "4.18-office8"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -807,6 +807,17 @@ def load_quotation():
         return data if isinstance(data, dict) else {"currency": "", "items": []}
     except Exception:
         return {"currency": "", "items": []}
+
+
+def _quotation_items_from_rows(rows):
+    """office8 (A1): the quotation grid's rows -> the items that get saved
+    (exactly the rule the page already used: a row counts when its cost
+    item OR its amount has text). An empty list means there is nothing to
+    save — the page then refuses the save, for the page button and for the
+    ribbon tool alike."""
+    return [{"item": _ed_str(row.get("Cost item")), "amount": _ed_str(row.get("Amount (manual)"))}
+            for row in (rows or [])
+            if _ed_str(row.get("Cost item")) or _ed_str(row.get("Amount (manual)"))]
 
 
 def save_quotation(data):
@@ -2129,24 +2140,108 @@ def _docs_service():
     return _DOCS_SERVICE or None
 
 
-def _drive_find_folder(name, parent_id):
+def _drive_find_folders(name, parent_id):
+    """office8 (A1): ALL non-trashed folders with this exact name directly
+    under this parent, sorted OLDEST first (createdTime, then id). When Drive
+    holds two folders with the same name (a double create), every caller
+    therefore lands on the same one — the first-created — every time.
+    Read-only: nothing in Drive is deleted, renamed or moved."""
     svc = _drive_service()
     q = (
         f"name = '{name}' and mimeType = 'application/vnd.google-apps.folder' "
         f"and '{parent_id}' in parents and trashed = false"
     )
-    res = svc.files().list(q=q, fields="files(id,name)", pageSize=5).execute()
-    files = res.get("files", [])
+    files, token = [], None
+    while True:
+        res = svc.files().list(q=q, fields="files(id,name,createdTime),nextPageToken",
+                               pageSize=100, pageToken=token).execute()
+        files += res.get("files", [])
+        token = res.get("nextPageToken")
+        if not token:
+            break
+    # no createdTime (should not happen) sorts last, so a dated folder wins
+    files.sort(key=lambda f: (str(f.get("createdTime") or "9999"), str(f.get("id") or "")))
+    return files
+
+
+def _drive_find_folder(name, parent_id):
+    """Id of <parent>/<name>, or None. office8 (A1): with duplicates, the oldest."""
+    files = _drive_find_folders(name, parent_id)
     return files[0]["id"] if files else None
 
 
+# office8 (A1): a resolved folder id is remembered for this long. Streamlit
+# re-runs app.py from the top on every click, so the module globals above
+# (_FOLDER_IDS) are EMPTY again in each run — before office8 every run (and
+# every one of the 4-6 lookups inside a run) searched Drive again, and a
+# folder created a moment earlier is not always in Drive's search results
+# yet. Short on purpose: a folder the user trashes in Drive is looked up
+# again after at most this many seconds.
+_DRIVE_FOLDER_TTL_S = 120
+
+
+def _drive_folder_state():
+    """office8 (A1): ONE lock + id cache for the whole server process. It
+    is kept on the `sys` module because app.py's own globals are rebuilt on
+    every Streamlit run; dict.setdefault is atomic, so two sessions starting
+    at the same moment still get the same lock."""
+    import sys as _sys
+    import threading as _threading
+    return _sys.__dict__.setdefault("_rfo_drive_folder_state",
+                                    {"lock": _threading.RLock(), "ids": {}})
+
+
 def _drive_ensure_folder(name, parent_id):
-    fid = _drive_find_folder(name, parent_id)
-    if fid:
-        return fid
-    svc = _drive_service()
-    meta = {"name": name, "mimeType": "application/vnd.google-apps.folder", "parents": [parent_id]}
-    return svc.files().create(body=meta, fields="id").execute()["id"]
+    """Folder id for <parent>/<name>, created only when Drive has none.
+    office8 (A1) — idempotent:
+      1. session cache, then process cache (both keyed by parent id + name);
+      2. under ONE process-wide lock: list Drive again, use the OLDEST match;
+      3. only when the list is empty: create, then list once more and keep
+         the oldest of (what Drive shows + the folder just created), so two
+         racing creators settle on the same folder.
+    Two separate server processes can still both create (no code here can
+    lock across processes); the oldest-first rule then makes every later
+    lookup use the first-created folder. Nothing is ever deleted or moved."""
+    key = f"{parent_id}/{name}"
+    now = time.time()
+    try:
+        _ss = st.session_state.setdefault("_drive_folder_ids", {})
+        hit = _ss.get(key)
+    except Exception:  # called from a worker thread: no session state there
+        _ss, hit = None, None
+    if hit and now - hit[1] < _DRIVE_FOLDER_TTL_S:
+        return hit[0]
+    state = _drive_folder_state()
+    with state["lock"]:
+        now = time.time()
+        hit = state["ids"].get(key)
+        if hit and now - hit[1] < _DRIVE_FOLDER_TTL_S:
+            fid = hit[0]
+        else:
+            files = _drive_find_folders(name, parent_id)  # re-list inside the lock
+            if files:
+                fid = files[0]["id"]
+            else:
+                svc = _drive_service()
+                meta = {"name": name, "mimeType": "application/vnd.google-apps.folder", "parents": [parent_id]}
+                made = svc.files().create(body=meta, fields="id,createdTime").execute()
+                fid = made["id"]
+                try:
+                    seen = _drive_find_folders(name, parent_id)
+                    if seen:
+                        if not any(f.get("id") == fid for f in seen):
+                            seen.append({"id": fid, "createdTime": made.get("createdTime")})
+                            seen.sort(key=lambda f: (str(f.get("createdTime") or "9999"), str(f.get("id") or "")))
+                        fid = seen[0]["id"]
+                except Exception:
+                    pass  # the folder exists; the check is only a bonus
+            state["ids"][key] = (fid, time.time())
+    if _ss is not None:
+        try:
+            _ss[key] = (fid, time.time())
+        except Exception:
+            pass
+    return fid
 
 
 def _drive_folder_id(folder_name):
@@ -8132,7 +8227,7 @@ PAGE_STAGE = {
 }
 
 if "page" not in st.session_state:
-    st.session_state["page"] = "Dashboard"
+    st.session_state["page"] = rfo.nav_last("Dashboard")  # office8-A2
 
 # v3.18 language switch. The value is kept in session_state["lang"] (a plain key,
 # not a widget key) so it survives the login screen and page changes.
@@ -9082,6 +9177,7 @@ if _pending_q:
             st.success(T(f"{_done} file(s) uploaded ✓", f"{_done} ဖိုင် တင်ပြီးပြီ ✓"))
         st.rerun()
 
+st.session_state["page"] = rfo.nav_guard(st.session_state["page"], set(_RF_ICONS))  # office8-A2
 page = st.session_state["page"]
 
 # Design copy: the top bar is drawn above (rf.render_topbar). The search text it
@@ -10082,7 +10178,8 @@ def _render_s3_nav_buttons():
     with st.container(key="rf_s3_nav"):
         _c1, _c2 = st.columns([3, 1])
         with _c1:
-            if st.button(T(_main_en, _main_mm), key="rf_s3_next", use_container_width=True, type="primary"):
+            if st.button(T(_main_en, _main_mm), key="rf_s3_next", use_container_width=True, type="primary",
+                         on_click=(None if (_is_last and st.session_state.get("page") == "Reports") else rfo.nav_flag_hard)):
                 if _is_last:
                     if st.session_state.get("page") != "Reports":
                         st.session_state["page"] = "Reports"
@@ -10529,7 +10626,7 @@ def _render_s2_nav_buttons():
     with st.container(key="rf_s2_nav"):
         _c1, _c2 = st.columns([3, 1])
         with _c1:
-            if st.button(T("Save and go to next step →", "သိမ်းပြီး နောက်တစ်ဆင့် →"), key="rf_s2_next", use_container_width=True, type="primary"):
+            if st.button(T("Save and go to next step →", "သိမ်းပြီး နောက်တစ်ဆင့် →"), key="rf_s2_next", use_container_width=True, type="primary", on_click=rfo.nav_flag_hard):
                 if _is_last:
                     _first3 = _ui_next_visible(3, -1)
                     _s3_go_substep(_first3 if _first3 is not None else 0)
@@ -10568,6 +10665,55 @@ def recent_activity(limit=5):
             "report": T("Report exported", "Report ထုတ်ပြီး"),
         }[kind]
         out.append((dt.strftime("%b %d, %Y %I:%M %p"), name, label, T("Completed", "ပြီးပြီ")))
+    return out
+
+
+# office8 (A1): the Office Dashboard "Files" table. recent_activity() above
+# (the main app's list) only looks at audio / transcripts / analysis /
+# reports, so a saved brief or quotation never appeared and the table said
+# "No files yet". This list adds the saved documents of the notes folder —
+# a fixed list of names, local folder only (no Drive call, nothing written,
+# file NAMES only, never their content). Internal state files (queues,
+# settings, QC state, responses) are deliberately not listed.
+_RFO_NOTE_FILES = (
+    ("brief.json", "Brief saved", "Brief သိမ်းပြီး"),
+    ("quotation_v*.json", "Quotation saved", "Quotation သိမ်းပြီး"),
+    ("proposal.docx", "Proposal saved", "Proposal သိမ်းပြီး"),
+    ("design.json", "Research design saved", "Research design သိမ်းပြီး"),
+    ("discussion_guide.txt", "Discussion guide saved", "Discussion guide သိမ်းပြီး"),
+    ("fieldwork.json", "Fieldwork records saved", "Fieldwork မှတ်တမ်း သိမ်းပြီး"),
+    ("codebook.json", "Codebook saved", "Codebook သိမ်းပြီး"),
+    ("coded_quotes.json", "Coded quotes saved", "Code တပ်ထားတာ သိမ်းပြီး"),
+)
+
+
+def _rfo_recent_files(limit=6):
+    """(time, file, activity, status) rows, newest first: recent_activity()'s
+    four folders PLUS the saved notes documents above. Same row shape and
+    time format as recent_activity(), so the table code is unchanged."""
+    rows = []
+    for folder, kind in ((AUDIO_DIR, "audio"), (OUTPUT_DIR, "transcript"),
+                         (ANALYSIS_DIR, "analysis"), (REPORTS_DIR, "report")):
+        for f in folder.glob("*"):
+            if not f.is_file() or f.name == "failed_files.txt":
+                continue
+            rows.append((f.stat().st_mtime, f.name, kind))
+    for pattern, _en, _mm in _RFO_NOTE_FILES:
+        for f in NOTES_DIR.glob(pattern):
+            if f.is_file() and not f.name.startswith(".") and "_conflict_" not in f.name:
+                rows.append((f.stat().st_mtime, f.name, (_en, _mm)))
+    rows.sort(key=lambda r: (r[0], r[1]), reverse=True)
+    labels = {
+        "audio": ("Audio file added", "Audio ဖိုင် ထည့်ပြီး"),
+        "transcript": ("Transcription completed", "Transcription ပြီးပြီ"),
+        "analysis": ("Analysis saved", "Analysis သိမ်းပြီး"),
+        "report": ("Report exported", "Report ထုတ်ပြီး"),
+    }
+    out = []
+    for mtime, name, kind in rows[:limit]:
+        dt = datetime.datetime.fromtimestamp(mtime, tz=ZoneInfo("Asia/Rangoon"))
+        _en, _mm = kind if isinstance(kind, tuple) else labels[kind]
+        out.append((dt.strftime("%b %d, %Y %I:%M %p"), name, T(_en, _mm), T("Completed", "ပြီးပြီ")))
     return out
 
 
@@ -10965,7 +11111,9 @@ def _rfo_go_way2(_i, _pid, _tab):
 
 
 # office6: sheet tabs that only switch a section inside the open page
-def _rfo_set_tab(_key, _val):
+def _rfo_set_tab(_key, _val, _page=None):
+    if _page:  # office8-A2: the tab says which page it belongs to
+        st.session_state["page"] = _page
     st.session_state[_key] = _val
 
 
@@ -11011,6 +11159,22 @@ _RFO_FW_TABS = [("Collect data", "ဒေတာကောက်ယူရန်"), 
                 ("Sessions & audio", "Session နဲ့ အသံ"), ("Progress", "တိုးတက်မှု")]
 _RFO_DC_TABS = [("Quality checks", "အရည်အသွေးစစ်ဆေးရန်"), ("Review & correct", "ပြန်စစ်ပြီး ပြင်ရန်"),
                 ("Audit trail", "ပြင်ဆင်မှုမှတ်တမ်း"), ("Survey data", "Survey ဒေတာ")]
+
+
+# office8-A2 (L4): the sheet tabs of a Stage 2 sub-step are a FIXED set — the ways the sub-step offers for this
+# project type first, then the sub-step's own other sections (so nothing of it is unreachable). A section that
+# belongs to another sub-step (Screener = 2.1, Participants = 2.2) is no longer added just because it is on the open page.
+def _rfo_s2_sheet_defs(_i, _ways):
+    _own = {0: [("Research Design", 0)],
+            1: [("Fieldworks", 1), ("Fieldworks", 2)],
+            2: [("Research Design", 1), ("Fieldworks", 0), ("Fieldworks", 2), ("Fieldworks", 3)]}
+    _out = [(_p, _t, _e, _m) for _p, _t, _e, _m in _ways]
+    _seen = {(_p, _t) for _p, _t, _e, _m in _out}
+    for _p, _t in _own.get(_i, []):
+        if (_p, _t) not in _seen:
+            _en, _mm = (_RFO_RD_TABS if _p == "Research Design" else _RFO_FW_TABS)[_t]
+            _out.append((_p, _t, _en, _mm))
+    return _out
 
 
 _RFO_ICON = {
@@ -11127,19 +11291,19 @@ if _stage_no:
         elif page == "Data Cleansing" and _rfo_cur_i == 1:
             # office6: 3.2's four sections (the page's hidden "Section" radio, same key) as sheet tabs
             _rfo_ct = st.session_state.get("dc_tab_request", st.session_state.get("dc_tab_radio", 0))
-            _rfo_sheets = [(T(_en, _mm), _rfo_ct == _ti, _rfo_set_tab, ("dc_tab_request", _ti))
+            _rfo_sheets = [(T(_en, _mm), _rfo_ct == _ti, _rfo_set_tab, ("dc_tab_request", _ti, page))
                            for _ti, (_en, _mm) in enumerate(_RFO_DC_TABS)]
         elif page == "Data Cleansing" and _rfo_cur_i == 2:
             # office7: 3.3's two sheets (clone: Codebook / Quotes)
-            _rfo_ct = 1 if st.session_state.get("rfo_s33_tab") == 1 else 0
-            _rfo_sheets = [(T(_en, _mm), _rfo_ct == _ti, _rfo_set_tab, ("rfo_s33_tab", _ti))
-                           for _ti, (_en, _mm) in enumerate([("Codebook", "Codebook"), ("Quotes", "Quote များ")])]
+            _rfo_ct = st.session_state.get("rfo_s33_tab") if st.session_state.get("rfo_s33_tab") in (1, 2) else 0  # office8-B
+            _rfo_sheets = [(T(_en, _mm), _rfo_ct == _ti, _rfo_set_tab, ("rfo_s33_tab", _ti, page))
+                           for _ti, (_en, _mm) in enumerate([("Codebook", "Codebook"), ("Quotes", "Quote များ"), ("Personas", "Persona များ")])]
     elif _stage_no == 2:
         # office6: the sheet tabs are the only section control now (the page's "Section" radio is hidden):
         # first the ways this sub-step offers, then the open page's other sections, so nothing is unreachable.
         _rfo_ways = _s2_ways(_rfo_cur_i)
         _rfo_seen = set()
-        for _pid, _tab, _wlen, _wlmm in _rfo_ways:
+        for _pid, _tab, _wlen, _wlmm in _rfo_s2_sheet_defs(_rfo_cur_i, _rfo_ways):  # office8-A2
             if _pid == "Research Design":
                 _rfo_ct = st.session_state.get("rd_tab_request", st.session_state.get("rd_tab_radio", 0))
             else:
@@ -11147,7 +11311,7 @@ if _stage_no:
             _rfo_seen.add((_pid, _tab))
             _rfo_sheets.append((T(_wlen, _wlmm), page == _pid and _rfo_ct == _tab, _rfo_go_way2,
                                 (_rfo_cur_i, _pid, _tab)))
-        if page in ("Research Design", "Fieldworks"):
+        if False and page in ("Research Design", "Fieldworks"):  # office8-A2: no tab of another sub-step
             _rfo_rk = "rd_tab" if page == "Research Design" else "fw_tab"
             _rfo_ct = st.session_state.get(_rfo_rk + "_request", st.session_state.get(_rfo_rk + "_radio", 0))
             for _ti, (_en, _mm) in enumerate(_RFO_RD_TABS if page == "Research Design" else _RFO_FW_TABS):
@@ -11156,7 +11320,7 @@ if _stage_no:
     elif page == "Proposal & Quotation":
         # office6: 1.2's four sections were st.tabs inside the page; now sheet tabs
         _rfo_ct = st.session_state.get("rfo_p12_tab", 0)
-        _rfo_sheets = [(T(_en, _mm), _rfo_ct == _ti, _rfo_set_tab, ("rfo_p12_tab", _ti))
+        _rfo_sheets = [(T(_en, _mm), _rfo_ct == _ti, _rfo_set_tab, ("rfo_p12_tab", _ti, page))
                        for _ti, (_en, _mm) in enumerate(_RFO_P12_TABS)]
     _rfo_summary = [(T("Status", "အခြေအနေ"), _rfo_st[0])]
     if _rfo_sum_en:
@@ -11240,6 +11404,9 @@ if page == "Dashboard":
         _rfo_coded = coded_quote_counts()  # office7: [] until the researcher saves codes
     except Exception:
         _rfo_coded = []
+    rfo.nav_resume_note(  # office8-A2
+        set(_RF_ICONS), lambda _v: _rfo_open_substep(_v) if _v in _rfo_by_sid else _rfo_goto(_v),
+        lambda _v: (f"{_v} " + _rfo_nm(_v)) if _v in _rfo_by_sid else page_label(_v))
     rfo.render_dashboard(
         current_project(), _rfo_subs,
         kpis=[
@@ -11250,7 +11417,7 @@ if page == "Dashboard":
         ],
         code_rows=(_rfo_coded or [(_t, sum(_c.values())) for _t, _c in _rfo_themes.items()]),
         file_rows=[{"time": _a[0], "file": _a[1], "what": _a[2], "status": (_a[3], "done")}
-                   for _a in recent_activity(limit=6)],
+                   for _a in _rfo_recent_files(limit=6)],  # office8 (A1): + saved notes documents
         file_columns=[("file", T("File", "ဖိုင်")), ("what", T("Activity", "လုပ်ဆောင်ချက်")),
                       ("time", T("When", "အချိန်")), ("status", T("Status", "အခြေအနေ"))],
         file_status_col="status",
@@ -11339,18 +11506,17 @@ if page == "Dashboard":
                 st.rerun()
 
     with st.expander(T("How it works", "ဘယ်လိုအလုပ်လုပ်လဲ။")):
-        st.markdown(T(
-            "**1 · Client Brief** — capture the request → prepare proposal and quotation → record approval  \n"
-            "**2 · Research Design** — build and save the Screener → draft and review the Discussion Guide  \n"
-            "**3 · Fieldwork** — brief the team and collect interviews, surveys and field notes  \n"
-            "**4 · Data Cleansing** — upload, transcribe, merge and quality-check the data  \n"
-            "**5 · Analysis & Reports** — analyze findings → prepare client reports and presentations",
-            "**၁ · Client Brief** — လိုအပ်ချက်မှတ်တမ်းတင် → Proposal/Quotation ပြင်ဆင် → အတည်ပြုချက်မှတ်  \n"
-            "**၂ · Research Design** — Screener ရေးပြီးသိမ်း → Discussion Guide ရေးပြီးစစ်  \n"
-            "**၃ · Fieldwork** — အဖွဲ့ကိုရှင်းပြပြီး interview, survey နဲ့ field note စု  \n"
-            "**၄ · Data Cleansing** — upload, transcript, merge နဲ့ data quality စစ်  \n"
-            "**၅ · Analysis & Reports** — ရလဒ်ခွဲခြမ်း → client report နဲ့ presentation ပြင်ဆင်",
-        ))
+        # v4.16: the 3-stage flow with the 10 sub-steps — the old 5-stage
+        # list is gone. Step names come from substep_status(), the same
+        # source as the stage bar and the accordions, so both languages
+        # always match the UI.
+        _hiw_subs = substep_status()
+        _hiw_lines = []
+        for _n in (1, 2, 3):
+            _lo, _hi = _SUBSTEP_STAGE[_n]
+            _names = " → ".join(f"{_i} {T(_e, _m)}" for _i, _e, _m, _d in _hiw_subs[_lo:_hi])
+            _hiw_lines.append(f"**{_n} · {_ui_stage_display(_n)}** — {_names}")
+        st.markdown("  \n".join(_hiw_lines))
 
     with st.expander(T("Activity & tools", "လုပ်ဆောင်ချက် & tools။"), key="home_tools_box"):
         _activity_tab, _backup_tab, _system_tab = st.tabs([
@@ -11724,8 +11890,8 @@ elif page == "Proposal & Quotation":
                                  "Moderator": _ed_str(_r.get("moderator")), "Moderator seat": _ed_str(_r.get("moderator_seat")),
                                  "Venue": _ed_str(_r.get("venue"))})
         _fw_edited = st.data_editor(pd.DataFrame(_fw_rows, columns=_fw_cols), num_rows="dynamic", use_container_width=True, key="fw_editor", column_config={
-            **rfo.fit_columns({"Session": 84, "Group": 80, "Date": 80, "Time": 62, "Seats": 66, "Recruited": 90,
-                               "Confirmed": 98, "Moderator": 94, "Moderator seat": 90, "Venue": 68},
+            **rfo.fit_columns({"Session": 84, "Group": 74, "Date": 82, "Time": 62, "Seats": 66, "Recruited": 92,
+                               "Confirmed": 104, "Moderator": 102, "Moderator seat": 100, "Venue": 68},
                               labels={"Moderator seat": T("Mod. seat", "Mod. seat")}),
             "Method": st.column_config.SelectboxColumn(T("Method", "Method"), options=["", "IDI", "FGD", "Survey"], width=80),
         })
@@ -11790,12 +11956,15 @@ elif page == "Proposal & Quotation":
                                   for row in _quote_items if isinstance(row, dict)], columns=["Cost item", "Amount (manual)"])
         _quote_edited = st.data_editor(_quote_df, num_rows="dynamic", use_container_width=True, key="quote_items_editor")
         if st.button(T("Save quotation", "Quotation သိမ်းမယ်"), key="quote_save", type="primary") or rfo.act_take("quote_save"):
-            _items = [{"item": _ed_str(row.get("Cost item")), "amount": _ed_str(row.get("Amount (manual)"))}
-                      for row in _quote_edited.to_dict("records")
-                      if _ed_str(row.get("Cost item")) or _ed_str(row.get("Amount (manual)"))]
-            _saved_quote = save_quotation({"currency": _quote_currency.strip(), "items": _items})
-            _flash(T(f"Quotation saved as {_saved_quote.name}.", f"Quotation ကို {_saved_quote.name} အဖြစ် သိမ်းပြီးပြီ။"))
-            st.rerun()
+            _items = _quotation_items_from_rows(_quote_edited.to_dict("records"))
+            if not _items:
+                # office8 (A1): never write an empty quotation_vNN.json (no rerun, so this stays visible)
+                st.warning(T("Nothing to save yet — add at least one cost line.",
+                             "သိမ်းစရာ မရှိသေးဘူး — ကုန်ကျစရိတ် အနည်းဆုံး တစ်ကြောင်း ထည့်ပါ။"))
+            else:
+                _saved_quote = save_quotation({"currency": _quote_currency.strip(), "items": _items})
+                _flash(T(f"Quotation saved as {_saved_quote.name}.", f"Quotation ကို {_saved_quote.name} အဖြစ် သိမ်းပြီးပြီ။"))
+                st.rerun()
 
     with _approval_tab:
         st.subheader(T("Client approval", "Client အတည်ပြုချက်"))
@@ -11827,17 +11996,25 @@ elif page == "Proposal & Quotation":
 elif page == "Research Design":
     # Stage 2: build and review the Screener first, then the Discussion Guide.
     # Method, sampling and fieldwork plan are agreed in Stage 1.
-    st.title(T("Research Design", "သုတေသန ဒီဇိုင်း"))
+    # v4.16: the old 5-stage name is gone — the heading follows the open
+    # sub-step (2.1 Screener / 2.3 Discussion Guide). The radio value is
+    # already in session state at this point (widget state applies before
+    # the script runs); rd_tab_request covers the navigation run, when the
+    # radio below has not popped it yet. Page id unchanged.
+    _rd_open = st.session_state.get("rd_tab_request", st.session_state.get("rd_tab_radio", 0))
+    _rd_is_dg = (_rd_open == 1)
+    _rd_step = "Discussion Guide" if _rd_is_dg else "Screener"
+    st.title(T(_rd_step, _rd_step))
     _brief = load_brief()
     _design = load_design()
     _has_brief = bool(_brief)
-    # v3.46: workflow gate (display only) — Research Design has not started
+    # v3.46: workflow gate (display only) — Stage 2 has not started
     # until the client approval recorded on the Brief is "Approved".
     # Nothing is blocked or locked; this only says the state plainly.
     if _brief.get("approval") != "Approved":
         st.warning(
-            T("Client approval is pending — Research Design has not started yet. Record the client approval in Proposal & Quotation first.",
-              "Client အတည်ပြုချက် မရသေးဘူး — Research Design မစရသေးဘူး။ အရင် Proposal & Quotation အဆင့်မှာ client အတည်ပြုချက် မှတ်ပါ။")
+            T(f"Client approval is pending — the {_rd_step} has not started yet. Record the client approval in Proposal & Quotation first.",
+              f"Client အတည်ပြုချက် မရသေးဘူး — {_rd_step} မစရသေးဘူး။ အရင် Proposal & Quotation အဆင့်မှာ client အတည်ပြုချက် မှတ်ပါ။")
         )
     else:
         st.caption(T("Client approval recorded — Approved.", "Client အတည်ပြုချက် မှတ်ပြီးပြီ — Approved။"))
@@ -13241,7 +13418,7 @@ elif page == "Data Cleansing":
     if st.session_state.get("s3_open") == 2:
         # 3.3 Coding: Codebook only — the other sections belong to 3.2.
         # office7: + the "Quotes" sheet (bottom sheet tab, rfo_s33_tab) = section 5
-        _dc_tab = 5 if st.session_state.get("rfo_s33_tab") == 1 else 4
+        _dc_tab = {1: 5, 2: 6}.get(st.session_state.get("rfo_s33_tab"), 4)  # office8-B: 6 = Personas (read-only)
     else:
         _dc_req = st.session_state.pop("dc_tab_request", None)
         if isinstance(_dc_req, int) and 0 <= _dc_req < 4:
@@ -13610,6 +13787,13 @@ elif page == "Data Cleansing":
                      "သိမ်းထားတဲ့ analysis ဖိုင်တွေ (3.4) ထဲက quote တစ်ခု တစ်ကြောင်း။ Code ၃ ခုအထိ၊ rating နဲ့ မှတ်စု ရွေးပြီး Code သိမ်းပါ။ "
                      "Transcript နဲ့ analysis ဖိုင်တွေကို ဘယ်တော့မှ မပြင်ဘူး; code တွေကို ဒီ project ရဲ့ notes/coded_quotes.json မှာ သိမ်းတယ်။"))
         _render_coded_quotes_editor(rfo.findings_to_rows(_ins_qual_findings()))
+
+    elif _dc_tab == 6:
+        # office8-B: Personas sheet of 3.3 — READ-ONLY. Uses only the two existing loaders; nothing is written.
+        _pv_data, _pv_bad = load_coded_quotes()
+        _pv_cb, _pv_cb_bad = load_codebook()
+        rfo.render_persona_view(_pv_data.get("quotes", []), _pv_cb, L=T, corrupt=_pv_bad,
+                                codebook_corrupt=_pv_cb_bad, quotes_tab=T("Quotes", "Quote များ"))
 
 elif page == "Market Analysis":
     st.title(T("Market Analysis", "ဈေးကွက် ခွဲခြမ်းစိတ်ဖြာမှု"))
@@ -14659,7 +14843,7 @@ with _rfo_btn_box:
         _nx_nm = _STAGE_NAME_EN[_nx]
         if st.button(
             T(f"Next: Stage {_nx} · {_nx_nm} →", f"နောက်တစ်ဆင့်: အဆင့် {_nx} · {_STAGE_MM.get(_nx_nm, _nx_nm)} →"),
-            key=f"next_stage_{_stage_no}",
+            key=f"next_stage_{_stage_no}", on_click=rfo.nav_flag_hard,
         ):
             st.session_state["page"] = st.session_state.get(f"stage_last_{_nx}", _STAGE_HOME[_nx])
             st.rerun()
@@ -14675,4 +14859,5 @@ with _rfo_btn_box:
 rfo.act_end()  # office7: say so when a ribbon action could not run
 if page != "Dashboard":
     rfo.status_bar(_rfo_status_left + " · " + _rfo_n_txt, f"{_storage_label} · v{APP_VERSION}")
+rfo.nav_seen(set(_RF_ICONS), _rfo_cur_sid if _stage_no else None)  # office8-A2
 # office-ui end
