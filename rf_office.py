@@ -946,6 +946,11 @@ _SHELL_CSS = """
 [data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="stSidebarCollapseButton"],[data-testid="collapsedControl"]{display:none!important}
 .stApp,.stApp [data-testid="stAppViewContainer"],.stApp [data-testid="stMain"]{background:var(--rfo-bg)!important}
 § [data-testid="stMainBlockContainer"],§ .block-container{max-width:1280px!important;padding:.6rem 1rem 4.2rem!important}
+/* office3: Streamlit's own fixed header no longer covers the title bar; label under the strip removed; room for "Manage app" */
+[data-testid="stHeader"]{display:none!important}
+.rfo-strip-label{display:none!important}
+.rfo-status{padding-right:10rem!important}
+§ [class*="st-key-rfo_navt_"] button [data-testid="stIconMaterial"]{display:none!important}
 /* ---- title bar + the project/search row joined under it ---- */
 .rfo-title{background:var(--rfo-title-bg)!important;border-radius:0!important;padding:.45rem .9rem!important;min-height:3rem}
 .rfo-title .rfo-badge{width:2.1rem!important;height:2.1rem!important;border-radius:7px!important;font-size:.85rem!important}
