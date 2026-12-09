@@ -1,7 +1,8 @@
 """ResearchFlow Office — Item 20: Templates (rf_templates.py).
 
 Starter templates for the Office app: proposal, screener, discussion
-guide, report decks and the employee-persona analysis starter.
+guide, report decks, the employee-persona analysis starter, plus
+survey questionnaire, recruitment form, codebook and quotation.
 
 Rules (from the approved spec + expert rules):
 - Structure only — every template holds section titles + short guidance
@@ -398,6 +399,135 @@ TEMPLATES = {
             {"title": "Source line", "guidance": "Where the evidence came from."},
         ],
     },
+
+    # --- 7. Survey questionnaire starter ----------------------------------
+    "survey-questionnaire-starter": {
+        "id": "survey-questionnaire-starter",
+        "name": "Survey questionnaire starter",
+        "name_my": "Survey မေးခွန်း စတင်",
+        "kind": "survey",
+        "description": (
+            "Quant survey questionnaire structure: screening, "
+            "demographics, usage, brand funnel, attribute ratings, "
+            "concept / product test, price perception, open-ended, "
+            "closing. One question = one measure."
+        ),
+        "sections": [
+            {"title": "Screening & qualification",
+             "guidance": "Who qualifies: category use, brand use, quota group. Disqualify early; keep the screen short."},
+            {"title": "Demographics & classification",
+             "guidance": "Age, gender, location, SEC / income band, household — only what the analysis needs."},
+            {"title": "Usage & behaviour",
+             "guidance": "Frequency, volume, occasions, channel. One question = one measure."},
+            {"title": "Brand awareness & usage funnel",
+             "guidance": "Unaided then aided awareness, ever used, used most often. Funnel with base N at every step."},
+            {"title": "Attribute ratings",
+             "guidance": "Rating scale from project_config (e.g. 1-5). Report Top-Box / T2B % + mean. Base N printed on every question."},
+            {"title": "Concept / product test block",
+             "guidance": "Liking, purchase intent, pros / cons. Show the concept the same way to every respondent."},
+            {"title": "Price perception",
+             "guidance": "Value for money, price vs competitors. Record answers as ratings, never as amounts to charge."},
+            {"title": "Open-ended",
+             "guidance": "One or two open questions only. Code answers after fieldwork, never during."},
+            {"title": "Closing",
+             "guidance": "Thank, confirm incentive if agreed, data-use note."},
+        ],
+        "survey_note": "Rules: one question = one measure; base N on every question; significance needs n>=30 per cell; never show % on tiny bases — show a count instead.",
+    },
+
+    # --- 8. Recruitment form starter --------------------------------------
+    "recruitment-form-starter": {
+        "id": "recruitment-form-starter",
+        "name": "Recruitment form starter",
+        "name_my": "Recruitment Form စတင်",
+        "kind": "recruitment",
+        "description": (
+            "Respondent recruitment form: session info, screener "
+            "result, contact (internal only), assignment, attendance, "
+            "incentive, consent. Respondent names stay internal — "
+            "never in the report or AI."
+        ),
+        "sections": [
+            {"title": "Project & session info",
+             "guidance": "Project title, session date/time, location or link, moderator. No respondent names in the file name."},
+            {"title": "Screener result reference",
+             "guidance": "Screener outcome (pass / fail) and quota group. Link to the screener record, do not retype answers."},
+            {"title": "Respondent contact (internal only)",
+             "guidance": "Name, phone, backup contact. Internal only — never in the report or AI."},
+            {"title": "Session assignment",
+             "guidance": "FGD group / IDI slot, seat, arrival time. One respondent per slot."},
+            {"title": "Attendance & confirmation",
+             "guidance": "Confirmed / reminded / attended / no-show. Update after each contact."},
+            {"title": "Incentive",
+             "guidance": "Type agreed in the proposal (not the amount — amounts are filled by the owner). Mark given / not given."},
+            {"title": "Consent & privacy",
+             "guidance": "Consent to record, data-use note. Names internal only, never in the report or AI."},
+        ],
+    },
+
+    # --- 9. Codebook starter ----------------------------------------------
+    # Follows the employee-persona codebook pattern: 5 dimensions, EVP codes,
+    # 3 rating tags. Dimensions, codes and rating items come from the
+    # project config — this starter holds the shape, not the codes.
+    "codebook-starter": {
+        "id": "codebook-starter",
+        "name": "Codebook starter",
+        "name_my": "Codebook စတင်",
+        "kind": "codebook",
+        "description": (
+            "Codebook structure: 5 dimensions, codes with definition + "
+            "example guidance, EVP codes, 3 rating tags (1-5). Coding "
+            "rules and the review list included. Dimensions, codes and "
+            "rating items come from the project config."
+        ),
+        "sections": [
+            {"title": "How to use this codebook",
+             "guidance": "Read before coding. Codes come from the project config + human approval. Human approval of the codebook before coding."},
+            {"title": "Dimensions (5)",
+             "guidance": "Codes grouped under the project's 5 dimensions (from project config). Each dimension has a short definition; add codes only with human approval."},
+            {"title": "Codes — definition + example",
+             "guidance": "Each code: name, definition, when to use it, example wording guidance (never a copied verbatim quote)."},
+            {"title": "EVP codes",
+             "guidance": "Codes for EVP items (promised vs felt). EVP items from project config."},
+            {"title": "Rating tags (1-5)",
+             "guidance": "3 rating tags, scale 1-5 from project_config. One row per person per rating item."},
+            {"title": "Coding rules",
+             "guidance": "One primary code per quote. Verbatim quotes unchanged. Uncertain spots go to the review list — never guess a code."},
+            {"title": "Review list",
+             "guidance": "Unclear quotes go to the review list with file + timestamp, for the owner to listen-check only those spots."},
+        ],
+    },
+
+    # --- 10. Quotation starter --------------------------------------------
+    # Holds NO amounts. Amounts are filled by the owner, never by the
+    # template — so this starter has no money fields at all.
+    "quotation-starter": {
+        "id": "quotation-starter",
+        "name": "Quotation starter",
+        "name_my": "Quotation စတင်",
+        "kind": "proposal",
+        "description": (
+            "Quotation skeleton: scope, sample plan, fieldwork, "
+            "analysis, deliverables, timeline, validity. Holds no "
+            "amounts — the owner fills them."
+        ),
+        "sections": [
+            {"title": "Scope & method",
+             "guidance": "What the study covers, method (FGD / IDI / survey), language, locations."},
+            {"title": "Sample plan",
+             "guidance": "Planned N, groups, quota table. Planned vs achieved is filled after fieldwork."},
+            {"title": "Fieldwork",
+             "guidance": "Sessions, moderators / interviewers, training + mock interview, recording."},
+            {"title": "Analysis",
+             "guidance": "Steps: completeness, store, raw to clean, analyse, report. Python counting, audit before AI."},
+            {"title": "Deliverables",
+             "guidance": "PPTX main + DOCX topline first. Full report shape agreed with the client."},
+            {"title": "Timeline",
+             "guidance": "Briefing, design, fieldwork, analysis, report — dates per step."},
+            {"title": "Validity note",
+             "guidance": "How long this quotation stands, what changes it. Amounts are filled by the owner — this template holds no amounts."},
+        ],
+    },
 }
 
 # Kind labels shown in the app (Burmese first, as the Office UI uses).
@@ -407,6 +537,9 @@ KINDS = {
     "guide": "Discussion Guide",
     "report": "Report",
     "analysis": "Analysis",
+    "survey": "Survey",
+    "recruitment": "Recruitment",
+    "codebook": "Codebook",
 }
 
 # Config keys a template may read from project_config. Nothing here has a
