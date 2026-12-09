@@ -202,6 +202,60 @@ def apply_office_theme(mode: str | None = None, override_app_palette: bool = Tru
                 unsafe_allow_html=True)
 
 
+# --- office14: title-bar logo ----------------------------------------------------------------
+# The gold brain on dark green — the same picture as the browser-tab icon and the sign-in page.
+# Read once per process from rf_icon_b64.txt (beside app.py, already in the repo), made small with
+# Pillow when it is there (it comes with Streamlit). If the file is missing or unreadable the picture
+# of rf_design (when the app has already loaded it) is used; if that fails too, the letters "RF" stay.
+_LOGO14 = {}
+
+
+def _logo_uri() -> str:
+    if "uri" in _LOGO14:
+        return _LOGO14["uri"]
+    uri = ""
+    try:
+        import base64
+        import os
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rf_icon_b64.txt")
+        with open(p, "r", encoding="ascii") as fh:
+            b64 = "".join(fh.read().split())
+        b64 = b64.split(",", 1)[1] if b64.startswith("data:") else b64
+        raw = base64.b64decode(b64, validate=True)
+        if raw[:8] == b"\x89PNG\r\n\x1a\n":
+            try:                      # 256px -> 72px: a few KB in the page instead of 60
+                import io
+                from PIL import Image
+                im = Image.open(io.BytesIO(raw)).convert("RGBA")
+                if max(im.size) > 72:
+                    im = im.resize((72, 72), Image.LANCZOS)
+                buf = io.BytesIO()
+                im.save(buf, format="PNG", optimize=True)
+                raw = buf.getvalue()
+            except Exception:         # noqa: BLE001 — no Pillow: the picture is used as it is
+                pass
+            uri = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+    except Exception:                 # noqa: BLE001 — a logo is never a reason to fail
+        uri = ""
+    if not uri:
+        try:
+            import sys
+            alt = getattr(sys.modules.get("rf_design"), "_LOGO_ICON", "")
+            if isinstance(alt, str) and alt.startswith("data:image/"):
+                uri = alt
+        except Exception:             # noqa: BLE001
+            uri = ""
+    _LOGO14["uri"] = uri
+    return uri
+
+
+def _badge_html() -> str:
+    uri = _logo_uri()
+    if not uri:
+        return '<span class="rfo-badge">RF</span>'
+    return '<span class="rfo-badge rfo-logo"><img src="' + uri + '" alt="RF" width="28" height="28"/></span>'
+
+
 # --------------------------------------------------------------------------- #
 # Chrome: title bar, ribbon tabs, tool groups, formula bar, status bar
 # --------------------------------------------------------------------------- #
@@ -211,7 +265,7 @@ def title_bar(project: str, note: str = "", app_name: str = "ResearchFlow Master
     e.g. the storage line), user initials."""
     mid = _esc(project) + ((" · " + _esc(note)) if note else "")
     st.markdown(
-        '<div class="rfo-title"><div class="rfo-app"><span class="rfo-badge">RF</span>'
+        '<div class="rfo-title"><div class="rfo-app">' + _badge_html() + ''
         + _esc(app_name) + '</div><div class="rfo-file">' + mid + '</div>'
         '<div class="rfo-user">' + _esc(initials) + "</div></div>", unsafe_allow_html=True)
 
@@ -1069,7 +1123,7 @@ def shell_title(project: str, user: str = "", version: str = "", app_name: str =
     the open project in the middle, the version as a gold pill, initials."""
     sub = _esc(user)
     st.markdown(
-        '<div class="rfo-title"><div class="rfo-app"><span class="rfo-badge">RF</span>'
+        '<div class="rfo-title"><div class="rfo-app">' + _badge_html() + ''
         '<span class="rfo-names">' + _esc(app_name) + (("<small>" + sub + "</small>") if sub else "")
         + '</span></div><div class="rfo-file">' + _esc(project) + '</div>'
         + (('<span class="rfo-pill">v' + _esc(version) + '</span>') if version else "")
@@ -1379,7 +1433,7 @@ def shell_css(mode: str | None = None) -> str:
     mode = "dark" if str(mode or "").lower() == "dark" else "light"
     app_vars = ":root,.stApp{" + "".join(f"--rfd-{k}:{v};" for k, v in _SHELL_APP_VARS[mode].items()) + "}"
     return (_vars_css(mode) + app_vars + _CSS + _SHELL_CSS + _SHELL5_CSS
-            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", "") + globals().get("_SHELL7_CSS", "") + globals().get("_SHELL8_CSS_A1", "") + globals().get("_SHELL8_CSS_A2", "") + globals().get("_SHELL8_CSS_B", "") + globals().get("_SHELL9_CSS", "") + globals().get("_SHELL13_CSS", ""))
+            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", "") + globals().get("_SHELL7_CSS", "") + globals().get("_SHELL8_CSS_A1", "") + globals().get("_SHELL8_CSS_A2", "") + globals().get("_SHELL8_CSS_B", "") + globals().get("_SHELL9_CSS", "") + globals().get("_SHELL13_CSS", "") + globals().get("_SHELL14_CSS", ""))
 
 
 def shell_title(project: str, user: str = "", version: str = "", app_name: str = "ResearchFlow Master",
@@ -1390,7 +1444,7 @@ def shell_title(project: str, user: str = "", version: str = "", app_name: str =
     mid = _esc(project) + ((" · " + _esc(note)) if note else "")
     tip = " · ".join(x for x in (str(user or ""), ("v" + str(version)) if version else "") if x)
     st.markdown(
-        '<div class="rfo-title"><div class="rfo-app"><span class="rfo-badge">RF</span>' + _esc(app_name)
+        '<div class="rfo-title"><div class="rfo-app">' + _badge_html() + '' + _esc(app_name)
         + (('<span class="rfo-sub">' + _esc(user) + '</span>') if user else "")
         + '</div><div class="rfo-file">' + mid + '</div><div class="rfo-user" title="' + _esc(tip) + '">'
         + _esc(initials) + '</div></div>', unsafe_allow_html=True)
@@ -2543,10 +2597,29 @@ _SHELL9_CSS = """
 # E1 · the end of every work page can be scrolled clear of the two fixed bottom bars (status bar + sheet tabs):
 #      a margin under the work row (outside the white sheet, so nothing looks different) and a deeper
 #      scroll-padding so a focused control near the end is brought above the bars.
-# E2 · a pop-up message (toast) starts below the title bar instead of on top of it.
+# (office14: the margin under the work row is 1.5rem, not 5rem — 5rem left a large empty gap under short pages;
+#  the pop-up rule is gone together with the pop-ups, which never showed on the live site.)
 _SHELL13_CSS = """
-.st-key-rfo_work{margin-bottom:5rem!important}
+.st-key-rfo_work{margin-bottom:1.5rem!important}
 .st-key-rfo_dash{margin-bottom:3.5rem!important}
 [data-testid="stMain"]{scroll-padding-bottom:7rem!important}
-[data-testid="stToastContainer"]{top:3.4rem!important}
+"""
+
+
+# --- office14 ----------------------------------------------------------------------------------
+# F1 · title bar: the logo picture sits where the "RF" letters were (same bar height).
+# F2 · Summary pane: the "Next: Stage N · … →" button shows its whole label (wraps to a second line when the
+#      pane is narrow) instead of ending in "…".
+# F4 · room under the page: 8rem (office9) + 5rem (office13) left a large empty band under short pages. Now
+#      3.5rem page padding + 1.5rem under the work row: the last line stops about 30px above the sheet-tab bar.
+# F3 · sheet-tab bar: a tab changes its key when it becomes the active one, so for the length of one run the
+#      previous run's copy stayed beside the new one ("Matrix" twice). A left-over tab is taken out of the bar
+#      as soon as this run has drawn at least one tab.
+_SHELL14_CSS = """
+.rfo-title .rfo-badge.rfo-logo{width:1.75rem!important;height:1.75rem!important;flex:0 0 1.75rem!important;background:transparent!important;border-radius:50%!important;padding:0!important;overflow:hidden!important;box-shadow:0 0 0 1px rgba(212,175,55,.7)}
+.rfo-title .rfo-badge.rfo-logo img{width:100%!important;height:100%!important;object-fit:contain!important;display:block!important;border-radius:50%!important}
+.st-key-rfo_side_btns [class*="st-key-next_stage_"] button{height:auto!important;min-height:1.8rem!important;padding:.2rem .5rem!important}
+.st-key-rfo_side_btns [class*="st-key-next_stage_"] button p,.st-key-rfo_side_btns [class*="st-key-next_stage_"] button div{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere!important;line-height:1.25!important;height:auto!important;max-height:none!important}
+.stApp [data-testid="stMain"] [data-testid="stMainBlockContainer"],.stApp [data-testid="stMain"] .block-container{padding-bottom:3.5rem!important}
+.st-key-rfo_sheets:has([data-testid="stElementContainer"]:not([data-stale="true"]) button) [data-testid="stElementContainer"][data-stale="true"]{display:none!important}
 """

@@ -440,10 +440,14 @@ def clean_review(raw):
             continue
         seen.add(rid)
         status = _txt(_get(it, "status")).lower()
-        out.append({"id": rid, "kind": kind if kind in REVIEW_KINDS else "manual", "chunk_file": chunk,
-                    "timestamp": ts, "speaker": speaker, "reason": reason,
-                    "status": status if status in ("open", "done") else "open",
-                    "created_at": _txt(_get(it, "created_at")), "note": note})
+        row = {"id": rid, "kind": kind if kind in REVIEW_KINDS else "manual", "chunk_file": chunk,
+               "timestamp": ts, "speaker": speaker, "reason": reason,
+               "status": status if status in ("open", "done") else "open",
+               "created_at": _txt(_get(it, "created_at")), "note": note}
+        key = _txt(_get(it, "key"))
+        if key:          # office14: the audit's own name for the issue (rf_audit "key"); absent on older rows
+            row["key"] = key
+        out.append(row)
     return out
 
 
@@ -536,6 +540,133 @@ def audit_review_wanted(audit_items, skip_ids=None):
         rid = "a:" + hashlib.sha1((_txt(_get(it, "key")) or "%s|%s|%s|%s" % (chunk, ts, sp, reason)).encode("utf-8")).hexdigest()[:10]
         wanted[rid] = {"chunk_file": chunk, "timestamp": ts, "speaker": sp, "reason": reason}
     return wanted
+
+
+# --- office14: one audit issue = one review row --------------------------------------------------
+# Why rows doubled: the id of an audit row was made from its wording (office11/12), then from the helper's
+# "key" (office13). Each change of wording or of id rule made a NEW row and set the old one "done", so the
+# same issue stood in the list two or three times (Burmese wording, English wording, keyed).
+# merge_audit_review() finds every existing audit row that names an issue of this run and keeps ONE:
+#   1 same id · 2 same key · 3 the office12 id of the same wording ·
+#   4 an older row without a key that has the same piece + speaker + time (for a roster issue: the same
+#     Participant ID in its text) — only when exactly one issue of this run fits.
+# The kept row is open when any of its copies is open, otherwise done (a human's "done" stays). Notes of all
+# copies are kept (joined with " | "). Audit rows that match nothing are set done, as before, never removed.
+# Manual rows and B's own speaker / quote rows are never changed, except that a note written on an audit copy
+# of an issue B already lists is moved onto B's row before that copy is dropped.
+def _audit_legacy_id(chunk, ts, sp, reason):
+    return "a:" + hashlib.sha1(("%s|%s|%s|%s" % (chunk, ts, sp, reason)).encode("utf-8")).hexdigest()[:10]
+
+
+def _fold(v):
+    return _txt(v).casefold()
+
+
+def _has_token(text, token):
+    return bool(token) and re.search(r"(?<![0-9A-Za-z_])%s(?![0-9A-Za-z_])" % re.escape(token), _txt(text), re.I) is not None
+
+
+def audit_review_targets(audit_items, b_open_ids=None):
+    """rf_audit.run_audit()['review_list'] -> [{id, key, legacy_id, chunk_file, timestamp, speaker, reason, fold_into}].
+    fold_into = B's own open review id when B already lists the same speaker / quote ("" otherwise)."""
+    out, seen = [], set()
+    b_open_ids = set(b_open_ids or ())
+    for it in audit_items or []:
+        chunk, ts, sp = _txt(_get(it, "chunk_file")), _txt(_get(it, "timestamp")), _txt(_get(it, "speaker"))
+        reason = " — ".join(x for x in (_txt(_get(it, "issue")), _txt(_get(it, "note"))) if x)
+        key = _txt(_get(it, "key"))
+        legacy = _audit_legacy_id(chunk, ts, sp, reason)
+        rid = ("a:" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:10]) if key else legacy
+        if rid in seen:
+            continue
+        seen.add(rid)
+        b_id = audit_item_b_id(it)
+        out.append({"id": rid, "key": key, "legacy_id": legacy, "chunk_file": chunk, "timestamp": ts, "speaker": sp,
+                    "reason": reason, "fold_into": b_id if b_id in b_open_ids else ""})
+    return out
+
+
+def _audit_row_target(row, targets):
+    """Index of the issue of this run that an existing audit row names, or None."""
+    for i, t in enumerate(targets):
+        if row["id"] == t["id"]:
+            return i
+    if row.get("key"):
+        for i, t in enumerate(targets):
+            if t["key"] and t["key"] == row["key"]:
+                return i
+        return None                   # a keyed row is matched by its key only
+    for i, t in enumerate(targets):
+        if row["id"] == t["legacy_id"]:
+            return i
+    sig = (_fold(row["chunk_file"]), _fold(row["speaker"]), _fold(row["timestamp"]))
+    fits = []
+    for i, t in enumerate(targets):
+        if (_fold(t["chunk_file"]), _fold(t["speaker"]), _fold(t["timestamp"])) != sig:
+            continue
+        if t["key"].startswith("roster:"):
+            if not _has_token(row["reason"], t["key"][len("roster:"):]):
+                continue
+        elif not (t["chunk_file"] or t["speaker"]):
+            continue                  # nothing to tell the issue by
+        fits.append(i)
+    return fits[0] if len(fits) == 1 else None
+
+
+def _join_notes(notes):
+    out = []
+    for n in notes:
+        n = _txt(n)
+        if n and n not in out and not any(n in o for o in out):
+            out.append(n)
+    return " | ".join(out)
+
+
+def merge_audit_review(items, audit_items, now=""):
+    """Review list after an audit run: one row per audit issue (see the note above). Returns a new list."""
+    items = [dict(it) for it in items or []]
+    b_open = {it["id"] for it in items if it["kind"] in ("speaker_map", "quote") and it["status"] == "open"}
+    targets = audit_review_targets(audit_items, b_open)
+    groups = {}                       # target index -> positions of its existing rows
+    for pos, it in enumerate(items):
+        if it["kind"] != "audit":
+            continue
+        ti = _audit_row_target(it, targets)
+        if ti is None:
+            it["status"] = "done"     # the audit no longer reports it
+        else:
+            groups.setdefault(ti, []).append(pos)
+    drop, place, extra_note = set(), {}, {}
+    for ti, t in enumerate(targets):
+        rows = [items[p] for p in groups.get(ti, [])]
+        if t["fold_into"]:            # B's own row is the one row for this issue
+            notes = _join_notes(r["note"] for r in rows)
+            if notes:
+                extra_note[t["fold_into"]] = _join_notes([extra_note.get(t["fold_into"], ""), notes])
+            drop.update(groups.get(ti, []))
+            continue
+        new = {"id": t["id"], "kind": "audit", "chunk_file": t["chunk_file"], "timestamp": t["timestamp"],
+               "speaker": t["speaker"], "reason": t["reason"],
+               "status": "open" if (not rows or any(r["status"] == "open" for r in rows)) else "done",
+               "created_at": next((r["created_at"] for r in rows if r["created_at"]), now),
+               "note": _join_notes(r["note"] for r in rows)}
+        if t["key"]:
+            new["key"] = t["key"]
+        if rows:
+            place[groups[ti][0]] = new
+            drop.update(groups[ti][1:])
+        else:
+            place[("new", ti)] = new
+    out = []
+    for pos, it in enumerate(items):
+        if pos in place:
+            out.append(place[pos])
+        elif pos not in drop:
+            if it["id"] in extra_note:
+                it["note"] = _join_notes([it["note"], extra_note[it["id"]]])
+            out.append(it)
+    out.extend(place[k] for k in sorted((k for k in place if isinstance(k, tuple)), key=lambda k: k[1]))
+    return out
 
 
 # --- coded quotes (the ONE quote file; optional fields only) --------------------------------
@@ -998,7 +1129,7 @@ table.rfp-grid tr.t td{background:#f3f3f3;font-weight:600}
   border-radius:4px;padding:7px 10px;margin:6px 0 10px 0;white-space:normal;overflow-wrap:anywhere}
 table.rfp-grid.rfp-full{width:100%;table-layout:fixed}
 table.rfp-grid.rfp-full td,table.rfp-grid.rfp-full th{text-align:left;white-space:normal;overflow-wrap:anywhere;word-break:break-word;vertical-align:top;min-width:0}
-.rfp-end{height:5rem}
+.rfp-end{height:1rem}
 </style>"""
 
 
@@ -1034,10 +1165,6 @@ def _flash_show(st, key):
     msg = st.session_state.pop(key, None)
     if msg:
         (st.warning if msg[0] == "w" else st.success)(msg[1])
-        try:      # office13: the same words as a pop-up — the line above can sit behind the bottom tab bar
-            st.toast(msg[1])
-        except Exception:  # noqa: BLE001 — the pop-up is an extra, never a reason to fail
-            pass
 
 
 def _page_end(st):
@@ -1678,8 +1805,8 @@ def run_and_save_audit(store, quotes, codebook, rfc, pieces=None, turns_of=None)
     view = audit_view(res["audit"], personas, res["damaged"])
     if not res["damaged"]:
         review, _s = load_review_list(store)
-        mine = {it["id"] for it in review if it["kind"] in ("speaker_map", "quote") and it["status"] == "open"}
-        save_review_list(store, sync_review(review, "audit", audit_review_wanted(res["audit"].get("review_list"), mine), store.now()))
+        if _s != "damaged":        # office14: one row per audit issue (merge_audit_review); a damaged list is left alone
+            save_review_list(store, merge_audit_review(review, res["audit"].get("review_list"), store.now()))
         data = json.loads(json.dumps(res["audit"], ensure_ascii=False, default=list))
         data["rfp_meta"] = {"saved_at": store.now(), "personas": [[n, c] for n, c in view["personas"]],
                             "inputs": audit_fingerprint(store, quotes, codebook)}
