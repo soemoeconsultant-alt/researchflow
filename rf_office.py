@@ -1379,7 +1379,7 @@ def shell_css(mode: str | None = None) -> str:
     mode = "dark" if str(mode or "").lower() == "dark" else "light"
     app_vars = ":root,.stApp{" + "".join(f"--rfd-{k}:{v};" for k, v in _SHELL_APP_VARS[mode].items()) + "}"
     return (_vars_css(mode) + app_vars + _CSS + _SHELL_CSS + _SHELL5_CSS
-            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", "") + globals().get("_SHELL7_CSS", "") + globals().get("_SHELL8_CSS_A1", "") + globals().get("_SHELL8_CSS_A2", "") + globals().get("_SHELL8_CSS_B", "") + globals().get("_SHELL9_CSS", ""))
+            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", "") + globals().get("_SHELL7_CSS", "") + globals().get("_SHELL8_CSS_A1", "") + globals().get("_SHELL8_CSS_A2", "") + globals().get("_SHELL8_CSS_B", "") + globals().get("_SHELL9_CSS", "") + globals().get("_SHELL13_CSS", ""))
 
 
 def shell_title(project: str, user: str = "", version: str = "", app_name: str = "ResearchFlow Master",
@@ -2536,3 +2536,17 @@ _SHELL9_CSS = """
 .rfo-status>span+span{margin-left:1.1rem;padding-left:1.1rem;border-left:1px solid rgba(255,255,255,.35)}
 @media (max-width:640px){.rfo-status{padding-right:9.5rem!important}.rfo-status>span+span{display:none}}
 """.replace("§", _M)
+
+
+
+# --- office13 ----------------------------------------------------------------------------------
+# E1 · the end of every work page can be scrolled clear of the two fixed bottom bars (status bar + sheet tabs):
+#      a margin under the work row (outside the white sheet, so nothing looks different) and a deeper
+#      scroll-padding so a focused control near the end is brought above the bars.
+# E2 · a pop-up message (toast) starts below the title bar instead of on top of it.
+_SHELL13_CSS = """
+.st-key-rfo_work{margin-bottom:5rem!important}
+.st-key-rfo_dash{margin-bottom:3.5rem!important}
+[data-testid="stMain"]{scroll-padding-bottom:7rem!important}
+[data-testid="stToastContainer"]{top:3.4rem!important}
+"""

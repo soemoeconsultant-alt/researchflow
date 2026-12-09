@@ -511,13 +511,29 @@ def quote_review_wanted(quotes):
     return wanted
 
 
-def audit_review_wanted(audit_items):
-    """Review rows produced by rf_audit.run_audit()['review_list'] -> wanted dict."""
+def audit_item_b_id(item):
+    """B's own review id for an audit item that names the same problem, from the helper's "key" field
+    ("speaker:<chunk_file>:<speaker>:<kind>" -> "sm:<chunk_file>:<speaker>", "quote:<quote_id>:<kind>" -> "q:<quote_id>"); "" when none."""
+    key = _txt(_get(item, "key"))
+    if key.startswith("speaker:") and key.count(":") >= 3:
+        return "sm:" + key[len("speaker:"):].rsplit(":", 1)[0]
+    if key.startswith("quote:") and key.count(":") >= 2:
+        return "q:" + key[len("quote:"):].rsplit(":", 1)[0]
+    return ""
+
+
+def audit_review_wanted(audit_items, skip_ids=None):
+    """Review rows produced by rf_audit.run_audit()['review_list'] -> wanted dict.
+    skip_ids: B's own open review ids — an audit item about the same speaker/quote is left out (no twin row)."""
     wanted = {}
+    skip_ids = set(skip_ids or ())
     for it in audit_items or []:
+        if skip_ids and audit_item_b_id(it) in skip_ids:
+            continue
         chunk, ts, sp = _txt(_get(it, "chunk_file")), _txt(_get(it, "timestamp")), _txt(_get(it, "speaker"))
         reason = " — ".join(x for x in (_txt(_get(it, "issue")), _txt(_get(it, "note"))) if x)
-        rid = "a:" + hashlib.sha1(("%s|%s|%s|%s" % (chunk, ts, sp, reason)).encode("utf-8")).hexdigest()[:10]
+        # office13: the helper's stable "key" names the item, so a change of wording does not make a second row
+        rid = "a:" + hashlib.sha1((_txt(_get(it, "key")) or "%s|%s|%s|%s" % (chunk, ts, sp, reason)).encode("utf-8")).hexdigest()[:10]
         wanted[rid] = {"chunk_file": chunk, "timestamp": ts, "speaker": sp, "reason": reason}
     return wanted
 
@@ -973,6 +989,16 @@ table.rfp-grid td{border:1px solid #d9d9d9;padding:5px 10px;text-align:right;min
 table.rfp-grid td.k{text-align:left;font-weight:600;background:#fafafa}
 table.rfp-grid td.z{color:#b0b0b0}
 table.rfp-grid tr.t td{background:#f3f3f3;font-weight:600}
+/* office13 */
+.rfp-note,.rfp-base,.rfp-warn,.rfp-line{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;
+  overflow-wrap:anywhere;word-break:break-word;max-width:100%;box-sizing:border-box}
+.rfp-line{font-size:13.5px;color:#222;margin:2px 0 6px 0;line-height:1.5}
+.rfp-line.x{color:#8a1c1c}
+.rfp-stale{font-size:13px;font-weight:600;color:#7a4b00;background:#fff6e0;border:1px solid #e6c36a;border-left:4px solid #d4a017;
+  border-radius:4px;padding:7px 10px;margin:6px 0 10px 0;white-space:normal;overflow-wrap:anywhere}
+table.rfp-grid.rfp-full{width:100%;table-layout:fixed}
+table.rfp-grid.rfp-full td,table.rfp-grid.rfp-full th{text-align:left;white-space:normal;overflow-wrap:anywhere;word-break:break-word;vertical-align:top;min-width:0}
+.rfp-end{height:5rem}
 </style>"""
 
 
@@ -1008,6 +1034,20 @@ def _flash_show(st, key):
     msg = st.session_state.pop(key, None)
     if msg:
         (st.warning if msg[0] == "w" else st.success)(msg[1])
+        try:      # office13: the same words as a pop-up — the line above can sit behind the bottom tab bar
+            st.toast(msg[1])
+        except Exception:  # noqa: BLE001 — the pop-up is an extra, never a reason to fail
+            pass
+
+
+def _page_end(st):
+    """office13: room under the last line of a sheet, so it can be scrolled clear of the fixed bottom bars."""
+    st.markdown('<div class="rfp-end"></div>', unsafe_allow_html=True)
+
+
+def _grid_h(n_rows, cap=520, extra=0):
+    """Height of a data grid that shows n_rows without an empty filler row."""
+    return min(cap, 40 + 35 * max(1, n_rows) + extra)
 
 
 def _lines(text):
@@ -1090,20 +1130,22 @@ def render_setup(store, L, codebook=None):
     g_ids = [g["id"] for g in cfg["groups"]]
     g_opts = list(dict.fromkeys(g_ids + [r["fgd"] for r in resp if r["fgd"]]))
     d_opts = list(dict.fromkeys(cfg["departments"] + [r["department"] for r in resp if r["department"]]))
-    cc = {"Participant ID": st.column_config.TextColumn(L("Participant ID", "Participant ID"), required=True),
-          "Name (internal)": st.column_config.TextColumn(L("Name (internal)", "နာမည် (အတွင်းသုံး)")),
-          "Position": st.column_config.TextColumn(L("Position", "ရာထူး")),
-          "Age": st.column_config.NumberColumn(L("Age", "အသက်"), min_value=0, max_value=120, step=1),
-          "Years of service": st.column_config.NumberColumn(L("Years of service", "လုပ်သက် (နှစ်)"), min_value=0.0, step=0.5),
-          "Source file": st.column_config.TextColumn(L("Source file", "မူရင်းဖိုင်")),
-          "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"))}
-    cc["Group"] = (st.column_config.SelectboxColumn(L("Group", "အဖွဲ့"), options=g_opts) if g_opts
-                   else st.column_config.TextColumn(L("Group", "အဖွဲ့")))
-    cc["Department"] = (st.column_config.SelectboxColumn(L("Department", "ဌာန"), options=d_opts) if d_opts
-                        else st.column_config.TextColumn(L("Department", "ဌာန")))
+    cc = {"Participant ID": st.column_config.TextColumn(L("ID", "ID"), required=True, width=70,
+                                                        help=L("Participant ID — a short code such as P01. Reports use this, never the name.", "Participant ID — P01 လို ကုဒ်တို။ Report တွေမှာ နာမည်မဟုတ်ဘဲ ဒါကိုပဲ သုံးတယ်။")),
+          "Name (internal)": st.column_config.TextColumn(L("Name (internal)", "နာမည် (အတွင်းသုံး)"), width=130),
+          "Position": st.column_config.TextColumn(L("Position", "ရာထူး"), width=100),
+          "Age": st.column_config.NumberColumn(L("Age", "အသက်"), min_value=0, max_value=120, step=1, width=58),
+          "Years of service": st.column_config.NumberColumn(L("Years", "လုပ်သက်"), min_value=0.0, step=0.5, width=62,
+                                                            help=L("Years of service", "လုပ်သက် (နှစ်)")),
+          "Source file": st.column_config.TextColumn(L("Source file", "မူရင်းဖိုင်"), width=105),
+          "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"), width=100)}
+    cc["Group"] = (st.column_config.SelectboxColumn(L("Group", "အဖွဲ့"), options=g_opts, width=85) if g_opts
+                   else st.column_config.TextColumn(L("Group", "အဖွဲ့"), width=85))
+    cc["Department"] = (st.column_config.SelectboxColumn(L("Department", "ဌာန"), options=d_opts, width=120) if d_opts
+                        else st.column_config.TextColumn(L("Department", "ဌာန"), width=120))
     with st.form("rfp_resp_form", border=False, enter_to_submit=False):
         ed = st.data_editor(df, key="rfp_resp_editor", use_container_width=True, hide_index=True, num_rows="dynamic",
-                            height=min(520, 110 + 35 * max(3, len(recs))), column_config=cc)
+                            height=_grid_h(max(3, len(recs)), extra=37), column_config=cc)
         st.caption(L("%d people saved in this project's list." % len(resp), "ဒီ project စာရင်းထဲ လူ %d ယောက် သိမ်းပြီး။" % len(resp)))
         go_resp_save = st.form_submit_button(L("Save people", "လူစာရင်း သိမ်းမယ်"), type="primary", disabled=bad_resp)
     if go_resp_save:
@@ -1125,6 +1167,7 @@ def render_setup(store, L, codebook=None):
             st.session_state["rfp_resp_flash"] = ("s", L("People saved — %d in the list." % len(saved), "လူစာရင်း သိမ်းပြီးပြီ — %d ယောက်။" % len(saved)))
             st.rerun()
     _flash_show(st, "rfp_resp_flash")
+    _page_end(st)
 
 
 def render_speakers(store, L, pieces, read_piece, quotes=None, save_quotes=None, codebook=None):
@@ -1178,22 +1221,29 @@ def render_speakers(store, L, pieces, read_piece, quotes=None, save_quotes=None,
         df[c] = df[c].astype("object")
     d_opts = list(dict.fromkeys(cfg["departments"] + [m["department"] for m in sm if m["department"]]))
     id_opts = list(dict.fromkeys(ids + [x for r in recs for x in [r["Participant ID"]] if x]))
-    cc = {"First words": st.column_config.TextColumn(L("First words", "ပထမဆုံး စကား"), width="medium"),
-          "Turns": st.column_config.NumberColumn(L("Turns", "အကြိမ်")),
-          "First time": st.column_config.TextColumn(L("First time", "ပထမအချိန်")),
-          "Role": st.column_config.SelectboxColumn(L("Role", "အခန်းကဏ္ဍ"), options=list(ROLES), required=True),
-          "Department": (st.column_config.SelectboxColumn(L("Department", "ဌာန"), options=d_opts) if d_opts
-                         else st.column_config.TextColumn(L("Department", "ဌာန"))),
-          "Participant ID": st.column_config.SelectboxColumn(L("Participant ID (only if sure)", "Participant ID (သေချာမှ)"), options=id_opts),
-          "Evidence": st.column_config.SelectboxColumn(L("Evidence", "သက်သေ"), options=list(EVIDENCE_TYPES)),
-          "Confidence": st.column_config.SelectboxColumn(L("Confidence", "သေချာမှု"), options=list(CONFIDENCE_VALUES), required=True),
-          "Time of evidence": st.column_config.TextColumn(L("Time of evidence", "သက်သေ အချိန်")),
-          "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"))}
+    # office13: widths chosen so every column shows at ~1280px page width (no sideways scrolling)
+    cc = {"Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=84),
+          "First words": st.column_config.TextColumn(L("First words", "ပထမဆုံး စကား"), width=128,
+                                                     help=L("The speaker's first words in this piece. Open 'Read one speaker's turns' below for all of them.", "ဒီအပိုင်းထဲက သူ့ပထမဆုံး စကား။ အားလုံးဖတ်ချင်ရင် အောက်က 'Speaker တစ်ယောက်ရဲ့ စကားတွေ ဖတ်မယ်' ကို ဖွင့်ပါ။")),
+          "Turns": st.column_config.NumberColumn(L("Turns", "အကြိမ်"), width=52),
+          "First time": st.column_config.TextColumn(L("From", "စချိန်"), width=58, help=L("Time of this speaker's first turn in the piece", "ဒီအပိုင်းထဲ သူ စပြောတဲ့အချိန်")),
+          "Role": st.column_config.SelectboxColumn(L("Role", "အခန်းကဏ္ဍ"), options=list(ROLES), required=True, width=92),
+          "Department": (st.column_config.SelectboxColumn(L("Department", "ဌာန"), options=d_opts, width=112) if d_opts
+                         else st.column_config.TextColumn(L("Department", "ဌာန"), width=112)),
+          "Participant ID": st.column_config.SelectboxColumn(L("ID (if sure)", "ID (သေချာမှ)"), options=id_opts, width=88,
+                                                             help=L("Participant ID — pick it only when you are sure who this is and can name the evidence.", "Participant ID — ဘယ်သူလဲ သေချာပြီး သက်သေပြနိုင်မှ ရွေးပါ။")),
+          "Evidence": st.column_config.SelectboxColumn(L("Evidence", "သက်သေ"), options=list(EVIDENCE_TYPES), width=88),
+          "Confidence": st.column_config.SelectboxColumn(L("Sure?", "သေချာလား"), options=list(CONFIDENCE_VALUES), required=True, width=70,
+                                                         help=L("Confidence: sure / check", "သေချာမှု: sure / check")),
+          "Time of evidence": st.column_config.TextColumn(L("Ev. time", "သက်သေချိန်"), width=72, help=L("Time of the evidence in the piece (empty = first turn)", "သက်သေရှိတဲ့ အချိန် (အလွတ် = စပြောချိန်)")),
+          "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"), width=70)}
     with st.form("rfp_sm_form", border=False, enter_to_submit=False):
         ed = st.data_editor(df, key="rfp_sm_editor_%s" % hashlib.md5(piece.encode("utf-8")).hexdigest()[:8],
                             use_container_width=True, hide_index=True, num_rows="fixed",
                             disabled=["Speaker", "Turns", "First time", "First words"],
-                            height=min(480, 74 + 35 * max(1, len(recs))), column_config=cc)
+                            column_order=["Speaker", "First time", "First words", "Role", "Department", "Participant ID",
+                                          "Evidence", "Confidence", "Time of evidence", "Note"],
+                            height=_grid_h(len(recs), 480), column_config=cc)
         st.caption(L("Evidence: intro = said who they are · name-call = someone called them by name · content = what they said shows it. "
                      "An ID with confidence 'check', or with no evidence picked, is kept only as a candidate — the speaker stays Unmapped.",
                      "သက်သေ: intro = ကိုယ်တိုင် မိတ်ဆက်တာ · name-call = တခြားသူက နာမည်ခေါ်တာ · content = ပြောတဲ့အကြောင်းအရာက ပြတာ။ "
@@ -1248,7 +1298,10 @@ def render_speakers(store, L, pieces, read_piece, quotes=None, save_quotes=None,
         with st.expander(L("Read one speaker's turns in this piece", "ဒီအပိုင်းထဲက Speaker တစ်ယောက်ရဲ့ စကားတွေ ဖတ်မယ်")):
             who = st.selectbox(L("Speaker", "Speaker"), [s["speaker"] for s in found], key="rfp_sm_who")
             rows = [{"Time": t["time"], "Text": t["text"]} for t in turns if t["speaker"] == who]
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True, height=min(360, 74 + 35 * len(rows)))
+            st.caption(L("%d turn(s) in this piece." % len(rows), "ဒီအပိုင်းထဲ %d ကြိမ် ပြောတယ်။" % len(rows)))
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True, height=_grid_h(len(rows), 360),
+                         column_config={"Time": st.column_config.TextColumn(L("Time", "အချိန်"), width=70)})
+    _page_end(st)
 
 
 def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_piece=None, quotes_bad=False):
@@ -1279,8 +1332,8 @@ def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_
         st.info(L("No coded quotes saved yet — attach codes on the Quotes tab first.", "Code တပ် quote မရှိသေးဘူး — Quotes tab မှာ code အရင်တပ်ပါ။"))
     else:
         view = enrich_quotes(quotes, sm, resp, codebook, pieces, turns_of)
-        need_txt = {"": L("✓ ready", "✓ အဆင်သင့်"), "piece": L("⚠ needs piece", "⚠ အပိုင်း လိုတယ်"),
-                    "time": L("⚠ needs time", "⚠ အချိန် လိုတယ်"), "piece+time": L("⚠ needs piece + time", "⚠ အပိုင်း + အချိန် လိုတယ်")}
+        need_txt = {"": L("✓ ready", "✓ ရပြီ"), "piece": L("⚠ piece", "⚠ အပိုင်း"),
+                    "time": L("⚠ time", "⚠ အချိန်"), "piece+time": L("⚠ piece+time", "⚠ အပိုင်း+ချိန်")}
         how_txt = {"typed": L("saved", "သိမ်းပြီးသား"), "transcript": L("transcript name", "transcript နာမည်"),
                    "analysis": L("its analysis file", "သူ့ analysis ဖိုင်"), "text": L("exact text match", "စာသား တိတိကျကျ တူ"), "": ""}
         p_opts = list(dict.fromkeys(pieces + [q["chunk_resolved"] for q in view if q["chunk_resolved"]]))
@@ -1315,14 +1368,26 @@ def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_
         with st.form("rfp_tag_form", border=False, enter_to_submit=False):
             ed = st.data_editor(df, key="rfp_tag_editor", use_container_width=True, hide_index=True, num_rows="fixed",
                                 disabled=["Check", "Quote", "Speaker", "Transcript", "Codes", "Dimension", "Department", "Participant", "Piece from"],
-                                height=min(520, 74 + 35 * len(recs)),
-                                column_config={"Check": st.column_config.TextColumn(L("Check", "စစ်ချက်"), width="medium"),
-                                               "Piece from": st.column_config.TextColumn(L("Piece from", "အပိုင်း ဘယ်ကရ"), width="small"),
-                                               "Quote": st.column_config.TextColumn(L("Quote", "Quote"), width="large"),
-                                               "Piece": st.column_config.SelectboxColumn(L("Piece", "အပိုင်း"), options=p_opts),
-                                               "Time": st.column_config.TextColumn(L("Time", "အချိန်")),
-                                               "EVP": st.column_config.SelectboxColumn(L("EVP", "EVP"), options=list(EVP_VALUES)),
-                                               "Unclear": st.column_config.CheckboxColumn(L("[unclear]", "[unclear]"))})
+                                height=_grid_h(len(recs)),
+                                # office13: only the columns needed for the work, in widths that fit a ~1280px page;
+                                # the full quote, codes, dimension, transcript and "piece from" are in the table below.
+                                column_order=["Check", "Quote", "Speaker", "Piece", "Time", "Department", "Participant", "EVP", "Unclear"],
+                                column_config={"Check": st.column_config.TextColumn(L("Check", "စစ်ချက်"), width=92,
+                                                                                    help=L("✓ ready = has a piece and a time · ⚠ = what is still missing", "✓ ရပြီ = အပိုင်းနဲ့ အချိန် ပါပြီ · ⚠ = လိုသေးတာ")),
+                                               "Quote": st.column_config.TextColumn(L("Quote", "Quote"), width=166,
+                                                                                    help=L("Start of the quote — the full text is in 'Full quotes and details' below", "Quote အစ — စာသားအပြည့်က အောက်က 'Quote အပြည့်နဲ့ အသေးစိတ်' မှာ")),
+                                               "Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=80),
+                                               "Piece": st.column_config.SelectboxColumn(L("Piece", "အပိုင်း"), options=p_opts, width=150,
+                                                                                         help=L("The transcript piece this quote is in", "ဒီ quote ပါတဲ့ transcript အပိုင်း")),
+                                               "Time": st.column_config.TextColumn(L("Time", "အချိန်"), width=74,
+                                                                                   help=L("As written in the transcript, e.g. 00:10", "Transcript ထဲက အတိုင်း၊ ဥပမာ 00:10")),
+                                               "Department": st.column_config.TextColumn(L("Dept.", "ဌာန"), width=98,
+                                                                                         help=L("Department — from the Speakers tab", "ဌာန — Speakers tab ကလာတယ်")),
+                                               "Participant": st.column_config.TextColumn(L("Person", "လူ"), width=72,
+                                                                                          help=L("Participant ID — from the Speakers tab", "Participant ID — Speakers tab ကလာတယ်")),
+                                               "EVP": st.column_config.SelectboxColumn(L("EVP", "EVP"), options=list(EVP_VALUES), width=66),
+                                               "Unclear": st.column_config.CheckboxColumn(L("Unclear", "မရှင်း"), width=86,
+                                                                                          help=L("Tick when the words are [unclear] in the recording", "အသံမရှင်းရင် အမှန်ခြစ်ပါ"))})
             n_nopiece = sum(1 for q in view if not q["chunk_resolved"])
             n_notime = sum(1 for q in view if q["chunk_resolved"] and not (q.get("timestamp") or q.get("time_found")))
             st.caption(L("%d coded quote(s): %d with a department, %d with a sure Participant ID. %d have no piece yet, %d have a piece but no time. "
@@ -1360,11 +1425,23 @@ def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_
                    sum(1 for q in stamped if q.get("department")), n_left)))
             st.rerun()
         _flash_show(st, "rfp_tag_flash")
+        with st.expander(L("Full quotes and details (read only)", "Quote အပြည့်နဲ့ အသေးစိတ် (ကြည့်ရန်သာ)")):
+            html = ['<table class="rfp-grid rfp-full"><colgroup><col style="width:4%%"><col style="width:10%%"><col style="width:40%%"><col style="width:18%%">'
+                    '<col style="width:14%%"><col style="width:14%%"></colgroup><tr><th>#</th><th>%s</th><th>%s</th><th>%s</th><th>%s</th><th>%s</th></tr>'
+                    % (_esc(L("Speaker", "Speaker")), _esc(L("Quote (full)", "Quote (အပြည့်)")), _esc(L("Codes · dimension", "Code · dimension")),
+                       _esc(L("Transcript field", "Transcript အကွက်")), _esc(L("Piece from", "အပိုင်း ဘယ်ကရ")))]
+            for i, r in enumerate(recs):
+                html.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                    i + 1, _esc(r["Speaker"]), _esc(r["Quote"]),
+                    _esc(r["Codes"]) + (('<br><span style="color:#777">%s</span>' % _esc(r["Dimension"])) if r["Dimension"] else ""),
+                    _esc(r["Transcript"]), _esc(r["Piece from"])))
+            st.markdown("".join(html) + "</table>", unsafe_allow_html=True)
 
     st.markdown("**%s**" % L("2 · Ratings — numbers each person gave", "၂ · Rating — လူတစ်ယောက်ချင်း ပေးတဲ့ အမှတ်"))
     lo, hi = cfg["rating_scale"]["min"], cfg["rating_scale"]["max"]
     if not cfg["rating_items"] or not resp:
         st.info(L("Add rating headings and the people list on the Setup tab first.", "Setup tab မှာ rating ခေါင်းစဉ်နဲ့ လူစာရင်း အရင်ထည့်ပါ။"))
+        _page_end(st)
         return
     sure = {m["participant_id"] for m in sm if m["participant_id"]}
     have = {(r["participant_id"], r["rating"]): r for r in ratings}
@@ -1385,13 +1462,19 @@ def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_
     df = pd.DataFrame(recs)
     for c in [i["id"] for i in cfg["rating_items"]] + ["Piece", "Time", "Note"]:
         df[c] = df[c].astype("object")
-    cc = {i["id"]: st.column_config.SelectboxColumn(labels[i["id"]], options=opts) for i in cfg["rating_items"]}
-    cc["Piece"] = (st.column_config.SelectboxColumn(L("Piece", "အပိုင်း"), options=list(dict.fromkeys(pieces + [x["Piece"] for x in recs if x["Piece"]])))
-                   if pieces else st.column_config.TextColumn(L("Piece", "အပိုင်း")))
-    cc["Mapped"] = st.column_config.CheckboxColumn(L("Mapped (sure)", "တွဲပြီး (သေချာ)"))
+    # office13: fixed widths so all columns show at ~1280px page width; long rating headings keep their full text in the "?" help
+    _rw = max(70, min(150, (850 - 72 - 104 - 66 - 130 - 66 - 84) // max(1, len(cfg["rating_items"]))))
+    cc = {i["id"]: st.column_config.SelectboxColumn(labels[i["id"]], options=opts, width=_rw, help=labels[i["id"]]) for i in cfg["rating_items"]}
+    cc["Participant ID"] = st.column_config.TextColumn(L("Person", "လူ"), width=72, help=L("Participant ID", "Participant ID"))
+    cc["Department"] = st.column_config.TextColumn(L("Dept.", "ဌာန"), width=104, help=L("Department", "ဌာန"))
+    cc["Piece"] = (st.column_config.SelectboxColumn(L("Piece", "အပိုင်း"), options=list(dict.fromkeys(pieces + [x["Piece"] for x in recs if x["Piece"]])), width=130)
+                   if pieces else st.column_config.TextColumn(L("Piece", "အပိုင်း"), width=130))
+    cc["Time"] = st.column_config.TextColumn(L("Time", "အချိန်"), width=66)
+    cc["Note"] = st.column_config.TextColumn(L("Note", "မှတ်စု"), width=84)
+    cc["Mapped"] = st.column_config.CheckboxColumn(L("Mapped", "တွဲပြီး"), width=66, help=L("Ticked when this person is mapped to a speaker with confidence 'sure'", "ဒီလူကို speaker တစ်ယောက်နဲ့ 'sure' နဲ့ တွဲထားရင် အမှန်ခြစ်"))
     with st.form("rfp_rat_form", border=False, enter_to_submit=False):
         red = st.data_editor(df, key="rfp_rat_editor", use_container_width=True, hide_index=True, num_rows="fixed",
-                             disabled=["Participant ID", "Department", "Mapped"], height=min(480, 74 + 35 * len(recs)), column_config=cc)
+                             disabled=["Participant ID", "Department", "Mapped"], height=_grid_h(len(recs), 480), column_config=cc)
         st.caption(L("Scale %d–%d. Leave a cell empty when the person was not asked; pick \"%s\" when they were asked and gave no number. A rating belongs to a Participant ID, so it can only be entered for a person you could identify."
                      % (lo, hi, NOT_SPECIFIED),
                      "Scale %d–%d။ မမေးခဲ့ရင် အကွက်ကို အလွတ်ထားပါ; မေးပေမယ့် အမှတ်မပေးရင် \"%s\" ရွေးပါ။ Rating က Participant ID နဲ့ တွဲတာမို့ ဘယ်သူလဲ သိတဲ့လူအတွက်ပဲ ထည့်လို့ရတယ်။"
@@ -1422,6 +1505,7 @@ def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_
         st.markdown("".join(html) + "</table>", unsafe_allow_html=True)
         st.caption(L("Counted in Python from the saved ratings — n is the number of people with a number, out of %d in the list." % len(resp),
                      "သိမ်းထားတဲ့ rating တွေကနေ Python နဲ့ တွက်တယ် — n က အမှတ်ပေးတဲ့ လူအရေအတွက်၊ စာရင်းထဲ %d ယောက်အနက်။" % len(resp)))
+    _page_end(st)
 
 
 def _matrix_html(mx, L, dim_labels):
@@ -1487,12 +1571,13 @@ def render_matrix(store, L, quotes, codebook=None, rfc=None, pieces=None, read_p
                              "What to check": it["reason"], "Status": it["status"], "Note": it["note"]} for it in review])
         with st.form("rfp_rev_form", border=False, enter_to_submit=False):
             red = st.data_editor(rdf, key="rfp_rev_editor", use_container_width=True, hide_index=True, num_rows="fixed",
-                                 disabled=["Piece", "Time", "Speaker", "What to check"], height=min(360, 74 + 35 * len(review)),
-                                 column_config={"Piece": st.column_config.TextColumn(L("Piece", "အပိုင်း")),
-                                                "Time": st.column_config.TextColumn(L("Time", "အချိန်")),
-                                                "What to check": st.column_config.TextColumn(L("What to check", "စစ်ရမယ့်အချက်"), width="large"),
-                                                "Status": st.column_config.SelectboxColumn(L("Status", "အခြေအနေ"), options=["open", "done"], required=True),
-                                                "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"))})
+                                 disabled=["Piece", "Time", "Speaker", "What to check"], height=_grid_h(len(review), 360),
+                                 column_config={"Piece": st.column_config.TextColumn(L("Piece", "အပိုင်း"), width=140),
+                                                "Time": st.column_config.TextColumn(L("Time", "အချိန်"), width=66),
+                                                "Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=84),
+                                                "What to check": st.column_config.TextColumn(L("What to check", "စစ်ရမယ့်အချက်"), width=350),
+                                                "Status": st.column_config.SelectboxColumn(L("Status", "အခြေအနေ"), options=["open", "done"], required=True, width=80),
+                                                "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"), width=130)})
             go_rev_save = st.form_submit_button(L("Save review list", "ပြန်စစ်ရန်စာရင်း သိမ်းမယ်"), disabled=bad_rev)
         if go_rev_save:
             new = [dict(it, status=_cell(e.get("Status")) or it["status"], note=_cell(e.get("Note")))
@@ -1501,6 +1586,12 @@ def render_matrix(store, L, quotes, codebook=None, rfc=None, pieces=None, read_p
             st.session_state["rfp_rev_flash"] = ("s", L("Review list saved.", "ပြန်စစ်ရန်စာရင်း သိမ်းပြီးပြီ။"))
             st.rerun()
         _flash_show(st, "rfp_rev_flash")
+        if any(len(it["reason"]) > 55 for it in review):
+            with st.expander(L("Read the review items in full", "ပြန်စစ်ရန်အချက်တွေ အပြည့်ဖတ်မယ်")):
+                for it in review:
+                    st.markdown('<div class="rfp-line">%s</div>' % _esc("[%s] %s%s%s — %s" % (
+                        it["status"], it["chunk_file"], (" · " + it["timestamp"]) if it["timestamp"] else "",
+                        (" · " + it["speaker"]) if it["speaker"] else "", it["reason"])), unsafe_allow_html=True)
     else:
         st.caption(L("Empty. Unsure speaker mappings, [unclear] quotes and quotes without a time are added here automatically.",
                      "ဘာမှမရှိဘူး။ မသေချာတဲ့ speaker တွဲချက်၊ [unclear] quote နဲ့ အချိန်မပါတဲ့ quote တွေ ဒီထဲ အလိုအလျောက် ရောက်လာမယ်။"))
@@ -1521,6 +1612,7 @@ def render_matrix(store, L, quotes, codebook=None, rfc=None, pieces=None, read_p
                 st.rerun()
 
     render_audit(store, L, quotes, codebook, rfc, pieces, read_piece, where="matrix")
+    _page_end(st)
 
 
 _BLANK_PERSONA_RE = re.compile(r"^\s*Pushed by\s*[—–-]?\s*·\s*Blocked by\s*[—–-]?\s*$")
@@ -1537,7 +1629,26 @@ def persona_label(name, number, L=None):
     return L(en, "အုပ်စု %d (motivation/pain code မရှိသေး)" % number) if L else en
 
 
-def audit_view(audit, personas=None, damaged=None, saved=False, saved_at=""):
+def audit_fingerprint(store, quotes, codebook=None):
+    """Short hash of everything the audit reads AS SAVED: settings, people list (no names), speaker mapping,
+    ratings and the coded-quote rows. Kept with the audit result; when it differs later, the data was saved
+    again after that audit. Reads only; never raises (returns "" when a file is damaged)."""
+    try:
+        cfg, s1 = load_config(store, codebook)
+        resp, s2 = load_respondents(store)
+        sm, s3 = load_speaker_map(store)
+        rat, s4 = load_ratings(store, cfg)
+        if "damaged" in (s1, s2, s3, s4):
+            return ""
+        rows = [{k: v for k, v in q.items() if k not in VIEW_ONLY_QUOTE_FIELDS} for q in (quotes or []) if isinstance(q, dict)]
+        blob = json.dumps({"c": cfg, "p": public_respondents(resp), "s": sm, "r": rat, "q": rows},
+                          ensure_ascii=False, sort_keys=True, default=str)
+        return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def audit_view(audit, personas=None, damaged=None, saved=False, saved_at="", inputs=""):
     """Plain display dict from rf_audit.run_audit()'s result (or the saved audit_result.json)."""
     audit = audit if isinstance(audit, dict) else {}
     checks = [c for c in audit.get("checks") or [] if isinstance(c, dict)]
@@ -1553,24 +1664,27 @@ def audit_view(audit, personas=None, damaged=None, saved=False, saved_at=""):
             "n_passed": sum(1 for c in checks if c.get("passed")),
             "base_text": _txt(base.get("base_text")) or "Base: mapped %s / total %s" % (base.get("mapped_x", 0), base.get("total_n", 0)),
             "checks": [{"name": _txt(c.get("name")), "detail": _txt(c.get("detail")), "passed": bool(c.get("passed"))} for c in checks],
-            "personas": pers, "damaged": list(damaged or []), "saved": bool(saved), "saved_at": _txt(saved_at)}
+            "personas": pers, "damaged": list(damaged or []), "saved": bool(saved), "saved_at": _txt(saved_at),
+            "inputs": _txt(inputs)}
 
 
 def run_and_save_audit(store, quotes, codebook, rfc, pieces=None, turns_of=None):
     """Run the helper's audit on B's data and keep the result. No AI, no Streamlit.
     Writes (through the store) the review list (merged, statuses kept) and
-    audit_result.json = run_audit()'s dict + 'rfp_meta' {saved_at, personas[[name, count]]}.
+    audit_result.json = run_audit()'s dict + 'rfp_meta' {saved_at, personas[[name, count]], inputs (hash)}.
     Nothing is written when a file is damaged. Returns audit_view(...)."""
     res = audit_inputs(store, list(quotes or []), codebook, rfc, pieces, turns_of)
     personas = [(p.get("name", ""), p.get("count", 0)) for p in res["personas"]]
     view = audit_view(res["audit"], personas, res["damaged"])
     if not res["damaged"]:
         review, _s = load_review_list(store)
-        save_review_list(store, sync_review(review, "audit", audit_review_wanted(res["audit"].get("review_list")), store.now()))
+        mine = {it["id"] for it in review if it["kind"] in ("speaker_map", "quote") and it["status"] == "open"}
+        save_review_list(store, sync_review(review, "audit", audit_review_wanted(res["audit"].get("review_list"), mine), store.now()))
         data = json.loads(json.dumps(res["audit"], ensure_ascii=False, default=list))
-        data["rfp_meta"] = {"saved_at": store.now(), "personas": [[n, c] for n, c in view["personas"]]}
+        data["rfp_meta"] = {"saved_at": store.now(), "personas": [[n, c] for n, c in view["personas"]],
+                            "inputs": audit_fingerprint(store, quotes, codebook)}
         write_json(store, AUDIT_RESULT_FILE, data)
-        view["saved"], view["saved_at"] = True, data["rfp_meta"]["saved_at"]
+        view["saved"], view["saved_at"], view["inputs"] = True, data["rfp_meta"]["saved_at"], data["rfp_meta"]["inputs"]
     return view
 
 
@@ -1580,7 +1694,16 @@ def load_audit_view(store):
     if state != "ok" or not isinstance(data, dict) or not isinstance(data.get("checks"), list):
         return None
     meta = data.get("rfp_meta") if isinstance(data.get("rfp_meta"), dict) else {}
-    return audit_view(data, meta.get("personas"), saved=True, saved_at=meta.get("saved_at", ""))
+    return audit_view(data, meta.get("personas"), saved=True, saved_at=meta.get("saved_at", ""), inputs=meta.get("inputs", ""))
+
+
+def audit_is_stale(store, view, quotes, codebook=None):
+    """True when the saved audit result was made from data that has been saved again since.
+    False when it cannot be told (a result saved before office13 has no hash, or a file is damaged)."""
+    if not view or not view.get("saved") or not view.get("inputs"):
+        return False
+    now = audit_fingerprint(store, quotes, codebook)
+    return bool(now) and now != view["inputs"]
 
 
 def has_persona_data(store):
@@ -1632,6 +1755,11 @@ def render_audit(store, L, quotes, codebook, rfc, pieces=None, read_piece=None, 
     if not view:
         st.caption(L("Not run yet for this project.", "ဒီ project အတွက် မစစ်ရသေးဘူး။"))
         return None
+    if audit_is_stale(store, view, quotes, codebook):
+        st.markdown('<div class="rfp-stale">%s</div>' % _esc(L(
+            "Data changed since this audit — run it again. The result below was made before the last save of the people list, speaker mapping, tags, codes or ratings.",
+            "ဒီ audit စစ်ပြီးနောက် ဒေတာ ပြောင်းသွားပြီ — ပြန်စစ်ပါ။ အောက်ကရလဒ်က လူစာရင်း၊ speaker တွဲချက်၊ tag၊ code ဒါမှမဟုတ် rating နောက်ဆုံးသိမ်းတာ မတိုင်ခင်က ရလဒ်ပါ။")),
+            unsafe_allow_html=True)
     if view["damaged"]:
         st.warning(L("Damaged file(s): %s — the audit ran on what could be read; nothing was saved." % ", ".join(view["damaged"]),
                      "ပျက်နေတဲ့ဖိုင်: %s — ဖတ်လို့ရသလောက်နဲ့ စစ်တယ်; ဘာမှ မသိမ်းဘူး။" % ", ".join(view["damaged"])))
@@ -1642,20 +1770,24 @@ def render_audit(store, L, quotes, codebook, rfc, pieces=None, read_piece=None, 
     failed = [c for c in view["checks"] if not c["passed"]]
     if compact:
         for c in failed:
-            st.write("✗ %s — %s" % (c["name"], c["detail"]))
+            st.markdown('<div class="rfp-line x">%s</div>' % _esc("✗ %s — %s" % (c["name"], c["detail"])), unsafe_allow_html=True)
         if failed:
             st.caption(L("Fix these on 3.3 Coding (Setup / Speakers / Tags & ratings), then run the audit again.",
                          "ဒါတွေကို 3.3 Coding (Setup / Speakers / Tags & ratings) မှာ ပြင်ပြီး audit ပြန်စစ်ပါ။"))
     else:
         for c in view["checks"]:
-            st.write("%s %s — %s" % ("✓" if c["passed"] else "✗", c["name"], c["detail"]))
+            st.markdown('<div class="rfp-line%s">%s</div>' % ("" if c["passed"] else " x", _esc("%s %s — %s" % ("✓" if c["passed"] else "✗", c["name"], c["detail"]))),
+                        unsafe_allow_html=True)
     if view["personas"]:
-        st.caption(L("Persona groups found: ", "တွေ့တဲ့ persona အုပ်စု: ")
-                   + "; ".join("%s (%d)" % (persona_label(n, i + 1, L), c) for i, (n, c) in enumerate(view["personas"])))
+        st.markdown('<div class="rfp-note">%s</div>' % _esc(L("Persona groups found: ", "တွေ့တဲ့ persona အုပ်စု: ")
+                    + "; ".join("%s (%d)" % (persona_label(n, i + 1, L), c) for i, (n, c) in enumerate(view["personas"]))), unsafe_allow_html=True)
     if view["saved"]:
         when = (" · " + view["saved_at"]) if view["saved_at"] else ""
-        st.caption(L("Last saved result%s (notes/audit_result.json). Audit items are merged into the review list on 3.3 Coding › Matrix. Run it again after you change the mapping, tags or ratings." % when,
-                     "နောက်ဆုံး သိမ်းထားတဲ့ ရလဒ်%s (notes/audit_result.json)။ Audit ကတွေ့တာတွေကို 3.3 Coding › Matrix က ပြန်စစ်ရန်စာရင်းထဲ ပေါင်းထည့်ထားတယ်။ တွဲချက်၊ tag၊ rating ပြင်ပြီးရင် ပြန်စစ်ပါ။" % when))
+        st.markdown('<div class="rfp-note">%s</div>' % _esc(L(
+            "Last saved result%s (notes/audit_result.json). Audit items are merged into the review list on 3.3 Coding › Matrix. Run it again after you change the mapping, tags or ratings." % when,
+            "နောက်ဆုံး သိမ်းထားတဲ့ ရလဒ်%s (notes/audit_result.json)။ Audit ကတွေ့တာတွေကို 3.3 Coding › Matrix က ပြန်စစ်ရန်စာရင်းထဲ ပေါင်းထည့်ထားတယ်။ တွဲချက်၊ tag၊ rating ပြင်ပြီးရင် ပြန်စစ်ပါ။" % when)), unsafe_allow_html=True)
+    if compact:
+        _page_end(st)     # office13: the last line of the section clears the fixed bottom bars on 3.4
     return view
 
 
