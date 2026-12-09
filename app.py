@@ -97,7 +97,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office11"
+APP_VERSION = "4.18-office12"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -10174,7 +10174,7 @@ def _s3_substep_state():
          (f"{len(_full)} full transcript(s) · 0 checked" if _full else "No full transcript yet"),
          f"စစ်ပြီး {_qc_checked} ခု" if _qc_checked else
          (f"Full transcript {len(_full)} ခု · စစ်ပြီး 0" if _full else "Full transcript မရှိသေးဘူး")),
-        (_done["3.3"], _codebook_path().exists(),
+        (_done["3.3"], _codebook_path().exists() or _cq_n > 0,  # office12: started when quotes are coded
          # load_codebook() returns the DEFAULT (26 codes) when no file is
          # saved — count codes only when a saved file exists.
          (f"{_cb_n} codes · 5 dimensions" + _cq_en) if _codebook_path().exists() and _cb_n else
@@ -11585,6 +11585,11 @@ if page == "Dashboard":
         _rfo_coded = coded_quote_counts()  # office7: [] until the researcher saves codes
     except Exception:
         _rfo_coded = []
+    try:  # office12: wording on the map only — how many saved quotes carry a code (Done rule unchanged)
+        _rfo_cq_n = sum(1 for _q in ((load_coded_quotes()[0] or {}).get("quotes") or [])
+                        if isinstance(_q, dict) and _q.get("codes"))
+    except Exception:
+        _rfo_cq_n = 0
     rfo.nav_resume_note(  # office8-A2
         set(_RF_ICONS), lambda _v: _rfo_open_substep(_v) if _v in _rfo_by_sid else _rfo_goto(_v),
         lambda _v: (f"{_v} " + _rfo_nm(_v)) if _v in _rfo_by_sid else page_label(_v))
@@ -11610,6 +11615,7 @@ if page == "Dashboard":
               "အောက်က ကိန်းဂဏန်းအားလုံး ဒီ project ရဲ့ သိမ်းထားတဲ့ ဖိုင်တွေကနေ ရေတွက်ထားတာပါ။"),
         code_title=(T("Coded quotes by code", "Code အလိုက် quote အရေအတွက်") if _rfo_coded
                     else T("Themes across interviews", "Theme အကျဉ်းချုပ်")),
+        sub_notes=({"3.3": T(f"{_rfo_cq_n} quote(s) coded", f"Quote {_rfo_cq_n} ခု code တပ်ပြီး")} if _rfo_cq_n else None),
     )
     # office-ui end
 
@@ -14315,6 +14321,27 @@ elif page == "Market Analysis":
             st.dataframe(pd.DataFrame.from_dict(_th_rows, orient="index"))
             st.caption(T("✓ n = findings in that theme for that transcript. Multi-interview analyses are not listed here — they already combine interviews.",
                          "✓ n = အဲဒီ transcript မှာ အဲဒီ theme အောက် finding အရေအတွက်။ Multi-interview analysis တွေ ဒီမှာ မပါဘူး — သူတို့က interview တွေ ပေါင်းပြီးသား။"))
+
+    # office12: Python audit on 3.4 — the SAME function as 3.3 Coding > Matrix (rf_persona.render_audit).
+    # No AI call; saves through the app's storage; a fault here never stops the page.
+    if rfp is not None:
+        st.divider()
+        try:
+            _pa_data, _pa_bad = load_coded_quotes()
+            _pa_cb, _pa_cb_bad = load_codebook()
+            if _pa_bad:
+                st.caption(T("Python audit: the saved coding file could not be read, so the audit is not shown here.",
+                             "Python audit: သိမ်းထားတဲ့ coding ဖိုင်ကို ဖတ်မရလို့ audit ကို ဒီမှာ မပြဘူး။"))
+            else:
+                rfp.render_audit(_rfp_store(), T, _pa_data.get("quotes", []), _pa_cb, rfc, _rfp_pieces(),
+                                 _rfp_read_piece, where="analysis")
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except Exception as _pa_e:
+            if type(_pa_e).__name__ in ("RerunException", "StopException", "RerunData"):
+                raise
+            st.caption(T(f"The Python audit section hit a fault and was skipped; nothing else is affected. ({type(_pa_e).__name__}: {str(_pa_e)[:200]})",
+                         f"Python audit အပိုင်းမှာ ချို့ယွင်းချက်ဖြစ်လို့ ကျော်လိုက်တယ်; တခြားဘာမှ မထိခိုက်ဘူး။ ({type(_pa_e).__name__}: {str(_pa_e)[:200]})"))
 
 elif page == "Quantitative Analysis":
     st.title("Quantitative Analysis")

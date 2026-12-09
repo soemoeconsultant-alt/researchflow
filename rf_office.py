@@ -1330,6 +1330,8 @@ _SHELL5_CSS = """
 [class*="st-key-rfo_msnow_"] button p{font-weight:700!important}
 [class*="st-key-rfo_msnow_"] button>div>span::before{content:"\\25CF";background:var(--rfo-gold);border-color:var(--rfo-gold);color:#2b2103}
 [class*="st-key-rfo_msnow_"] button>div>span::after{content:var(--rfo-t-now,"In progress");background:var(--rfo-gold);color:#2b2103}
+[class*="st-key-rfo_msprog_"] button>div>span::before{content:"\\25D0";border-color:var(--rfo-gold);color:var(--rfo-gold)}
+[class*="st-key-rfo_msprog_"] button>div>span::after{content:var(--rfo-t-now,"In progress");background:var(--rfo-gold-soft);color:var(--rfo-text)}
 .rfo-arrow2{color:var(--rfo-green2)}
 .rfo-arrow2 svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;display:block}
 .st-key-rfo_dashgrid{gap:14px!important;align-items:flex-start!important;flex-wrap:nowrap!important}
@@ -1607,9 +1609,12 @@ def _panel(key: str, title: str, sub: str = ""):
 
 
 def project_map(substeps, stage_names=None, on_open=None, current=None, key: str = "rfo_map",
-                stage_subs=None):
+                stage_subs=None, notes=None):
     """The 3 stages as boxes joined by arrows (sample B); each lists its
-    sub-steps as buttons with a done / current / not-started mark. No locks."""
+    sub-steps as buttons with a done / current / not-started mark. No locks.
+    notes (office12, optional): {sub-step id: short text} — the text is added
+    after the name, and a sub-step that is not done but has a note shows
+    "In progress" instead of "Not started". Wording only: `done` is untouched."""
     names = dict(DEFAULT_STAGE_NAMES)
     names.update(stage_names or {})
     summ = progress_summary(substeps)
@@ -1636,8 +1641,10 @@ def project_map(substeps, stage_names=None, on_open=None, current=None, key: str
                     sid = str(sid)
                     if int(sid.split(".")[0]) != n:
                         continue
-                    pre = "rfo_msdone_" if done else ("rfo_msnow_" if sid == cur else "rfo_mstodo_")
-                    st.button(f"{sid}  {L(en, mm)}", key=pre + _key(sid), use_container_width=True,
+                    note = str((notes or {}).get(sid) or "").strip()
+                    pre = "rfo_msdone_" if done else ("rfo_msnow_" if sid == cur else
+                                                       ("rfo_msprog_" if note else "rfo_mstodo_"))
+                    st.button(f"{sid}  {L(en, mm)}" + (f" · {note}" if note else ""), key=pre + _key(sid), use_container_width=True,
                               on_click=on_open, args=(sid,) if on_open else None)
             if i < len(stage_nos) - 1:
                 st.markdown('<div class="rfo-arrow2"><svg viewBox="0 0 24 24"><path d="M4 12h15M14 6l6 6-6 6"/></svg></div>',
@@ -1690,7 +1697,7 @@ def render_dashboard(project: str, substeps, kpis, code_rows=None, file_rows=Non
                      file_columns=None, file_status_col=None, stage_names=None,
                      on_open=None, on_continue=None, note: str = "", show_title: bool = True,
                      sub: str = "", code_title: str | None = None, code_unit: str = "",
-                     stage_subs=None, top=None) -> None:
+                     stage_subs=None, top=None, sub_notes=None) -> None:
     """The dashboard in the layout of sample B: heading + progress pill, four
     number cards, the project map panel, summary + files panels, one big
     continue button, the status bar. All arguments are plain data computed by
@@ -1712,7 +1719,7 @@ def render_dashboard(project: str, substeps, kpis, code_rows=None, file_rows=Non
         with _panel("map", L("Project map", "Project မြေပုံ"),
                     L("3 linked stages — click a sub-step to go straight there; nothing is locked",
                       "အဆင့် ၃ ဆင့် ဆက်ထားပုံ — အဆင့်ငယ်ကို နှိပ်ရင် အဲဒီနေရာ တန်းရောက်မယ်၊ သော့ခတ်မထားပါ")):
-            project_map(substeps, stage_names, on_open=on_open, stage_subs=stage_subs)
+            project_map(substeps, stage_names, on_open=on_open, stage_subs=stage_subs, notes=sub_notes)
         with st.container(key="rfo_dashgrid", horizontal=True):
             with _panel("codes", code_title or L("Summary", "အကျဉ်းချုပ်")):
                 code_summary(code_rows or [], unit=code_unit)
