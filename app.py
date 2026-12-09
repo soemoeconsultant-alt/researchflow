@@ -64,7 +64,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.17"
+APP_VERSION = "4.18"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -13533,17 +13533,22 @@ elif page == "Market Analysis":
                  "Plan ထားတာနဲ့ ရောက်လာတဲ့ဒေတာကို တိုက်စစ်ပါ။ Data အမျိုးအစားအလိုက် သီးခြားရေတွက်ပြီး ဖိုင်နာမည်ကို session နဲ့ အလိုအလျောက် မချိတ်ဆက်ပါ။"))
     _survey_method = "Survey" in _analysis_methods
     _qual_method = any(_m in _analysis_methods for _m in ("IDI", "FGD"))
+    # v4.18: every cell below is a string on purpose. Mixing ints with the
+    # "Not applicable" / "Not set" strings made pandas infer an object column
+    # and pyarrow then failed to serialize it (ArrowInvalid: "Could not
+    # convert 'Not applicable' ... tried to convert to int64", column
+    # "Expected"). All-string columns serialize cleanly.
     _completeness_rows = [
-        {"Check": "Planned sessions", "Expected": len(_analysis_plan),
+        {"Check": "Planned sessions", "Expected": str(len(_analysis_plan)),
          "Received / done": f"{_analysis_completed} marked Completed", "Review": "Match status to the Fieldwork Plan" if _analysis_plan else "Set the plan in Proposal & Quotation"},
-        {"Check": "Survey responses", "Expected": _analysis_sample_target if _survey_method and _analysis_sample_target else ("Not set" if _survey_method else "Not applicable"),
-         "Received / done": len(_analysis_responses), "Review": "Compare with target and quotas" if _survey_method else "No Survey method in this project"},
-        {"Check": "Recruitment-list entries", "Expected": _analysis_sample_target if _qual_method and _analysis_sample_target else ("Not set" if _qual_method else "Not applicable"),
-         "Received / done": _analysis_participants, "Review": "List entries do not confirm attendance" if _qual_method else "No IDI / FGD method in this project"},
-        {"Check": "Qualitative sessions / full transcripts", "Expected": _analysis_qual_sessions,
+        {"Check": "Survey responses", "Expected": str(_analysis_sample_target) if _survey_method and _analysis_sample_target else ("Not set" if _survey_method else "Not applicable"),
+         "Received / done": str(len(_analysis_responses)), "Review": "Compare with target and quotas" if _survey_method else "No Survey method in this project"},
+        {"Check": "Recruitment-list entries", "Expected": str(_analysis_sample_target) if _qual_method and _analysis_sample_target else ("Not set" if _qual_method else "Not applicable"),
+         "Received / done": str(_analysis_participants), "Review": "List entries do not confirm attendance" if _qual_method else "No IDI / FGD method in this project"},
+        {"Check": "Qualitative sessions / full transcripts", "Expected": str(_analysis_qual_sessions),
          "Received / done": f"{len(full_files)} full transcript(s); {len(pending)} group(s) unmerged", "Review": "Match each transcript to its session" if _qual_method else "Not applicable"},
         {"Check": "Survey source files", "Expected": "As specified in plan", "Received / done": f"{len(_analysis_survey_files)} file(s), {_analysis_survey_rows} row(s)", "Review": "Confirm file coverage and duplicates"},
-        {"Check": "Transcript quality review", "Expected": len(full_files),
+        {"Check": "Transcript quality review", "Expected": str(len(full_files)),
          "Received / done": f"{_analysis_qc_checked} checked; {_analysis_qc_needs} need correction", "Review": "Resolve flagged items on Data Cleansing" if _analysis_qc_needs or _analysis_qc_checked < len(full_files) else "Review complete"},
     ]
     st.dataframe(pd.DataFrame(_completeness_rows), use_container_width=True, hide_index=True)
