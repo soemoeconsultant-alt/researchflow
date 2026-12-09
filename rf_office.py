@@ -1038,6 +1038,7 @@ def _nav_goto(page) -> None:
     (rf_design._goto), so any other code that relies on them keeps working."""
     st.session_state["rf_page"] = page
     st.session_state["_rf_clicked"] = True
+    st.session_state["_rfo_nav"] = True      # office6: next run starts with the veil
 
 
 def render_top_nav(stages, current_page=None, top_items=None, bottom_items=None,
@@ -1332,7 +1333,7 @@ def shell_css(mode: str | None = None) -> str:
     mode = "dark" if str(mode or "").lower() == "dark" else "light"
     app_vars = ":root,.stApp{" + "".join(f"--rfd-{k}:{v};" for k, v in _SHELL_APP_VARS[mode].items()) + "}"
     return (_vars_css(mode) + app_vars + _CSS + _SHELL_CSS + _SHELL5_CSS
-            + (_SHELL5_DARK if mode == "dark" else ""))
+            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", ""))
 
 
 def shell_title(project: str, user: str = "", version: str = "", app_name: str = "ResearchFlow Master",
@@ -1344,6 +1345,7 @@ def shell_title(project: str, user: str = "", version: str = "", app_name: str =
     tip = " · ".join(x for x in (str(user or ""), ("v" + str(version)) if version else "") if x)
     st.markdown(
         '<div class="rfo-title"><div class="rfo-app"><span class="rfo-badge">RF</span>' + _esc(app_name)
+        + (('<span class="rfo-sub">' + _esc(user) + '</span>') if user else "")
         + '</div><div class="rfo-file">' + mid + '</div><div class="rfo-user" title="' + _esc(tip) + '">'
         + _esc(initials) + '</div></div>', unsafe_allow_html=True)
 
@@ -1504,6 +1506,10 @@ _KPI_ICONS = [
     '<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>',
 ]
 _KPI_TONES = ["", "blue", "gold", "orange"]
+_KPI_NAMED = {   # office6: an item may name its icon as a 4th field
+    "audio": '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1"/><rect x="17" y="14" width="4" height="6" rx="1"/>',
+    "files": '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
+}
 _DOT_COLORS = ["#146c43", "#2563a8", "#d4af37", "#d97706", "#6d4fc2"]
 
 
@@ -1515,7 +1521,8 @@ def kpi_cards(items) -> None:
         value, label = it[0], it[1]
         tone = it[2] if len(it) > 2 and it[2] in ("gold", "blue", "red", "orange") else _KPI_TONES[i % 4]
         cards.append('<div class="rfo-kpi ' + tone + '"><div class="rfo-ic"><svg viewBox="0 0 24 24">'
-                     + _KPI_ICONS[i % 4] + "</svg></div><div><b>" + _esc(value) + "</b><span>"
+                     + (_KPI_NAMED.get(it[3]) if len(it) > 3 and it[3] in _KPI_NAMED else _KPI_ICONS[i % 4])
+                     + "</svg></div><div><b>" + _esc(value) + "</b><span>"
                      + _esc(label) + "</span></div></div>")
     st.markdown('<div class="rfo-kpis">' + "".join(cards) + "</div>", unsafe_allow_html=True)
 
@@ -1650,3 +1657,132 @@ def render_dashboard(project: str, substeps, kpis, code_rows=None, file_rows=Non
             st.success(L("All sub-steps are done.", "အဆင့်ငယ် အားလုံး ပြီးပြီ။"))
     status_bar("Dashboard · " + L(f"{summ['done']} / {summ['total']} done", f"{summ['done']} / {summ['total']} ပြီး"),
                note)
+
+
+# --------------------------------------------------------------------------- #
+# office-6 — fixes after the live check of office5 (look/helpers only)
+# --------------------------------------------------------------------------- #
+_SHELL6_CSS = """
+/* 1 · summary pane always fully visible above the two bottom bars */
+.st-key-rfo_work>[data-testid="stLayoutWrapper"]:has(>.st-key-rfo_side){top:.6rem!important}
+.st-key-rfo_side{display:flex!important;flex-direction:column!important;flex-wrap:nowrap!important;max-height:max(14.5rem,calc(100vh - var(--rfo-chrome-h,14.1rem) - 5rem))!important}
+.st-key-rfo_side>[data-testid="stElementContainer"]{flex:1 1 auto!important;min-height:2.3rem!important;overflow-y:auto!important;overflow-x:hidden!important;height:auto!important}
+.st-key-rfo_side>[data-testid="stLayoutWrapper"]{flex:0 0 auto!important;height:auto!important}
+.rfo-side-h{position:sticky;top:0;z-index:1;padding:.34rem .9rem!important;font-size:.9rem!important}
+.rfo-side-b{padding:.25rem .9rem .1rem!important}
+.rfo-sum-row{padding:.2rem 0!important;font-size:.84rem!important;line-height:1.35!important}
+.rfo-sum-row>span{white-space:nowrap;flex:0 0 auto}
+.rfo-sum-row>b{min-width:0;overflow-wrap:anywhere}
+.st-key-rfo_side_btns [class*="st-key-next_stage_"] button{min-height:1.8rem!important}
+.st-key-rfo_side_btns [class*="st-key-next_stage_"] button p{font-size:.78rem!important;white-space:nowrap!important;overflow:hidden;text-overflow:ellipsis;font-weight:600!important}
+.st-key-rfo_side>[data-testid="stElementContainer"]{scrollbar-width:thin}
+.st-key-rfo_side_btns{padding:.35rem .8rem .45rem!important;gap:.3rem!important;border-top:1px solid var(--rfo-line)}
+§ .st-key-rfo_side_btns [class*="st-key-rf_s3_nav"],§ .st-key-rfo_side_btns [class*="st-key-rf_s2_nav"]{gap:.35rem!important}
+.st-key-rfo_side_btns [data-testid="stHorizontalBlock"]{gap:.35rem!important}
+.st-key-rfo_side_btns button{min-height:2rem!important;padding:.15rem .5rem!important}
+.st-key-rfo_side_btns button p{font-size:.86rem!important;line-height:1.3!important}
+.st-key-rfo_side_btns [data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"]>style:only-child){display:none!important}
+@media (max-width:900px){.st-key-rfo_side{max-height:none!important}}
+[data-testid="stLayoutWrapper"]:has(>.st-key-rfo_sheets){display:contents!important}
+/* 2 · ribbon labels: whole words only, two even lines */
+.st-key-rfo_rib [class*="st-key-rfo_rgt_"]{align-items:stretch!important}
+.st-key-rfo_rib button{width:auto!important;min-width:4.5rem!important;max-width:7.6rem!important;padding:.3rem .4rem!important;height:100%!important;align-items:flex-start!important}
+.st-key-rfo_rib button [data-testid="stMarkdownContainer"],.st-key-rfo_rib button p{word-break:normal!important;overflow-wrap:normal!important;hyphens:none!important}
+.st-key-rfo_rib button p{display:block!important;white-space:normal!important;text-wrap:balance;max-width:6.7rem;min-height:2.5em;margin:0 auto!important}
+/* 3 · one control only: the section radios are driven by the sheet tabs */
+.st-key-rd_tab_radio,.st-key-fw_tab_radio,.st-key-dc_tab_radio{display:none!important}
+/* 4 · nothing spills out of the sheet */
+.st-key-rfo_canvas_b{min-width:0!important;max-width:100%!important}
+.st-key-rfo_canvas_b .rfo-grid-wrap{max-width:100%;overflow-x:auto}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.wrap td{white-space:normal!important;overflow-wrap:break-word;word-break:normal}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.wrap td:first-child{white-space:nowrap!important}
+§ [data-testid="stMarkdownContainer"] table.rfo-grid.wrap th{white-space:nowrap}
+/* 5 · keep the end of the sheet-tab bar clear of the host's fixed button */
+.st-key-rfo_sheets{padding-right:11rem!important}
+/* 6 · language button: Myanmar text needs a little more size and height to stay readable */
+.st-key-rfo_ntabs [class*="st-key-rfo_ntabx_"] button{line-height:1.9!important;padding:.2rem .8rem!important}
+.st-key-rfo_ntabs [class*="st-key-rfo_ntabx_"] button p{font-family:"Noto Sans Myanmar","Pyidaungsu","Myanmar Text","Segoe UI",system-ui,sans-serif!important;font-size:.9rem!important;font-weight:400!important;line-height:1.9!important;letter-spacing:0!important}
+/* title bar: who is signed in, small, after the app name */
+.rfo-title .rfo-sub{font-weight:400;font-size:.78rem;opacity:.78;margin-left:.15rem;white-space:nowrap}
+@media (max-width:900px){.rfo-title .rfo-sub{display:none}}
+""".replace("§", _M)
+
+# 8 · while a page change is loading, the previous page's leftovers are hidden
+_VEIL_CSS = """
+§ [data-testid="stMainBlockContainer"] [data-stale="true"]:not(:has(.rfo-status)):not(.st-key-rfo_chrome [data-stale="true"]){opacity:0!important;transition:none!important;pointer-events:none!important}
+§ .st-key-rfo_chrome .st-key-rfo_ribslot [data-stale="true"]{opacity:0!important;transition:none!important;pointer-events:none!important}
+§ .st-key-rfo_sheets [data-stale="true"]{opacity:0!important}
+§ [data-stale="true"]:has(.rfo-status){opacity:1!important}
+§ [data-stale="true"] .rfo-status span{opacity:0!important}
+§ [data-testid="stMainBlockContainer"]:has([data-stale="true"]) .st-key-rfo_canvas::before{content:"%s";display:block;padding:.9rem 1.1rem;font-size:.95rem;color:var(--rfo-muted)}
+""".replace("§", _M)
+
+RIBBON_SHORT = {}
+
+
+def nav_flag() -> None:
+    """Call from a navigation callback: the next run starts with the veil
+    (old page leftovers hidden), and a tab click left unfinished by an
+    interrupted run can no longer override this navigation."""
+    st.session_state["_rfo_nav"] = True
+    st.session_state.pop("_rf_clicked", None)
+
+
+def nav_veil() -> None:
+    """Call once per run, as early as possible (right after set_page_config).
+    Always writes exactly one style element, so nothing below it shifts.
+    After a page change it hides what is left over from the previous page
+    until this run has redrawn it; on ordinary reruns it is empty."""
+    if st.session_state.pop("_rfo_nav", False):
+        css = _VEIL_CSS % L("Opening…", "ဖွင့်နေသည်…")
+    else:
+        css = ""
+    # the element that carries a style only never takes room (also before sign-in)
+    css = ('[data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"]>style:only-child)'
+           '{display:none!important}') + css
+    st.markdown("<style>" + css + "</style>", unsafe_allow_html=True)
+
+
+def sheet_panels(n: int, active: int = 0, key: str = "rfo_tabp"):
+    """n containers of which only `active` is shown — the body of a page whose
+    sections are chosen by the bottom sheet tabs. Like st.tabs, every body
+    still runs, so widget values and logic are unchanged."""
+    n = max(1, int(n))
+    try:
+        active = int(active)
+    except Exception:
+        active = 0
+    if not 0 <= active < n:
+        active = 0
+    css = "".join('.st-key-%s_%d,[data-testid="stLayoutWrapper"]:has(>.st-key-%s_%d){display:none!important}'
+                  % (key, i, key, i) for i in range(n) if i != active)
+    st.markdown("<style>" + css + "</style>", unsafe_allow_html=True)
+    return [st.container(key="%s_%d" % (key, i)) for i in range(n)]
+
+
+def grid_table(rows, columns=None) -> None:
+    """Green-header table whose long text wraps inside the sheet (no cut-off
+    columns). rows: list of dicts; columns: [(key, header)] or None = all keys."""
+    rows = list(rows or [])
+    if not rows:
+        return
+    cols = list(columns) if columns else [(k, k) for k in rows[0].keys()]
+    head = "".join("<th>" + _esc(h) + "</th>" for _k, h in cols)
+    body = "".join("<tr>" + "".join("<td>" + _esc(r.get(k, "")) + "</td>" for k, _h in cols) + "</tr>" for r in rows)
+    st.markdown('<div class="rfo-grid-wrap"><table class="rfo-grid wrap"><thead><tr>' + head
+                + "</tr></thead><tbody>" + body + "</tbody></table></div>", unsafe_allow_html=True)
+
+
+def fit_columns(widths, labels=None, skip=()):
+    """column_config entries that only set a pixel width (and, optionally, a
+    shorter header) so a wide editor fits the sheet. Column keys and types
+    are untouched. widths: {column: px}; labels: {column: header}."""
+    out = {}
+    for name, px in (widths or {}).items():
+        if name in skip:
+            continue
+        try:
+            out[name] = st.column_config.Column((labels or {}).get(name), width=int(px))
+        except Exception:
+            pass
+    return out

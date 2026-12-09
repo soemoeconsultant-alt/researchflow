@@ -68,10 +68,15 @@ st.set_page_config(
     page_icon=_rf_page_icon(),
     layout="wide"
 )
+# office6: one (usually empty) style element; after a page change it hides the previous page's leftovers
+try:
+    rfo.nav_veil()
+except Exception:
+    pass
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.12-office5"
+APP_VERSION = "4.12-office6"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -10091,6 +10096,7 @@ def batch_run_queue(queue, status_box=None, mode="fgd"):
 def _rfo_open_substep(sid):
     """Open sub-step "1.1" … "3.5". Button callback: runs before the rerun,
     so setting the page here is enough (same idea as _s3_go_substep)."""
+    rfo.nav_flag()  # office6
     _n, _k = (int(_x) for _x in str(sid).split("."))
     if _n == 3:
         _s3_go_substep(_k - 1)
@@ -10105,12 +10111,28 @@ def _rfo_open_substep(sid):
 
 # office-ui start — office5: icon ribbon + formula line (inside the chrome), then the page frame
 def _rfo_goto(_p):
+    rfo.nav_flag()  # office6
     st.session_state["page"] = _p
 
 
 def _rfo_go_way2(_i, _pid, _tab):
+    rfo.nav_flag()  # office6
     st.session_state["s2_open"] = _i
     _s2_go_way(_pid, _tab)
+
+
+# office6: sheet tabs that only switch a section inside the open page
+def _rfo_set_tab(_key, _val):
+    st.session_state[_key] = _val
+
+
+_RFO_P12_TABS = [("1 · Plan & fieldwork", "၁ · Plan နဲ့ Fieldwork"), ("2 · Proposal", "၂ · Proposal"),
+                 ("3 · Quotation", "၃ · Quotation"), ("4 · Client approval", "၄ · Client အတည်ပြုချက်")]
+_RFO_RD_TABS = [("Screener", "Screener"), ("Discussion Guide", "Discussion Guide")]
+_RFO_FW_TABS = [("Collect data", "ဒေတာကောက်ယူရန်"), ("Participants", "ပါဝင်သူများ"),
+                ("Sessions & audio", "Session နဲ့ အသံ"), ("Progress", "တိုးတက်မှု")]
+_RFO_DC_TABS = [("Quality checks", "အရည်အသွေးစစ်ဆေးရန်"), ("Review & correct", "ပြန်စစ်ပြီး ပြင်ရန်"),
+                ("Audit trail", "ပြင်ဆင်မှုမှတ်တမ်း"), ("Survey data", "Survey ဒေတာ")]
 
 
 _RFO_ICON = {
@@ -10184,23 +10206,42 @@ if _stage_no:
             _rfo_ids = _s34_visible_pages(_rfo_ids)
         if len(_rfo_ids) > 1:
             _rfo_sheets = [(_PAGE_SHORT.get(_pid, page_label(_pid)), page == _pid, _rfo_goto, (_pid,)) for _pid in _rfo_ids]
+        elif page == "Data Cleansing" and _rfo_cur_i == 1:
+            # office6: 3.2's four sections (the page's hidden "Section" radio, same key) as sheet tabs
+            _rfo_ct = st.session_state.get("dc_tab_request", st.session_state.get("dc_tab_radio", 0))
+            _rfo_sheets = [(T(_en, _mm), _rfo_ct == _ti, _rfo_set_tab, ("dc_tab_request", _ti))
+                           for _ti, (_en, _mm) in enumerate(_RFO_DC_TABS)]
     elif _stage_no == 2:
+        # office6: the sheet tabs are the only section control now (the page's "Section" radio is hidden):
+        # first the ways this sub-step offers, then the open page's other sections, so nothing is unreachable.
         _rfo_ways = _s2_ways(_rfo_cur_i)
-        if len(_rfo_ways) > 1:
-            for _pid, _tab, _wlen, _wlmm in _rfo_ways:
-                if _pid == "Research Design":
-                    _rfo_ct = st.session_state.get("rd_tab_request", st.session_state.get("rd_tab_radio", 0))
-                else:
-                    _rfo_ct = st.session_state.get("fw_tab_request", st.session_state.get("fw_tab_radio", 0))
-                _rfo_sheets.append((T(_wlen, _wlmm), page == _pid and _rfo_ct == _tab, _rfo_go_way2,
-                                    (_rfo_cur_i, _pid, _tab)))
+        _rfo_seen = set()
+        for _pid, _tab, _wlen, _wlmm in _rfo_ways:
+            if _pid == "Research Design":
+                _rfo_ct = st.session_state.get("rd_tab_request", st.session_state.get("rd_tab_radio", 0))
+            else:
+                _rfo_ct = st.session_state.get("fw_tab_request", st.session_state.get("fw_tab_radio", 0))
+            _rfo_seen.add((_pid, _tab))
+            _rfo_sheets.append((T(_wlen, _wlmm), page == _pid and _rfo_ct == _tab, _rfo_go_way2,
+                                (_rfo_cur_i, _pid, _tab)))
+        if page in ("Research Design", "Fieldworks"):
+            _rfo_rk = "rd_tab" if page == "Research Design" else "fw_tab"
+            _rfo_ct = st.session_state.get(_rfo_rk + "_request", st.session_state.get(_rfo_rk + "_radio", 0))
+            for _ti, (_en, _mm) in enumerate(_RFO_RD_TABS if page == "Research Design" else _RFO_FW_TABS):
+                if (page, _ti) not in _rfo_seen:
+                    _rfo_sheets.append((T(_en, _mm), _rfo_ct == _ti, _rfo_set_tab, (_rfo_rk + "_request", _ti)))
+    elif page == "Proposal & Quotation":
+        # office6: 1.2's four sections were st.tabs inside the page; now sheet tabs
+        _rfo_ct = st.session_state.get("rfo_p12_tab", 0)
+        _rfo_sheets = [(T(_en, _mm), _rfo_ct == _ti, _rfo_set_tab, ("rfo_p12_tab", _ti))
+                       for _ti, (_en, _mm) in enumerate(_RFO_P12_TABS)]
     _rfo_summary = [(T("Status", "အခြေအနေ"), _rfo_st[0])]
     if _rfo_sum_en:
         _rfo_summary.append((T("Saved so far", "သိမ်းပြီးသား"), T(_rfo_sum_en, _rfo_sum_mm)))
     if _rfo_next_sid:
         _rfo_summary.append((T("Next step", "နောက်တစ်ဆင့်"),
                              f"{_rfo_next_sid} " + T(_rfo_by_sid[_rfo_next_sid][1], _rfo_by_sid[_rfo_next_sid][2])))
-    _rfo_summary.append((T("Overall progress", "စုစုပေါင်း တိုးတက်မှု"), f"{_rfo_done_n} / {len(_rfo_all_subs)}"))
+    # office6: "Overall progress" row not drawn here — the formula line and the status bar already show N / 10
     _rfo_stage_nm = T(_STAGE_SHORT[_stage_no], _STAGE_SHORT_MM[_stage_no])
     _rfo_status_left = f"{_rfo_cur_sid} {_rfo_cur_nm}"
     _rfo_frame = rfo.frame_begin(
@@ -10278,8 +10319,7 @@ if page == "Dashboard":
             (len(_resp_rows), T("Interviews done", "အင်တာဗျူး ပြီးစီးမှု")),
             (len(_transcripts), T("Transcripts ready", "Transcript အဆင်သင့်ဖြစ်မှု"), "gold"),
             (len(_reports), T("Reports ready", "Report အဆင်သင့်ဖြစ်မှု"), "blue"),
-            (f"{_rfo_sum['pct']}%", T(f"{_rfo_sum['done']} of {_rfo_sum['total']} sub-steps done",
-                                      f"အဆင့်ငယ် {_rfo_sum['total']} ခုအနက် {_rfo_sum['done']} ခု ပြီးပြီ")),
+            (len(_audio), T("Audio files", "အသံဖိုင်"), "orange", "audio"),
         ],
         code_rows=[(_t, sum(_c.values())) for _t, _c in _rfo_themes.items()],
         file_rows=[{"time": _a[0], "file": _a[1], "what": _a[2], "status": (_a[3], "done")}
@@ -10668,12 +10708,9 @@ elif page == "Proposal & Quotation":
     _progress_cols[3].metric(T("Client approval", "Client အတည်ပြုချက်"), T(_approval_status, _approval_status))
     st.caption(T("Work from left to right: agree the plan, prepare the proposal, enter costs, then record the client's decision.",
                  "ဘယ်မှညာသို့ အစဉ်လိုက်လုပ်ပါ — Plan သဘောတူ၊ Proposal ပြင်ဆင်၊ ကုန်ကျစရိတ်ဖြည့်၊ ပြီးမှ Client ဆုံးဖြတ်ချက် မှတ်ပါ။"))
-    _plan_tab, _proposal_tab, _quotation_tab, _approval_tab = st.tabs([
-        T("1 · Plan & fieldwork", "၁ · Plan နဲ့ Fieldwork"),
-        T("2 · Proposal", "၂ · Proposal"),
-        T("3 · Quotation", "၃ · Quotation"),
-        T("4 · Client approval", "၄ · Client အတည်ပြုချက်"),
-    ])
+    # office6: the four sections are chosen by the bottom sheet tabs (rfo_p12_tab); every body still runs, like st.tabs
+    _plan_tab, _proposal_tab, _quotation_tab, _approval_tab = rfo.sheet_panels(
+        4, st.session_state.get("rfo_p12_tab", 0), key="rfo_p12")
     with _plan_tab:
         st.subheader(T("Agreed research approach", "သဘောတူမယ့် သုတေသနနည်းလမ်း"))
         _approach_idx = DESIGN_APPROACHES.index(_design.get("approach")) if _design.get("approach") in DESIGN_APPROACHES else None
@@ -10747,7 +10784,10 @@ elif page == "Proposal & Quotation":
                                  "Moderator": _ed_str(_r.get("moderator")), "Moderator seat": _ed_str(_r.get("moderator_seat")),
                                  "Venue": _ed_str(_r.get("venue"))})
         _fw_edited = st.data_editor(pd.DataFrame(_fw_rows, columns=_fw_cols), num_rows="dynamic", use_container_width=True, key="fw_editor", column_config={
-            "Method": st.column_config.SelectboxColumn(T("Method", "Method"), options=["", "IDI", "FGD", "Survey"]),
+            **rfo.fit_columns({"Session": 84, "Group": 80, "Date": 80, "Time": 62, "Seats": 66, "Recruited": 90,
+                               "Confirmed": 98, "Moderator": 94, "Moderator seat": 90, "Venue": 68},
+                              labels={"Moderator seat": T("Mod. seat", "Mod. seat")}),
+            "Method": st.column_config.SelectboxColumn(T("Method", "Method"), options=["", "IDI", "FGD", "Survey"], width=80),
         })
         st.caption(T("Dates are plain text (YYYY-MM-DD). Seats = respondents per session; Recruited covers no-shows.", "ရက်စွဲကို စာသားဖြင့်ထည့်ပါ (YYYY-MM-DD)။ Seats က session တစ်ခုစီအတွက် respondent အရေအတွက်၊ Recruited က မလာသူအစား ခေါ်ထားသူများပါ။"))
         if _fw:
@@ -10869,7 +10909,7 @@ elif page == "Research Design":
         ("Screener", "Screener", _saved_screener_ready),
         ("Discussion Guide", "Discussion Guide", bool((_design.get("dg_text") or "").strip()) or list(_design.get("methods") or []) == ["Survey"]),
     ]
-    st.caption(" · ".join(("✓ " if _done else "○ ") + T(_en, _mm) for _en, _mm, _done in _summary_items))
+    # office6: this line repeated the section choice (now the bottom sheet tabs); not drawn
     st.caption(T("Create and review the Screener first. Draft the Discussion Guide after it.",
                  "Screener ကို အရင်ရေးပြီး စစ်ပါ။ ပြီးမှ Discussion Guide ကို ရေးပါ။"))
     # v4.11 (Phase 4): st.tabs cannot be set programmatically, so the two
@@ -12568,9 +12608,8 @@ elif page == "Data Cleansing":
         st.caption(T("The three 1–5 ratings from the discussion guide are recorded here so they are not mistaken for codes. Summarise ratings in Python (counts and averages from the recorded numbers) — never tag quotes with them and never let AI invent them.",
                      "Discussion guide ထဲက 1–5 rating ၃ ခုကို code နဲ့ မမှားအောင် ဒီမှာ သီးသန့်မှတ်ထားပါတယ်။ Rating တွေကို Python နဲ့ပဲ စုစည်းပါ (မှတ်ထားတဲ့ ဂဏန်းတွေကနေ အရေအတွက်နဲ့ ပျမ်းမျှ တွက်) — စကားတွေကို ဒီ tag နဲ့ မတပ်ပါနဲ့, AI ကို ဂဏန်း မဖန်တီးခိုင်းပါနဲ့။"))
         if _cb_ratings:
-            st.dataframe(pd.DataFrame([{"ID": r.get("id", ""), "Name": r.get("name_en", ""), "နာမည်": r.get("name_mm", ""),
-                                        "Definition": r.get("definition", ""), "Source": r.get("source", "")} for r in _cb_ratings]),
-                         use_container_width=True, hide_index=True)
+            rfo.grid_table([{"ID": r.get("id", ""), "Name": r.get("name_en", ""), "နာမည်": r.get("name_mm", ""),
+                             "Definition": r.get("definition", ""), "Source": r.get("source", "")} for r in _cb_ratings])
         # --- codes grouped by dimension ---
         for _dim in _CODEBOOK_DIMENSIONS:
             _dim_codes = [c for c in _cb_codes if c.get("dimension") == _dim["id"]]
@@ -13648,6 +13687,7 @@ elif page == "Prompt Library":
 # office5: close the canvas; the step buttons live in the summary pane (sample B)
 if _rfo_frame is not None:
     _rfo_frame.close()
+_stage_no = PAGE_STAGE.get(page)  # office6: the hidden old Dashboard cards overwrite this name
 _rfo_btn_box = (_rfo_frame.buttons if (_rfo_frame is not None and _rfo_frame.buttons is not None)
                 else st.container(key="rfo_tail"))
 with _rfo_btn_box:
