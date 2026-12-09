@@ -949,7 +949,12 @@ _SHELL_CSS = """
 /* office3: Streamlit's own fixed header no longer covers the title bar; label under the strip removed; room for "Manage app" */
 [data-testid="stHeader"]{display:none!important}
 .rfo-strip-label{display:none!important}
-.rfo-status{padding-right:10rem!important}
+.rfo-status{padding-right:15rem!important}
+/* office4: old project/search row removed; closed accordion rows hidden (the strip above already lists the sub-steps) */
+[class*="st-key-rf_topbar_"]{display:none!important}
+[class*="st-key-s2_row_"],[class*="st-key-s3_row_"]{display:none!important}
+§ [class*="st-key-rfo_navt_"] button p{white-space:nowrap!important;overflow:visible!important}
+§ [class*="st-key-rfo_navt_"] button{padding:.2rem .1rem!important;overflow:visible!important}
 § [class*="st-key-rfo_navt_"] button [data-testid="stIconMaterial"]{display:none!important}
 /* ---- title bar + the project/search row joined under it ---- */
 .rfo-title{background:var(--rfo-title-bg)!important;border-radius:0!important;padding:.45rem .9rem!important;min-height:3rem}
@@ -1119,7 +1124,7 @@ def render_top_nav(stages, current_page=None, top_items=None, bottom_items=None,
     for i, t in enumerate(bottom_items):
         entries.append((f"b{i}", str(t[1]), t[0], t[0] == page))
     tools = list(tools or [])
-    weights = [3] * len(entries) + [1.4] * len(tools)
+    weights = [3] * len(entries) + [2] * len(tools)
     with st.container(key=key):
         cols = st.columns(weights) if weights else []
         for col, (suffix, label, target, on) in zip(cols, entries):

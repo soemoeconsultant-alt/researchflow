@@ -71,7 +71,7 @@ st.set_page_config(
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.12-office3"
+APP_VERSION = "4.12-office4"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -8504,7 +8504,7 @@ page = st.session_state["page"]
 
 # Design copy: the top bar is drawn above (rf.render_topbar). The search text it
 # holds feeds the app's own search below, unchanged.
-_search_q = st.session_state.get("rf_tbq_main", "")
+_search_q = ""  # office4: search row removed
 if page in _RF_ICONS:
     rf.title_icon(_RF_ICONS[page])
 if _search_q:
@@ -10152,6 +10152,17 @@ if page == "Dashboard":
     _stages = stage_status()
     _cur_step = next((i + 1 for i, _s in enumerate(_stages) if _stage_badge(_s)[1] != "done"), None)
     # office-ui start — Office dashboard; every number is computed from this project's own files.
+    # office4: the project picker lives here now (top project/search row removed).
+    _rfo_plist = [str(_p) for _p in projects]
+    if len(_rfo_plist) > 1:
+        def _rfo_pick_project():
+            _t = st.session_state.get("rfo_open_project")
+            if _t and _t != current_project():
+                st.session_state["project_select_target"] = _t
+        if st.session_state.get("rfo_open_project") not in _rfo_plist or "project_select_target" not in st.session_state:
+            st.session_state["rfo_open_project"] = current_project() if current_project() in _rfo_plist else _rfo_plist[0]
+        st.selectbox(T("Open project", "Project ဖွင့်ရန်"), _rfo_plist, key="rfo_open_project",
+                     on_change=_rfo_pick_project)
     _resp_header, _resp_rows = read_responses()
     _rfo_subs = substep_status()
     _rfo_sum = rfo.progress_summary(_rfo_subs)
