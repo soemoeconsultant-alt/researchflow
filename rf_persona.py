@@ -1130,6 +1130,8 @@ table.rfp-grid tr.t td{background:#f3f3f3;font-weight:600}
 table.rfp-grid.rfp-full{width:100%;table-layout:fixed}
 table.rfp-grid.rfp-full td,table.rfp-grid.rfp-full th{text-align:left;white-space:normal;overflow-wrap:anywhere;word-break:break-word;vertical-align:top;min-width:0}
 .rfp-end{height:1rem}
+.rfp-rev{font-size:13px;color:#33475b;background:#f1f5f9;border:1px solid #d5dde6;border-left:4px solid #6b7f95;border-radius:4px;
+  padding:6px 10px;margin:2px 0 10px 0;white-space:normal;overflow-wrap:anywhere}
 </style>"""
 
 
@@ -1168,8 +1170,9 @@ def _flash_show(st, key):
 
 
 def _page_end(st):
-    """office13: room under the last line of a sheet, so it can be scrolled clear of the fixed bottom bars."""
-    st.markdown('<div class="rfp-end"></div>', unsafe_allow_html=True)
+    """office13 drew a spacer here. office15: nothing is drawn — the page keeps its own room above the fixed
+    bottom bars (rf_office), and the extra element only added an empty band under the last line."""
+    return None
 
 
 def _grid_h(n_rows, cap=520, extra=0):
@@ -1833,6 +1836,33 @@ def audit_is_stale(store, view, quotes, codebook=None):
     return bool(now) and now != view["inputs"]
 
 
+def review_open_note(store, L=None, where="matrix", limit=2):
+    """office15: one plain line that keeps OPEN REVIEW ITEMS apart from the audit's pass / fail.
+    The audit counts checks; the review list holds things a person still has to look at. An audit can pass
+    13/13 while the review list has open items — said in so many words, so the two are not read as one.
+    Returns "" when the list is empty of open items or cannot be read. Reads only; no audit logic."""
+    try:
+        items, state = load_review_list(store)
+    except Exception:  # noqa: BLE001
+        return ""
+    if state == "damaged":
+        return ""
+    opened = [it for it in items or [] if isinstance(it, dict) and it.get("status") == "open"]
+    if not opened:
+        return ""
+    n = len(opened)
+    first = [_txt(it.get("reason")) for it in opened[:limit] if _txt(it.get("reason"))]
+    more = n - len(first)
+    tail_en = ("; ".join(first) + (" (+%d more)" % more if more > 0 and first else "")) if first else ""
+    place_en = "in the review list on this sheet" if where == "matrix" else "on 3.3 Coding \u203a Matrix"
+    place_mm = "ဒီ sheet က ပြန်စစ်ရန်စာရင်းမှာ" if where == "matrix" else "3.3 Coding \u203a Matrix မှာ"
+    en = "Review list: %d open item%s to look at by hand (%s)%s. Open review items are not failed checks; they do not change the audit result above." % (
+        n, "" if n == 1 else "s", place_en, (" \u2014 " + tail_en) if tail_en else "")
+    mm = "ပြန်စစ်ရန်စာရင်း: ကိုယ်တိုင် ကြည့်ရမယ့်အချက် %d ခု ဖွင့်ထားဆဲ (%s)%s။ ဒါတွေက မအောင်တဲ့ စစ်ချက် မဟုတ်ဘူး; အပေါ်က audit ရလဒ်ကို မပြောင်းဘူး။" % (
+        n, place_mm, (" \u2014 " + tail_en) if tail_en else "")
+    return L(en, mm) if L else en
+
+
 def has_persona_data(store):
     """True when this project has a people list or a speaker mapping saved."""
     return bool(load_respondents(store)[0] or load_speaker_map(store)[0])
@@ -1894,6 +1924,9 @@ def render_audit(store, L, quotes, codebook, rfc, pieces=None, read_piece=None, 
         "Audit: %s (%d/%d checks passed)" % ("PASSED" if view["passed"] else "FAILED", view["n_passed"], view["n_checks"]),
         "Audit: %s (စစ်ချက် %d/%d အောင်)" % ("အောင်" if view["passed"] else "မအောင်", view["n_passed"], view["n_checks"])))
     st.markdown('<div class="rfp-base">%s</div>' % _esc(view["base_text"]), unsafe_allow_html=True)
+    _rev_note = review_open_note(store, L, where)     # office15: open review items, apart from the checks
+    if _rev_note:
+        st.markdown('<div class="rfp-rev">%s</div>' % _esc(_rev_note), unsafe_allow_html=True)
     failed = [c for c in view["checks"] if not c["passed"]]
     if compact:
         for c in failed:

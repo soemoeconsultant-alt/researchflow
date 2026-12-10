@@ -1433,7 +1433,7 @@ def shell_css(mode: str | None = None) -> str:
     mode = "dark" if str(mode or "").lower() == "dark" else "light"
     app_vars = ":root,.stApp{" + "".join(f"--rfd-{k}:{v};" for k, v in _SHELL_APP_VARS[mode].items()) + "}"
     return (_vars_css(mode) + app_vars + _CSS + _SHELL_CSS + _SHELL5_CSS
-            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", "") + globals().get("_SHELL7_CSS", "") + globals().get("_SHELL8_CSS_A1", "") + globals().get("_SHELL8_CSS_A2", "") + globals().get("_SHELL8_CSS_B", "") + globals().get("_SHELL9_CSS", "") + globals().get("_SHELL13_CSS", "") + globals().get("_SHELL14_CSS", ""))
+            + (_SHELL5_DARK if mode == "dark" else "") + globals().get("_SHELL6_CSS", "") + globals().get("_SHELL7_CSS", "") + globals().get("_SHELL8_CSS_A1", "") + globals().get("_SHELL8_CSS_A2", "") + globals().get("_SHELL8_CSS_B", "") + globals().get("_SHELL9_CSS", "") + globals().get("_SHELL13_CSS", "") + globals().get("_SHELL14_CSS", "") + globals().get("_SHELL15_CSS", ""))
 
 
 def shell_title(project: str, user: str = "", version: str = "", app_name: str = "ResearchFlow Master",
@@ -2623,3 +2623,1045 @@ _SHELL14_CSS = """
 .stApp [data-testid="stMain"] [data-testid="stMainBlockContainer"],.stApp [data-testid="stMain"] .block-container{padding-bottom:3.5rem!important}
 .st-key-rfo_sheets:has([data-testid="stElementContainer"]:not([data-stale="true"]) button) [data-testid="stElementContainer"][data-stale="true"]{display:none!important}
 """
+
+
+# --- office15 ----------------------------------------------------------------------------------
+# G1 · room under the page, measured on the real app (root font 14px): the white sheet ended 18px above the
+#      sheet-tab bar, but 55px above the status bar on pages that have NO sheet tabs (1.1 Client Brief): the
+#      page padding always kept room for both bars. Now the room is counted from the bars that are really
+#      there: the status-bar element no longer takes a row of its own (it is fixed to the window anyway, its
+#      empty row only added one more gap), 2.1rem under the work row, and page padding 3.5rem with sheet
+#      tabs / 0.9rem without. The sheet ends about 12px above the topmost fixed bar in both cases.
+# G2 · top tab row: a stage tab changes its key when it becomes the open one, so while the page loads the
+#      previous run's copy stayed beside the new one ("3 Analysis + Report" twice) — the same left-over
+#      pattern as the sheet tabs in office14. A left-over tab is taken out of the row as soon as this run has
+#      drawn at least one tab.
+_SHELL15_CSS = """
+.stApp [data-testid="stMain"] [data-testid="stMainBlockContainer"] [data-testid="stElementContainer"]:has(.rfo-status){position:absolute!important;height:0!important;min-height:0!important;margin:0!important}
+.st-key-rfo_work{margin-bottom:2.1rem!important}
+.stApp [data-testid="stMain"] [data-testid="stMainBlockContainer"]:not(:has(.st-key-rfo_sheets button)),.stApp [data-testid="stMain"] .block-container:not(:has(.st-key-rfo_sheets button)){padding-bottom:.9rem!important}
+.st-key-rfo_ntabs:has([data-testid="stElementContainer"]:not([data-stale="true"]) button) [data-testid="stElementContainer"][data-stale="true"]{display:none!important}
+"""
+
+
+# G3 · top tab row (owner, 2026-12-10): "Prompt Library" is not offered any more — a view-only list of the AI
+#      prompts, no use to a researcher. "Profile" leaves the row too and opens from the round initials at the
+#      right end of the title bar (one click). The row now holds Dashboard · the 3 stages · New project, left
+#      aligned; the space after them is kept free for tabs to come. The page code in app.py stays as it is.
+#      A session that is already on "Prompt Library" (or comes back to it through a saved address) is sent to
+#      the first top tab (Dashboard) — no error, no bounce. "Profile" stays a normal page, only its door moved.
+NAV_HIDDEN_PAGES = ("Prompt Library",)      # not reachable from the Office menu at all
+NAV_USER_PAGES = ("Profile",)               # no tab; opened by the initials in the title bar
+_render_top_nav_pre15 = render_top_nav
+_shell_title_pre15 = shell_title
+
+_SHELL15_USER_CSS = """
+.st-key-rfo_chrome{position:relative!important}
+.st-key-rfo_chrome:has(.st-key-rfo_userbtn) .rfo-title .rfo-user{visibility:hidden!important}
+.st-key-rfo_chrome .st-key-rfo_userbtn{position:absolute!important;top:.42rem!important;right:.8rem!important;width:1.75rem!important;height:1.75rem!important;min-height:0!important;margin:0!important;padding:0!important;z-index:6!important;opacity:1!important}
+.st-key-rfo_userbtn div{width:1.75rem!important;height:1.75rem!important;min-height:0!important}
+.st-key-rfo_userbtn button{width:1.75rem!important;height:1.75rem!important;min-width:0!important;min-height:0!important;padding:0!important;margin:0!important;border-radius:50%!important;background:#fff!important;border:0!important;box-shadow:none!important;display:flex!important;align-items:center!important;justify-content:center!important;cursor:pointer!important}
+.st-key-rfo_userbtn button div{width:auto!important;height:auto!important}
+.st-key-rfo_userbtn button p{color:var(--rfo-green)!important;font-weight:700!important;font-size:.7rem!important;line-height:1!important;margin:0!important;white-space:nowrap!important;font-family:"Segoe UI",system-ui,sans-serif!important}
+.st-key-rfo_userbtn button:hover,.st-key-rfo_userbtn button:focus-visible{box-shadow:0 0 0 2px var(--rfo-gold)!important;background:#fff!important}
+"""
+_SHELL15_USER_ON = ".st-key-rfo_userbtn button{box-shadow:0 0 0 2px var(--rfo-gold)!important}"
+_SHELL15_CSS = _SHELL15_CSS + _SHELL15_USER_CSS
+
+
+def shell_title(project: str, user: str = "", version: str = "", app_name: str = "ResearchFlow Master",
+                initials: str = "SM", note: str = "") -> None:
+    """office15: the same title bar; the initials and the tooltip are remembered so that the round button
+    drawn with the tab row (render_top_nav) shows the same letters in the same place."""
+    try:
+        st.session_state["_rfo_user_ini"] = str(initials or "")[:3]
+        st.session_state["_rfo_user_tip"] = " · ".join(x for x in (str(user or ""), ("v" + str(version)) if version else "") if x)
+    except Exception:  # noqa: BLE001
+        pass
+    _shell_title_pre15(project, user, version, app_name=app_name, initials=initials, note=note)
+
+
+def nav_visible_items(items):
+    """[(page, label)] without the pages that have no tab (NAV_HIDDEN_PAGES, NAV_USER_PAGES). Pure."""
+    off = set(NAV_HIDDEN_PAGES) | set(NAV_USER_PAGES)
+    return [t for t in list(items or []) if not (t and t[0] in off)]
+
+
+def render_top_nav(stages, current_page=None, top_items=None, bottom_items=None, **kw):
+    """office15: the tab row without the pages that have no tab, plus the round initials button (title bar,
+    right end) that opens Profile. Same return rule as before: a click made on this run wins, otherwise the
+    app's own page is followed."""
+    both = [t for t in list(top_items or []) + list(bottom_items or []) if t]
+    top, bottom = nav_visible_items(top_items), nav_visible_items(bottom_items)
+    home = top[0][0] if top else (stages[0]["pages"][0] if stages and stages[0].get("pages") else None)
+    user_page = next((t[0] for t in both if t[0] in NAV_USER_PAGES), None)
+    ss = st.session_state
+    if current_page in NAV_HIDDEN_PAGES:
+        current_page = home
+    if ss.get("rf_page") in NAV_HIDDEN_PAGES:
+        ss["rf_page"] = home
+        ss.pop("_rf_clicked", None)
+    if ss.get(_NAV_LAST) in NAV_HIDDEN_PAGES:
+        ss[_NAV_LAST] = home
+    if user_page and ss.get("_rf_clicked") and ss.get("rf_page") == user_page:
+        ss.pop("_rf_clicked", None)          # the initials were clicked: this run opens Profile
+        current_page = user_page
+    page = _render_top_nav_pre15(stages, current_page, top_items=top, bottom_items=bottom, **kw)
+    if user_page:
+        # no help= here: with a tooltip Streamlit draws the button twice (desktop + touch copy)
+        st.button(ss.get("_rfo_user_ini") or "SM", key="rfo_userbtn", on_click=_nav_goto, args=(user_page,))
+        if page == user_page:
+            st.markdown("<style>" + _SHELL15_USER_ON + "</style>", unsafe_allow_html=True)
+    return page
+
+
+# --- office16 ----------------------------------------------------------------------------------
+# Owner, 2026-12-10 03:09: "re-do the layout well — placement more systematic" and "build the menu bar in a
+# more complete form". Look + menu only: no data function, no saved file, no AI call. Only this file changed.
+#
+# H1 · ONE spacing system (root font 14px; every size below is a step of 4px):
+#        page margin 16px · steps 4 / 8 / 12 / 16px
+#        title bar 40px · menu row 36px · ribbon 84px (tools 56 + caption 18 + 6/4 air) · formula line 32px
+#        sheet-tab bar 36px · status bar 28px
+#      One left edge at 16px for: logo, first menu label, first ribbon tool, the name box of the formula line,
+#      the work sheet, the first sheet tab, the status text. Right edge 16px for the title cluster, the note of
+#      the formula line and the sheet / Summary pane.
+# H2 · title bar: logo + name left, the project name in the true middle of the window, and ONE right cluster:
+#      language · theme · round initials (all three one click away, same height, 8px apart). The two small
+#      buttons left the menu row.
+# H3 · menu bar (Office): Home · Brief · Fieldwork · Analysis + Report · Review · Files · View · Help (office19: no stage numbers).
+#      Home and the stage tabs open a page as before. Review / Files / View / Help do not change the page: they
+#      switch the ribbon to their own groups (click the tab again, or any page tab, to get the page's ribbon back).
+#      Every tool calls something the app already has — the app's own callbacks are taken from the tools the app
+#      passes to shell_ribbon() (same functions the sub-step buttons, the "Actions" group and the sheet tabs call).
+#      A tool whose function is not found is not drawn. "New project" is in the Home ribbon (it was there already)
+#      and has no tab of its own (NAV_RIBBON_PAGES).
+# H4 · the gap between the formula line and the sheet: three hidden left-overs of the old layout each added one
+#      14px row gap (58px in all). They no longer take a row: the sheet starts 12px under the formula line.
+# H5 · Profile / New project bodies (app.py, CSS only): the avatar sits next to the name, the three Settings
+#      rows are label + control side by side (not at the far right), the cards keep a readable width.
+NAV_RIBBON_PAGES = ("New Project",)        # reachable from the Home ribbon; no tab of its own
+MENU16 = (("review", "Review", "စစ်ဆေးရန်"), ("files", "Export", "ထုတ်ယူရန်"),
+          ("view", "View", "မြင်ကွင်း"), ("help", "Help", "အကူအညီ"))
+MENU_FILE = ("file", "File", "File")       # H6: the first tab — opens the backstage screen (Excel "File")
+_MENU16_IDS = (MENU_FILE[0],) + tuple(m[0] for m in MENU16)
+_BS_VIEW = "_rfo_bs_view"
+_MENU_KEY, _MENU_SIG, _MENU_HELP = "_rfo_menu", "_rfo_menu_sig", "_rfo_help"
+
+_SHELL16_CSS = """
+:root{--r16-m:1.143rem;--r16-1:.286rem;--r16-2:.571rem;--r16-3:.857rem;--r16-title:2.857rem;--r16-menu:2.571rem;--r16-fx:2.286rem;--r16-tool:4.286rem;--r16-cap:1.286rem}
+/* H4 · hidden left-overs take no row; one 12px step between the top-level blocks */
+§ [data-testid="stMainBlockContainer"]>[data-testid="stVerticalBlock"]{gap:var(--r16-3)!important}
+§ [data-testid="stMainBlockContainer"]>[data-testid="stVerticalBlock"]>[data-testid="stLayoutWrapper"]:has(>[class*="st-key-rf_topbar"]),
+§ [data-testid="stMainBlockContainer"]>[data-testid="stVerticalBlock"]>[data-testid="stElementContainer"]:has(.rf-stage-line),
+§ [data-testid="stMainBlockContainer"]>[data-testid="stVerticalBlock"]>[data-testid="stElementContainer"]:has(>.stHtml script),
+§ [data-testid="stMainBlockContainer"]>[data-testid="stVerticalBlock"]>[data-testid="stElementContainer"]:has(>.stMarkdown style):not(:has(.rfo-status)){position:absolute!important;height:0!important;min-height:0!important;margin:0!important;overflow:hidden!important}
+§ [data-testid="stMainBlockContainer"]>[data-testid="stVerticalBlock"]>*:not(:has(>.st-key-rfo_chrome)){padding-left:var(--r16-m)!important;padding-right:var(--r16-m)!important}
+.st-key-rfo_work{gap:var(--r16-m)!important}
+/* H1/H2 · title bar */
+.st-key-rfo_chrome{border-left:0!important;border-right:0!important}
+.rfo-title{position:relative!important;min-height:var(--r16-title)!important;height:var(--r16-title)!important;padding:0 var(--r16-m)!important;gap:var(--r16-2)!important;box-sizing:border-box!important}
+.rfo-title .rfo-app{gap:var(--r16-2)!important;min-width:0;max-width:34%;overflow:hidden}
+.rfo-title .rfo-sub{margin-left:var(--r16-1)!important;overflow:hidden;text-overflow:ellipsis}
+.rfo-title .rfo-file{position:absolute!important;left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;flex:none!important;max-width:30%!important;font-weight:600;opacity:1!important}
+.rfo-title .rfo-user,.rfo-title .rfo-sub{display:none!important}
+.st-key-rfo_tools [data-testid="stMarkdown"],.st-key-rfo_tools [data-testid="stMarkdownContainer"]{display:flex!important;align-items:center!important;height:2rem!important}
+.st-key-rfo_tools .st-key-rfo_userbtn button p{font-size:.786rem!important}
+.st-key-rfo_tools .rfo-uname{color:#fff;font-size:.9rem;white-space:nowrap;opacity:.95;padding-left:var(--r16-2);border-left:1px solid rgba(255,255,255,.28);line-height:1.6;display:block}
+.st-key-rfo_tools [data-testid="stMarkdownContainer"] p{margin:0!important}
+.st-key-rfo_tools [data-testid="stMarkdown"]>div,.st-key-rfo_tools [data-testid="stMarkdownContainer"],.st-key-rfo_tools [data-testid="stMarkdownContainer"] p{height:2rem!important;min-height:0!important;margin:0!important;padding:0!important;display:flex!important;align-items:center!important}
+.st-key-rfo_tools .rfo-uname{line-height:1.2!important}
+.st-key-rfo_chrome .st-key-rfo_tools .st-key-rfo_userbtn button{border-radius:50%!important;overflow:hidden!important}
+[class*="st-key-rfo_bs_row_"] [data-testid="stButton"]{display:flex!important;align-items:center!important}
+[class*="st-key-rfo_bs_row_"] button{height:2.571rem!important}
+.st-key-rfo_chrome .st-key-rfo_tools{position:absolute!important;top:0!important;right:var(--r16-m)!important;height:var(--r16-title)!important;width:auto!important;display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;align-items:center!important;justify-content:flex-end!important;gap:var(--r16-2)!important;z-index:6!important;margin:0!important;padding:0!important}
+.st-key-rfo_tools [data-testid="stElementContainer"]{width:auto!important;flex:0 0 auto!important;margin:0!important;opacity:1!important}
+.st-key-rfo_tools [data-testid="stElementContainer"][data-stale="true"]{opacity:1!important}
+.st-key-rfo_tools [class*="st-key-rfo_ntabx_"] button{height:2rem!important;min-height:0!important;min-width:4.9rem!important;padding:0 var(--r16-3)!important;margin:0!important;display:flex!important;align-items:center!important;justify-content:center!important;background:rgba(255,255,255,.10)!important;border:1px solid rgba(255,255,255,.38)!important;border-radius:6px!important;box-shadow:none!important;line-height:1!important;overflow:visible!important}
+.st-key-rfo_tools [class*="st-key-rfo_ntabx_"] button:hover{background:rgba(255,255,255,.22)!important}
+.st-key-rfo_tools [class*="st-key-rfo_ntabx_"] button [data-testid="stMarkdownContainer"]{overflow:visible!important;height:auto!important}
+.st-key-rfo_tools [class*="st-key-rfo_ntabx_"] button p{font-family:"Noto Sans Myanmar","Pyidaungsu","Myanmar Text","Segoe UI",system-ui,sans-serif!important;color:#fff!important;font-size:.86rem!important;font-weight:400!important;line-height:1.9!important;white-space:nowrap!important;margin:0!important;overflow:visible!important}
+.st-key-rfo_chrome .st-key-rfo_tools .st-key-rfo_userbtn{position:static!important;top:auto!important;right:auto!important;width:2rem!important;height:2rem!important}
+.st-key-rfo_tools .st-key-rfo_userbtn div,.st-key-rfo_tools .st-key-rfo_userbtn button{width:2rem!important;height:2rem!important}
+.st-key-rfo_tools .st-key-rfo_userbtn button div{width:auto!important;height:auto!important}
+/* H1/H3 · menu row */
+.st-key-rfo_ntabs{height:var(--r16-menu)!important;min-height:var(--r16-menu)!important;padding:0 calc(var(--r16-m) - var(--r16-3))!important;gap:var(--r16-1)!important;align-items:flex-end!important;flex-wrap:nowrap!important;overflow:hidden!important;box-sizing:border-box!important}
+.st-key-rfo_ntabs button{height:2.286rem!important;padding:0 var(--r16-3)!important;display:flex!important;align-items:center!important}
+.st-key-rfo_ntabs button p{line-height:1.9!important;font-size:.93rem!important}
+
+/* H1 · ribbon: equal group heights, one icon size, labels on one line, captions on one line */
+.st-key-rfo_rib{padding:.429rem var(--r16-m) 0!important;min-height:6rem!important;box-sizing:border-box!important;align-items:stretch!important}
+.st-key-rfo_rib [class*="st-key-rfo_rg_"]{padding:0 var(--r16-2) var(--r16-1)!important;justify-content:flex-start!important;align-items:stretch!important;height:100%!important;box-sizing:border-box!important}
+.st-key-rfo_rib>[data-testid="stLayoutWrapper"]:first-child [class*="st-key-rfo_rg_"]{padding-left:0!important}
+.st-key-rfo_rib>[data-testid="stLayoutWrapper"]{align-self:stretch!important}
+.st-key-rfo_rib [class*="st-key-rfo_rgt_"]{height:var(--r16-tool)!important;min-height:var(--r16-tool)!important;gap:var(--r16-1)!important;align-items:stretch!important}
+.st-key-rfo_rib [class*="st-key-rfo_rgt_"] [data-testid="stElementContainer"],.st-key-rfo_rib [class*="st-key-rfo_rgt_"] [data-testid="stElementContainer"]>div,.st-key-rfo_rib [class*="st-key-rfo_rgt_"] [data-testid="stButton"]{height:100%!important}
+.st-key-rfo_rib button{min-width:4.286rem!important;max-width:6.857rem!important;height:100%!important;padding:var(--r16-1) var(--r16-1) 0!important;align-items:flex-start!important;justify-content:center!important}
+.st-key-rfo_rib button>div>span{gap:.286rem!important}
+.st-key-rfo_rib button [data-testid="stIconMaterial"]{font-size:1.714rem!important;width:1.714rem!important;height:1.714rem!important}
+.st-key-rfo_rib button p{font-size:.786rem!important;line-height:1.2!important;min-height:2.4em!important;max-width:6.2rem!important}
+.rfo-gl{height:var(--r16-cap)!important;line-height:var(--r16-cap)!important;margin:0!important;font-size:.714rem!important;text-align:center!important;letter-spacing:.01em}
+/* H1 · formula line */
+.rfo-fx{height:var(--r16-fx)!important;min-height:var(--r16-fx)!important;padding:0 var(--r16-m)!important;gap:var(--r16-2)!important;box-sizing:border-box!important}
+.rfo-fx b{min-width:3.43rem;text-align:center;box-sizing:border-box;line-height:1.5;padding:0 var(--r16-2)!important}
+/* H1 · bottom bars */
+.st-key-rfo_sheets{padding-left:calc(var(--r16-m) - var(--r16-3))!important}
+.rfo-status{padding-left:var(--r16-m)!important;height:2rem!important;box-sizing:border-box!important;align-items:center!important}
+/* H5 · Profile + New project bodies (app.py pages; CSS only) */
+.st-key-rfo_canvas_b .st-key-rf_card_profile{max-width:40rem!important}
+.st-key-rf_card_profile [data-testid="stHorizontalBlock"]{gap:var(--r16-3)!important;align-items:center!important}
+.st-key-rf_card_profile [data-testid="stHorizontalBlock"]>[data-testid="stColumn"]:first-child{flex:0 0 3.2rem!important;width:3.2rem!important;min-width:0!important}
+.st-key-rf_card_profile [data-testid="stHorizontalBlock"]>[data-testid="stColumn"]:last-child{flex:1 1 auto!important;min-width:0!important}
+.st-key-rf_card_profile [data-testid="stHorizontalBlock"]>[data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"]{gap:0!important}
+.st-key-rfo_canvas_b [data-testid="stHorizontalBlock"]:has(.rf-side-label){max-width:40rem!important;gap:var(--r16-m)!important;align-items:center!important;padding:var(--r16-1) 0!important;border-bottom:1px dashed var(--rfo-line)}
+.st-key-rfo_canvas_b [data-testid="stHorizontalBlock"]:has(.rf-side-label)>[data-testid="stColumn"]:first-child{flex:0 0 10rem!important;width:10rem!important;min-width:0!important}
+.st-key-rfo_canvas_b [data-testid="stHorizontalBlock"]:has(.rf-side-label)>[data-testid="stColumn"]:last-child{flex:1 1 auto!important;min-width:0!important}
+.st-key-rfo_canvas_b .rf-side-label{margin:0!important}
+.st-key-rfo_canvas_b:has(.st-key-np_name) [data-testid="stTextInput"],.st-key-rfo_canvas_b:has([class*="st-key-np_name"]) [data-testid="stTextInput"]{max-width:40rem!important}
+/* H6 · File backstage (Excel "File" screen) */
+.st-key-rfo_bs{position:fixed!important;inset:0!important;z-index:999990!important;display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;gap:0!important;background:var(--rfo-surface)!important;width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;align-items:stretch!important}
+.st-key-rfo_bs [data-testid="stElementContainer"]{opacity:1!important}
+.st-key-rfo_bs>[data-testid="stLayoutWrapper"]:has(>.st-key-rfo_bs_side){flex:0 0 15rem!important;width:15rem!important}
+.st-key-rfo_bs>[data-testid="stLayoutWrapper"]:has(>.st-key-rfo_bs_main){flex:1 1 auto!important;min-width:0!important;overflow-y:auto!important}
+.st-key-rfo_bs_side{background:var(--rfo-green)!important;height:100vh!important;padding:var(--r16-m) 0!important;gap:0!important;box-sizing:border-box!important}
+.st-key-rfo_bs_side [data-testid="stElementContainer"],.st-key-rfo_bs_side [data-testid="stButton"]{width:100%!important;margin:0!important}
+.st-key-rfo_bs_side button{width:100%!important;height:3.143rem!important;min-height:0!important;justify-content:flex-start!important;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;padding:0 var(--r16-m) 0 1.714rem!important}
+.st-key-rfo_bs_side button>div{justify-content:flex-start!important;width:100%!important}
+.st-key-rfo_bs_side button>div>span{justify-content:flex-start!important}
+.st-key-rfo_bs_side [class*="st-key-rfo_bsi_"]:not(:has([data-testid="stIconMaterial"])) button,.st-key-rfo_bs_side [class*="st-key-rfo_bson_"]:not(:has([data-testid="stIconMaterial"])) button{padding-left:4.5rem!important}
+.st-key-rfo_bs_side button:hover{background:rgba(255,255,255,.14)!important}
+.st-key-rfo_bs_side button p{color:#fff!important;font-size:1rem!important;font-weight:400!important;white-space:nowrap!important}
+.st-key-rfo_bs_side button>div>span>span:first-child:has([data-testid="stIconMaterial"]){width:1.43rem!important;height:1.43rem!important;flex:0 0 1.43rem!important;margin-right:var(--r16-3)!important}
+.st-key-rfo_bs_side button [data-testid="stIconMaterial"]{color:#fff!important;font-size:1.43rem!important;width:1.43rem!important;height:1.43rem!important;margin:0!important}
+.st-key-rfo_bs_side .st-key-rfo_bs_back{margin-bottom:var(--r16-3)!important}
+.st-key-rfo_bs_side .st-key-rfo_bs_back button>div>span>span:first-child,.st-key-rfo_bs_side .st-key-rfo_bs_back button [data-testid="stIconMaterial"]{font-size:2.143rem!important;width:2.143rem!important;height:2.143rem!important;flex-basis:2.143rem!important}
+.st-key-rfo_bs_side [class*="st-key-rfo_bson_"] button{background:rgba(0,0,0,.28)!important}
+.st-key-rfo_bs_side [class*="st-key-rfo_bson_"] button p{font-weight:700!important}
+.st-key-rfo_bs_side .rfo-bs-sep{height:1px;background:rgba(255,255,255,.4);margin:var(--r16-3) 2.143rem var(--r16-3) 1.714rem}
+.st-key-rfo_bs_main{padding:2rem 3rem 3rem 4.286rem!important;gap:var(--r16-3)!important;max-width:84rem;box-sizing:border-box!important}
+.st-key-rfo_bs_main .rfo-bs-h1{font-size:2rem;font-weight:400;color:var(--rfo-text);margin:0 0 var(--r16-2);line-height:1.3}
+.st-key-rfo_bs_main .rfo-bs-h2{font-size:1.286rem;font-weight:400;color:var(--rfo-text);margin:var(--r16-2) 0 0;padding-top:var(--r16-m);border-top:1px solid var(--rfo-line)}
+.st-key-rfo_bs_main .rfo-bs-tab{display:inline-block;font-size:1.143rem;font-weight:600;color:var(--rfo-text);border-bottom:3px solid var(--rfo-fx-ink,var(--rfo-green));padding:0 var(--r16-1) var(--r16-1);margin-top:var(--r16-m)}
+.st-key-rfo_bs_main .rfo-bs-note{color:var(--rfo-muted);font-size:.857rem;margin:0}
+.st-key-rfo_bs_new{gap:var(--r16-m)!important;align-items:flex-start!important}
+.st-key-rfo_bs_new [data-testid="stElementContainer"]{width:auto!important;flex:0 0 auto!important}
+.st-key-rfo_bs_new,.st-key-rfo_bs_new [data-testid="stElementContainer"],.st-key-rfo_bs_new [data-testid="stButton"]{height:11.143rem!important;min-height:11.143rem!important}
+.st-key-rfo_bs_new button{width:12.857rem!important;height:11.143rem!important;padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important;display:block!important}
+.st-key-rfo_bs_new button>div{display:block!important;width:100%}
+.st-key-rfo_bs_new button>div>span{display:flex!important;flex-direction:column!important;align-items:center!important;gap:var(--r16-2)!important}
+.st-key-rfo_bs_new button>div>span>span:first-child{width:12.857rem!important;height:8.571rem!important;flex:0 0 8.571rem!important;border:1px solid var(--rfo-line)!important;border-radius:2px;background:linear-gradient(var(--rfo-line) 1px,transparent 1px) 0 0/100% 1.43rem,linear-gradient(90deg,var(--rfo-line) 1px,transparent 1px) 0 0/3.2rem 100%,var(--rfo-surface);display:flex!important;align-items:center!important;justify-content:center!important;box-sizing:border-box}
+.st-key-rfo_bs_new button [data-testid="stIconMaterial"]{font-size:2.857rem!important;width:2.857rem!important;height:2.857rem!important;color:var(--rfo-fx-ink,var(--rfo-green))!important;margin:0!important;background:var(--rfo-surface);border-radius:50%}
+.st-key-rfo_bs_new button:hover>div>span>span:first-child{border-color:var(--rfo-fx-ink,var(--rfo-green))!important;box-shadow:0 0 0 1px var(--rfo-fx-ink,var(--rfo-green))}
+.st-key-rfo_bs_new button p{font-size:1rem!important;font-weight:600!important;color:var(--rfo-text)!important}
+.rfo-bs-head,[class*="st-key-rfo_bs_row_"]{display:grid!important;grid-template-columns:minmax(14rem,2.2fr) 1.3fr 1fr!important;column-gap:var(--r16-m)!important;align-items:center!important}
+.rfo-bs-head{color:var(--rfo-muted);font-size:.929rem;padding:var(--r16-2) var(--r16-3);border-bottom:1px solid var(--rfo-line)}
+[class*="st-key-rfo_bs_row_"]{padding:var(--r16-2) var(--r16-3)!important;border-bottom:1px solid var(--rfo-line)!important;min-height:4rem;gap:0 var(--r16-m)!important}
+[class*="st-key-rfo_bs_row_"]:hover{background:var(--rfo-sel)}
+[class*="st-key-rfo_bs_row_"] [data-testid="stElementContainer"]{width:auto!important;margin:0!important;min-width:0}
+[class*="st-key-rfo_bs_row_"] button{background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;min-height:0!important;height:auto!important;justify-content:flex-start!important;width:100%!important}
+[class*="st-key-rfo_bs_row_"] button>div{justify-content:flex-start!important;width:100%!important}
+[class*="st-key-rfo_bs_row_"] button>div>span{justify-content:flex-start!important}
+[class*="st-key-rfo_bs_row_"] button p{font-size:1.143rem!important;color:var(--rfo-text)!important;font-weight:400!important;text-align:left!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+[class*="st-key-rfo_bs_row_"] button>div>span>span:first-child{width:1.857rem!important;height:1.857rem!important;flex:0 0 1.857rem!important;margin-right:var(--r16-3)!important}
+[class*="st-key-rfo_bs_row_"] button [data-testid="stIconMaterial"]{color:var(--rfo-fx-ink,var(--rfo-green))!important;font-size:1.857rem!important;width:1.857rem!important;height:1.857rem!important;margin:0!important}
+[class*="st-key-rfo_bs_row_"] button>div>span{align-items:center!important}
+[class*="st-key-rfo_bs_row_"] [data-testid="stElementContainer"]{display:flex!important;align-items:center!important}
+[class*="st-key-rfo_bs_row_"] [data-testid="stMarkdown"]{width:100%}
+[class*="st-key-rfo_bs_row_"] button:hover p{text-decoration:underline}
+[class*="st-key-rfo_bs_row_"] .rfo-bs-c{color:var(--rfo-muted);font-size:.929rem;line-height:1.4}
+[class*="st-key-rfo_bs_row_"] .rfo-bs-c b{color:var(--rfo-text);font-weight:600}
+[class*="st-key-rfo_bs_row_"] [data-testid="stMarkdownContainer"] p{margin:0!important}
+.rfo-bs-tbl{width:100%;border-collapse:collapse;font-size:.929rem}
+.rfo-bs-tbl th{font-weight:400;background:transparent!important;color:var(--rfo-muted)!important;text-align:left;padding:var(--r16-2) var(--r16-3);border-bottom:1px solid var(--rfo-line)}
+.rfo-bs-tbl,.rfo-bs-tbl tr,.rfo-bs-tbl td,.rfo-bs-tbl th{border-left:0!important;border-right:0!important;border-top:0!important;background:transparent!important}
+.rfo-bs-tbl td{padding:var(--r16-2) var(--r16-3);border-bottom:1px solid var(--rfo-line);color:var(--rfo-text)}
+@media (max-width:760px){.st-key-rfo_bs>[data-testid="stLayoutWrapper"]:has(>.st-key-rfo_bs_side){flex-basis:9rem!important;width:9rem!important}.st-key-rfo_bs_main{padding:1rem!important}.rfo-bs-head,[class*="st-key-rfo_bs_row_"]{grid-template-columns:1fr!important}}
+/* H8 · Templates selectbox: his option labels are long — let them run on one line */
+.st-key-templates_kind,.st-key-templates_pick{max-width:60rem!important}
+.st-key-templates_pick [data-testid="stMarkdownContainer"] p,.st-key-templates_pick [role="option"]{white-space:nowrap!important}
+/* help card */
+.rfo-help h4{margin:.2rem 0 .3rem!important;font-size:1rem!important;color:var(--rfo-fx-ink,var(--rfo-green))}
+.rfo-help p,.rfo-help li{font-size:.9rem;line-height:1.6;margin:0 0 .2rem}
+.rfo-help ul{margin:0 0 .5rem 1.1rem;padding:0}
+.rfo-help .rfo-help-v{color:var(--rfo-muted);font-size:.82rem;border-top:1px solid var(--rfo-line);padding-top:.4rem;margin-top:.4rem}
+@media (max-width:900px){.rfo-title .rfo-file{display:none!important}.st-key-rfo_ntabs{flex-wrap:wrap!important;height:auto!important;overflow:visible!important}}
+""".replace("§", _M)
+
+_shell_css_pre16 = shell_css
+
+
+def shell_css(mode: str | None = None) -> str:
+    """office16: the same shell CSS plus the one spacing system (H1–H5). Pure."""
+    return _shell_css_pre16(mode) + _SHELL16_CSS
+
+
+
+# ================= office19 =================================================================================
+# I1 · the stage tabs carry no number: Brief · Fieldwork · Analysis + Report (sub-step numbers 1.1 … 3.5 stay).
+#      The Home ribbon's "Stages" tools lose their "1 · " prefix the same way (label only, same callbacks).
+# I2 · OPTIONAL, off by default: RFO_SPLIT_ANALYSIS_REPORT = True draws the stage-3 tab as two menu tabs,
+#      "Analysis" (3.1–3.4) and "Report" (3.5 + the tools of the "Export" tab, which then has no tab of its own).
+#      Menu grouping only: stages, sub-step ids, pages and saved data are the same in both modes.
+#      (Local preview without editing the file: environment variable RFO_SPLIT=1.)
+RFO_SPLIT_ANALYSIS_REPORT = False
+_O19_PART, _O19_LAST_A = "_rfo19_part", "_rfo19_last_a"
+_O19_NUM = re.compile(r"^\s*\d+\s*[·.\-]?\s+")
+
+
+def split_on() -> bool:
+    import os as _os
+    return bool(RFO_SPLIT_ANALYSIS_REPORT) or _os.environ.get("RFO_SPLIT") == "1"
+
+
+def _o19_G(tools=None) -> dict:
+    """The app's namespace, read from the title-bar tools the app passes in (else {})."""
+    for tool in list(tools or st.session_state.get("_rfo_tools16") or []):
+        gl = getattr(tool[1] if len(tool) > 1 else None, "__globals__", None)
+        if isinstance(gl, dict) and ("_rfo_open_substep" in gl or "_STAGE_SECTIONS" in gl):
+            return gl
+    return {}
+
+
+def _o19_hidden(G) -> set:
+    try:
+        return set((G["_ui_custom"]().get("hidden") or [])) if callable(G.get("_ui_custom")) else set()
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def split_where(page, pages3, G=None):
+    """(part, sub-step index) of a stage-3 page: part "a" (3.1–3.4) or "r" (the last sub-step, 3.5);
+    (None, None) for a page outside stage 3. A page that backs two sub-steps follows the app's own s3_open."""
+    if page not in list(pages3 or []):
+        return None, None
+    G = G if isinstance(G, dict) else {}
+    try:
+        secs = [[p for p, _a, _b in sec[2]] for sec in (G.get("_STAGE_SECTIONS") or {}).get(3) or []]
+    except Exception:  # noqa: BLE001
+        secs = []
+    if len(secs) > 1:
+        hits = [i for i, pl in enumerate(secs) if page in pl]
+        i = hits[0] if len(hits) == 1 else st.session_state.get("s3_open", hits[0] if hits else 0)
+        if not isinstance(i, int) or not 0 <= i < len(secs):
+            i = hits[0] if hits else 0
+        return ("r" if i == len(secs) - 1 else "a"), i
+    if len(pages3) > 1 and page == list(pages3)[-1]:
+        return "r", len(pages3) - 1
+    return "a", list(pages3).index(page)
+
+
+def split_active(G=None) -> bool:
+    """The split is drawn only when it can be: the flag is on, and neither half is fully hidden in Customize."""
+    if not split_on():
+        return False
+    hid = _o19_hidden(G if isinstance(G, dict) else {})
+    return "3.5" not in hid and any(x not in hid for x in ("3.1", "3.2", "3.3", "3.4"))
+
+
+def _split_goto(part, fallback_page) -> None:
+    """Tab callback of "Analysis" / "Report": the app's own _rfo_open_substep (the call the ribbon's sub-step
+    tools make). Analysis reopens the analysis sub-step used last (else the first visible one); Report opens 3.5."""
+    ss = st.session_state
+    ss[_MENU_KEY] = None
+    G = _o19_G()
+    fn = G.get("_rfo_open_substep")
+    if callable(fn):
+        hid = _o19_hidden(G)
+        if part == "r":
+            sid = "3.5"
+        else:
+            cands = [x for x in ("3.1", "3.2", "3.3", "3.4") if x not in hid]
+            sid = ss.get(_O19_LAST_A) if ss.get(_O19_LAST_A) in cands else (cands[0] if cands else "3.1")
+        try:
+            fn(sid)
+            return
+        except Exception:  # noqa: BLE001 — fall back to the plain tab click
+            pass
+    _nav_goto(fallback_page)
+
+
+def ribbon19(groups) -> list:
+    """The page's ribbon groups as drawn: no stage number on the Home "Stages" tools; with the split on, the
+    Home ribbon offers Analysis + Report, an analysis page lists 3.1–3.4, the report page lists 3.5 plus the
+    Export tools. Never changes a callback of an existing tool."""
+    ss = st.session_state
+    G = _o19_G() or _m16_app(groups)
+    split = split_active(G)
+    part = ss.get(_O19_PART) if split else None
+    out = []
+    for g in list(groups or []):
+        tools = []
+        for t in list(g.get("tools") or []):
+            tid = str(t.get("id") or "")
+            if re.match(r"^st[123]$", tid):
+                t = dict(t, label=_O19_NUM.sub("", str(t.get("label") or ""), count=1))
+                if split and tid == "st3":
+                    fb = (tuple(t.get("args") or ()) + (None,))[0]
+                    tools.append(dict(t, label=L("Analysis", "Analysis"), on_click=_split_goto, args=("a", fb)))
+                    t = dict(t, id="st3r", label=L("Report", "Report"), icon=":material/co_present:",
+                             on_click=_split_goto, args=("r", fb))
+            elif part and re.match(r"^3\.\d+$", tid) and not t.get("on"):
+                if (tid == "3.5") != (part == "r"):
+                    continue
+            tools.append(t)
+        if tools:
+            out.append(dict(g, tools=tools))
+    if part == "r":
+        try:
+            for g in menu_groups("files", _m16_app(groups) or G, page=ss.get("page")):
+                tools = [t for t in g["tools"] if t.get("id") != "m_reports"]
+                if tools:
+                    out.append(dict(g, tools=tools))
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
+# ---- menu state -----------------------------------------------------------------------------------------
+
+
+def menu_current():
+    """Id of the open menu tab ("review" / "files" / "view" / "help") or None (the page's own ribbon)."""
+    m = st.session_state.get(_MENU_KEY)
+    return m if m in _MENU16_IDS else None
+
+
+def _menu_sig(page=None):
+    ss = st.session_state
+    return (page if page is not None else ss.get("page"), ss.get("s2_open"), ss.get("s3_open"))
+
+
+def _menu_open(mid) -> None:
+    """Menu-tab callback: open that menu's ribbon; a second click on the open one gives the page's ribbon back."""
+    ss = st.session_state
+    ss.pop("_rf_clicked", None)
+    ss[_MENU_KEY] = None if ss.get(_MENU_KEY) == mid else mid
+    ss[_BS_VIEW] = "home"
+    ss[_MENU_SIG] = _menu_sig()
+
+
+def _menu_goto(page) -> None:
+    """Page-tab callback (Home, stages): the page's own ribbon comes back, then the usual tab click."""
+    st.session_state[_MENU_KEY] = None
+    _nav_goto(page)
+
+
+def _menu_user(page) -> None:
+    st.session_state[_MENU_KEY] = None
+    _nav_goto(page)
+
+
+def render_top_nav(stages, current_page=None, top_items=None, bottom_items=None,
+                   stage_targets=None, tools=None, key: str = "rfo_ntabs", stage_done=None):
+    """office16: the menu bar. Home · stage tabs · (other page tabs the app passes) · Review · Files · View · Help,
+    and — in the title bar — language, theme and the round initials (opens Profile).
+    Same return rule as before: a tab click made on this run wins, otherwise the app's own page is followed."""
+    ss = st.session_state
+    both = [t for t in list(top_items or []) + list(bottom_items or []) if t]
+    top = nav_visible_items(top_items)
+    bottom_all = nav_visible_items(bottom_items)
+    bottom = [t for t in bottom_all if t[0] not in NAV_RIBBON_PAGES]
+    items = [{"label": s["label"], "pages": list(s["pages"])} for s in stages]
+    home = top[0][0] if top else (items[0]["pages"][0] if items and items[0]["pages"] else None)
+    user_page = next((t[0] for t in both if t[0] in NAV_USER_PAGES), None)
+    known = ([p for s in items for p in s["pages"]] + [t[0] for t in top + bottom_all]
+             + ([user_page] if user_page else []))
+    # office15: a page that has no door any more is sent home
+    if current_page in NAV_HIDDEN_PAGES:
+        current_page = home
+    if ss.get("rf_page") in NAV_HIDDEN_PAGES:
+        ss["rf_page"] = home
+        ss.pop("_rf_clicked", None)
+    if ss.get(_NAV_LAST) in NAV_HIDDEN_PAGES:
+        ss[_NAV_LAST] = home
+    if ss.pop("_rf_clicked", False) and ss.get("rf_page") in known:
+        page = ss["rf_page"]
+    elif current_page is not None:
+        page = current_page
+    else:
+        page = ss.get("rf_page")
+        if page not in known:
+            page = known[0] if known else None
+    ss["rf_page"] = page
+    # the open menu belongs to the place it was opened on: any move (tab, pane button, sub-step) closes it
+    menu = menu_current()
+    if menu and ss.get(_MENU_SIG) != _menu_sig(page):
+        menu = None
+        ss[_MENU_KEY] = None
+    ss["_rfo_tools16"] = list(tools or [])
+    home_pages = [t[0] for t in top] + [t[0] for t in bottom_all if t[0] in NAV_RIBBON_PAGES]
+
+    G19 = _o19_G(tools)
+    split19 = split_active(G19) and len(items) >= 3
+    if not split19:
+        ss.pop(_O19_PART, None)
+    if split19 and menu == "files":                              # the Export tab has no door in split mode
+        menu = None
+        ss[_MENU_KEY] = None
+    entries = [(("rfo_ntabon_" if menu == MENU_FILE[0] else "rfo_ntab_") + "m_file",
+                L(MENU_FILE[1], MENU_FILE[2]), _menu_open, MENU_FILE[0])]     # (key, label, callback, arg)
+    for i, t in enumerate(top):
+        on = (not menu) and (page == t[0] or (i == 0 and page in home_pages))
+        label = L("Home", "Home") if i == 0 else str(t[1])
+        entries.append((("rfo_ntabon_" if on else "rfo_ntab_") + f"t{i}", label, _menu_goto, t[0]))
+    for i, s in enumerate(items):
+        here = page in s["pages"]
+        on = here and not menu
+        target = page if here else (stage_targets[i] if stage_targets and i < len(stage_targets)
+                                    and stage_targets[i] in s["pages"] else s["pages"][0])
+        done = bool(stage_done[i]) if stage_done and i < len(stage_done) else False
+        pre = "rfo_ntabon_" if on else ("rfo_ntabdn_" if done else "rfo_ntab_")
+        if i == 2 and split19:                                   # office19 I2: Analysis | Report
+            part, si = split_where(page, s["pages"], G19)
+            ss[_O19_PART] = part
+            if part == "a":
+                ss[_O19_LAST_A] = f"3.{si + 1}"
+            fb = s["pages"][0]
+            for pk, plabel, suffix in (("a", L("Analysis", "Analysis"), "s2"), ("r", L("Report", "Report"), "s2r")):
+                p_on = (part == pk) and not menu
+                p_pre = "rfo_ntabon_" if p_on else ("rfo_ntabdn_" if done else "rfo_ntab_")
+                if part == pk:
+                    entries.append((p_pre + suffix, plabel, _menu_goto, page))
+                else:
+                    entries.append((p_pre + suffix, plabel, _split_goto, (pk, fb if pk == "a" else s["pages"][-1])))
+            continue
+        entries.append((pre + f"s{i}", str(s["label"]), _menu_goto, target))      # office19 I1: no stage number
+    for i, t in enumerate(bottom):
+        on = (not menu) and page == t[0]
+        entries.append((("rfo_ntabon_" if on else "rfo_ntab_") + f"b{i}", str(t[1]), _menu_goto, t[0]))
+    for mid, en, mm in MENU16:
+        if split19 and mid == "files":
+            continue
+        entries.append((("rfo_ntabon_" if menu == mid else "rfo_ntab_") + "m_" + mid, L(en, mm), _menu_open, mid))
+    with st.container(key="rfo_ntabs", horizontal=True):
+        for k, label, cb, arg in entries:
+            st.button(label, key=k, on_click=cb, args=(arg if isinstance(arg, tuple) else (arg,)))
+    with st.container(key="rfo_tools", horizontal=True):
+        for j, tool in enumerate(list(tools or [])):
+            st.button(str(tool[0]), key=f"rfo_ntabx_{j}", on_click=tool[1])
+        uname = str(ss.get("_rfo_user_tip") or "").split(" · ")[0]
+        if uname and not uname.startswith("v"):
+            st.markdown('<span class="rfo-uname">' + _esc(uname) + "</span>", unsafe_allow_html=True)
+        if user_page:
+            # no help= here: with a tooltip Streamlit draws the button twice (desktop + touch copy)
+            st.button(ss.get("_rfo_user_ini") or "SM", key="rfo_userbtn", on_click=_menu_user, args=(user_page,))
+    if user_page and page == user_page:
+        st.markdown("<style>" + _SHELL15_USER_ON + "</style>", unsafe_allow_html=True)
+    return page
+
+
+# ---- menu ribbons: every tool calls a function the app already has ---------------------------------------
+def _m16_app(groups) -> dict:
+    """The app's own namespace, read from a callback the app itself passed in (ribbon tools; else the two
+    title-bar tools). Empty dict when nothing was passed — then only self-contained tools are drawn."""
+    for g in groups or []:
+        for t in (g.get("tools") or []):
+            fn = t.get("on_click")
+            gl = getattr(fn, "__globals__", None)
+            if isinstance(gl, dict) and "_rfo_goto" in gl:
+                return gl
+    for tool in st.session_state.get("_rfo_tools16") or []:
+        gl = getattr(tool[1] if len(tool) > 1 else None, "__globals__", None)
+        if isinstance(gl, dict):
+            return gl
+    return {}
+
+
+def _m16_close() -> None:
+    st.session_state[_MENU_KEY] = None
+
+
+def _m16_page(G, page, flag=None) -> None:
+    """Open a plain page (Dashboard) through the app's own _rfo_goto; flag = a session key to switch on."""
+    _m16_close()
+    if flag:
+        st.session_state[flag] = True
+    G["_rfo_goto"](page)
+
+
+def _m16_sub(G, sid, tabkey=None, tab=None, page=None, act=None, actargs=()) -> None:
+    """Open a sub-step through the app's own _rfo_open_substep, then (optional) one of its sheets, then
+    (optional) arm one of its own buttons through the app's own _rfo_do — the same three calls the ribbon's
+    sub-step tools, the sheet tabs and the "Actions" group make."""
+    _m16_close()
+    G["_rfo_open_substep"](sid)
+    if page:
+        st.session_state["page"] = page
+    if tabkey is not None:
+        st.session_state[tabkey] = tab
+    if act:
+        G["_rfo_do"](act, *tuple(actargs or ()))
+
+
+def _m16_tool(j) -> None:
+    """Language / theme: the app's own callback (the same one the title-bar button calls). The menu stays open."""
+    tools = st.session_state.get("_rfo_tools16") or []
+    if 0 <= j < len(tools) and callable(tools[j][1]):
+        tools[j][1]()
+
+
+def _m16_font(G, size) -> None:
+    """Font size: the same two lines as the Profile page's control (app.py _font_seg_changed)."""
+    ss = st.session_state
+    ss["font_size"] = size
+    if "font_seg" in ss:
+        ss["font_seg"] = size
+    G["_update_ui_prefs"](font_size=size)
+
+
+def _m16_help(kind) -> None:
+    st.session_state[_MENU_HELP] = kind
+
+
+def menu_groups(menu, G=None, tools=None, page=None) -> list:
+    """Ribbon groups of one menu tab. Pure given (menu, app namespace G, the two title tools): a tool is listed
+    only when the app function it needs is there. Returns [] for an unknown menu."""
+    G = G if isinstance(G, dict) else {}
+    ss = st.session_state
+    has = lambda *names: all(callable(G.get(n)) or isinstance(G.get(n), (dict, list, tuple)) for n in names)  # noqa: E731
+    try:
+        hidden = set((G["_ui_custom"]().get("hidden") or [])) if callable(G.get("_ui_custom")) else set()
+    except Exception:  # noqa: BLE001
+        hidden = set()
+    acts = {}
+    try:
+        for sid, lst in (G.get("_RFO_ACTIONS") or {}).items():
+            for x in lst:
+                acts[x[0]] = (sid, x)
+    except Exception:  # noqa: BLE001
+        acts = {}
+    can_sub = has("_rfo_open_substep")
+    can_do = can_sub and has("_rfo_do")
+
+    def sub(tid, en, mm, icon, sid, **kw):
+        if not can_sub or sid in hidden:
+            return None
+        return {"id": "m_" + tid, "label": L(en, mm), "icon": icon, "on_click": _m16_sub,
+                "args": (G, sid, kw.get("tabkey"), kw.get("tab"), kw.get("page"))}
+
+    def act(tid, en, mm, icon, act_id):
+        if not can_do or act_id not in acts or acts[act_id][0] in hidden:
+            return None
+        sid, x = acts[act_id]
+        return {"id": "m_" + tid, "label": L(en, mm), "icon": icon, "on_click": _m16_sub, "act": True,
+                "args": (G, sid, None, None, None, act_id, tuple(x[4]))}
+
+    def grp(en, mm, tools_):
+        tools_ = [t for t in tools_ if t]
+        return {"label": L(en, mm), "tools": tools_} if tools_ else None
+
+    out = []
+    if menu == "review":
+        qual_ok = True
+        try:
+            if callable(G.get("_s34_visible_pages")) and G.get("_STAGE_SECTIONS"):
+                qual_ok = "Market Analysis" in G["_s34_visible_pages"]([p for p, _a, _b in G["_STAGE_SECTIONS"][3][3][2]])
+        except Exception:  # noqa: BLE001
+            qual_ok = True
+        out = [
+            grp("Data", "ဒေတာ", [
+                sub("dc", "Data checks", "ဒေတာ စစ်ဆေး", ":material/filter_alt:", "3.2", tabkey="dc_tab_request", tab=0),
+                act("qc", "Run checks", "စစ်ဆေးမယ်", ":material/rule:", "qc_run_all"),
+                sub("trail", "Audit trail", "ပြင်ဆင်မှတ်တမ်း", ":material/history:", "3.2", tabkey="dc_tab_request", tab=2)]),
+            grp("Coding", "Coding", [
+                sub("quotes", "Coded quotes", "Code ထိုးပြီး Quote", ":material/format_quote:", "3.3", tabkey="rfo_s33_tab", tab=1),
+                sub("rlist", "Review list", "ပြန်ကြည့်ရန် စာရင်း", ":material/checklist:", "3.3", tabkey="rfo_s33_tab", tab=6)]),
+            grp("Audit", "Audit", [
+                (sub("audit", "Python audit", "Python audit", ":material/verified_user:", "3.4", page="Market Analysis") if qual_ok else None),
+                (act("verify", "Verify evidence", "Evidence စစ်", ":material/verified:", "ma_verify_evidence") if qual_ok else None),
+                act("precheck", "Pre-export checks", "ထုတ်ခင် စစ်", ":material/fact_check:", "report_precheck_btn")]),
+        ]
+    elif menu == "files":
+        out = [
+            grp("Project", "Project", [
+                ({"id": "m_pfiles", "label": L("Project files", "Project ဖိုင်များ"), "icon": ":material/folder_open:",
+                  "on_click": _m16_page, "args": (G, "Dashboard")} if has("_rfo_goto") else None),
+                sub("trans", "Transcripts", "Transcript များ", ":material/mic:", "3.1"),
+                sub("reports", "Reports", "Report များ", ":material/co_present:", "3.5")]),
+            grp("Export", "ထုတ်ယူရန်", [
+                act("x_prop", "Proposal DOCX", "Proposal DOCX", ":material/article:", "proposal_generate"),
+                act("x_kobo", "Kobo XLSForm", "Kobo XLSForm", ":material/download:", "q_export_kobo"),
+                act("x_seat", "Seating plan", "ထိုင်ခုံစီစဉ်", ":material/event_seat:", "fw_sp_export"),
+                act("x_dg", "Guide DOCX", "Guide DOCX", ":material/description:", "dg_export")]),
+        ]
+    elif menu == "view":
+        tl = list(tools if tools is not None else (ss.get("_rfo_tools16") or []))
+        size = ss.get("font_size", "normal")
+        out = [
+            grp("Language", "ဘာသာစကား", [
+                ({"id": "m_lang", "label": str(tl[0][0]), "icon": ":material/translate:", "on_click": _m16_tool, "args": (0,)}
+                 if len(tl) > 0 and callable(tl[0][1]) else None)]),
+            grp("Theme", "အပြင်အဆင်", [
+                ({"id": "m_theme", "label": str(tl[1][0]), "icon": ":material/contrast:", "on_click": _m16_tool, "args": (1,)}
+                 if len(tl) > 1 and callable(tl[1][1]) else None)]),
+            grp("Font size", "စာလုံးအရွယ်", [
+                ({"id": "m_font_" + v, "label": L(en, mm), "icon": ic, "on_click": _m16_font, "args": (G, v), "on": size == v}
+                 if has("_update_ui_prefs") else None)
+                for v, en, mm, ic in (("small", "Small", "သေး", ":material/text_decrease:"),
+                                      ("normal", "Normal", "ပုံမှန်", ":material/format_size:"),
+                                      ("large", "Large", "ကြီး", ":material/text_increase:"))]),
+            grp("Layout", "Layout", [
+                ({"id": "m_custom", "label": L("Customize", "စိတ်ကြိုက်ပြင်"), "icon": ":material/tune:",
+                  "on_click": _m16_page, "args": (G, "Dashboard", "rf_customize")} if has("_rfo_goto") else None)]),
+        ]
+    elif menu == "help":
+        out = [grp("Help", "အကူအညီ", [
+            {"id": "m_guide", "label": L("Quick guide", "အသုံးပြုနည်း"), "icon": ":material/help:", "on_click": _m16_help, "args": ("guide",)},
+            {"id": "m_about", "label": L("About", "App အကြောင်း"), "icon": ":material/info:", "on_click": _m16_help, "args": ("about",)}])]
+    return [g for g in out if g]
+
+
+def help_html(kind: str = "guide", version: str = "") -> str:
+    """Body of the Help card (plain HTML, no data). Pure."""
+    v = ('<div class="rfo-help-v">ResearchFlow Master' + ((" · " + _esc(version)) if version else "") + "</div>")
+    if kind == "about":
+        return ('<div class="rfo-help"><p>' + _esc(L(
+            "ResearchFlow Master — one place for a market-research project, from the client brief to the report.",
+            "ResearchFlow Master — Client brief ကနေ report အထိ သုတေသန project တစ်ခုလုံးကို တစ်နေရာတည်းမှာ လုပ်ဖို့။"))
+            + "</p><p>" + _esc(L("Your files stay in your own project folder. Numbers are counted by the app from saved files.",
+                                 "ဖိုင်တွေက ကိုယ့် project folder ထဲမှာပဲ ရှိတယ်။ ကိန်းဂဏန်းတွေကို သိမ်းထားတဲ့ဖိုင်ကနေ app က ရေတွက်တယ်။"))
+            + "</p>" + v + "</div>")
+    rows = [
+        (L("Home", "Home"), L("Dashboard, project map, new project.", "Dashboard၊ project မြေပုံ၊ project အသစ်။")),
+        (L("Brief", "Brief"), L("Client brief, then the proposal.", "Client brief၊ ပြီးရင် proposal။")),
+        (L("Fieldwork", "Fieldwork"), L("Screener, recruitment, discussion guide or survey.", "Screener၊ လူရွေး၊ discussion guide သို့ survey။")),
+        (L("Analysis + Report", "Analysis + Report"), L("Transcript, data cleansing, coding, analysis, report.", "Transcript၊ ဒေတာသန့်စင်၊ coding၊ analysis၊ report။")),
+        (L("Review", "Review"), L("Shortcuts to the checks: data checks, coded quotes, review list, Python audit.", "စစ်ဆေးချက်တွေဆီ တိုက်ရိုက်သွားရန်။")),
+        (L("Files", "Files"), L("Project files, transcripts, reports and the export buttons.", "Project ဖိုင်၊ transcript၊ report နဲ့ ထုတ်ယူတဲ့ခလုတ်များ။")),
+        (L("View", "View"), L("Language, theme, font size, customize the steps.", "ဘာသာစကား၊ အပြင်အဆင်၊ စာလုံးအရွယ်၊ အဆင့်တွေ စိတ်ကြိုက်ပြင်ရန်။")),
+    ]
+    return ('<div class="rfo-help"><h4>' + _esc(L("How the window is laid out", "မျက်နှာပြင် ဖွဲ့စည်းပုံ")) + "</h4><ul>"
+            + "".join("<li><b>" + _esc(a) + "</b> — " + _esc(b) + "</li>" for a, b in rows) + "</ul><p>"
+            + _esc(L("The ribbon under the menu shows the tools of the open tab. The sheet tabs at the bottom switch the "
+                     "sections of the open step. The Summary pane at the right shows what is saved and the next step.",
+                     "Menu အောက်က ribbon မှာ ဖွင့်ထားတဲ့ tab ရဲ့ ခလုတ်တွေ ပေါ်တယ်။ အောက်ခြေ sheet tab တွေက ဖွင့်ထားတဲ့ အဆင့်ရဲ့ အပိုင်းတွေကို ပြောင်းတယ်။ ညာဘက် Summary မှာ သိမ်းပြီးသားနဲ့ နောက်တစ်ဆင့်ကို ပြတယ်။"))
+            + "</p>" + v + "</div>")
+
+
+def _help_card(kind: str) -> None:
+    ver = str(st.session_state.get("_rfo_user_tip") or "")
+    ver = ver.split(" · ")[-1] if " · " in ver else (ver if ver.startswith("v") else "")
+    title = L("About", "App အကြောင်း") if kind == "about" else L("Quick guide", "အသုံးပြုနည်း")
+    body = help_html(kind, ver)
+    dlg = getattr(st, "dialog", None)
+    if callable(dlg):
+        @dlg(title)
+        def _show():
+            st.markdown(body, unsafe_allow_html=True)
+        _show()
+    else:  # very old Streamlit: an ordinary box under the ribbon
+        st.info(title)
+        st.markdown(body, unsafe_allow_html=True)
+
+
+# ---- H6 · File backstage ---------------------------------------------------------------------------------
+# Excel's "File" screen: a green side list at the left; at the right a greeting, "New" and the project list.
+# Everything on it is real: the list is the app's own project list (session "project_list", already loaded —
+# no Drive call here), "Open" hands the name to the app's own switch ("project_select_target", the same key
+# the Dashboard picker sets), progress is the app's own substep_status(), dates are file times of the local
+# working copy (read only; "—" when this computer has no copy). Nothing is written.
+def _bs_view(v) -> None:
+    st.session_state[_BS_VIEW] = v
+
+
+def _bs_close() -> None:
+    st.session_state[_MENU_KEY] = None
+
+
+def _bs_page(G, page) -> None:
+    _m16_close()
+    G["_rfo_goto"](page)
+
+
+def _bs_open_project(G, name) -> None:
+    """Open a project: the app's own switch (same key as the Dashboard picker), then the Dashboard."""
+    _m16_close()
+    cur = G["current_project"]() if callable(G.get("current_project")) else None
+    if name and name != cur:
+        st.session_state["project_select_target"] = name
+    G["_rfo_goto"]("Dashboard")
+
+
+def templates_module():
+    """rf_templates (SM.Developer's #20, pushed 03:33) if importable from the same folder, else None.
+    Cached on the module so a failed import is not retried every run."""
+    mod = globals().get("_TPL_MOD", None)
+    if "_TPL_MOD" in globals():
+        return mod
+    mod = None
+    try:
+        import rf_templates as _t
+        mod = _t
+    except Exception:  # noqa: BLE001
+        try:
+            import importlib.util as _ilu
+            import os as _os
+            here = _os.path.dirname(_os.path.abspath(__file__))
+            for name in ("rf_templates.py",):
+                path = _os.path.join(here, name)
+                if _os.path.isfile(path):
+                    spec = _ilu.spec_from_file_location("rf_templates", path)
+                    _t = _ilu.module_from_spec(spec)
+                    spec.loader.exec_module(_t)
+                    mod = _t
+                    break
+        except Exception:  # noqa: BLE001
+            mod = None
+    globals()["_TPL_MOD"] = mod
+    return mod
+
+
+def templates_count():
+    """Number of starters the module holds (13 at 03:33), or 0 when it is not importable. Pure given the module."""
+    mod = templates_module()
+    try:
+        return len(mod.list_templates()) if mod and callable(getattr(mod, "list_templates", None)) else 0
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def bs_greeting(hour: int) -> tuple:
+    """(EN, MM) greeting for an hour 0–23. Pure."""
+    if 5 <= hour < 12:
+        return ("Good morning", "မင်္ဂလာနံနက်ခင်းပါ")
+    if 12 <= hour < 17:
+        return ("Good afternoon", "မင်္ဂလာနေ့လယ်ခင်းပါ")
+    return ("Good evening", "မင်္ဂလာညနေခင်းပါ")
+
+
+def _bs_now():
+    import datetime as _dt
+    try:
+        from zoneinfo import ZoneInfo
+        return _dt.datetime.now(ZoneInfo("Asia/Rangoon"))
+    except Exception:  # noqa: BLE001
+        return _dt.datetime.now()
+
+
+def bs_local_mtime(base_dir, name):
+    """Newest file time (epoch seconds) in the project's LOCAL working folders, or None when there is no local
+    copy. Read only (stat) — never creates a folder, never opens a file."""
+    try:
+        from pathlib import Path
+        base = Path(base_dir) if name == "Default" else Path(base_dir) / "projects" / str(name)
+        best = None
+        for sub in ("notes", "output", "analysis", "reports", "audio"):
+            d = base / sub
+            if not d.is_dir():
+                continue
+            for f in d.iterdir():
+                if f.is_file() and not f.name.startswith("."):
+                    t = f.stat().st_mtime
+                    best = t if best is None or t > best else best
+        return best
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def bs_when(ts, now=None) -> str:
+    """'Just now' / '5 min ago' / '3h ago' / 'Dec 09, 2026' — or '—' for no time. Pure given now."""
+    import datetime as _dt
+    if not ts:
+        return "—"
+    now_ts = now if now is not None else _dt.datetime.now().timestamp()
+    d = max(0, now_ts - ts)
+    if d < 90:
+        return L("Just now", "ခုနက")
+    if d < 3600:
+        return L(f"{int(d // 60)} min ago", f"လွန်ခဲ့သော {int(d // 60)} မိနစ်")
+    if d < 86400:
+        return L(f"{int(d // 3600)}h ago", f"လွန်ခဲ့သော {int(d // 3600)} နာရီ")
+    try:
+        from zoneinfo import ZoneInfo
+        return _dt.datetime.fromtimestamp(ts, tz=ZoneInfo("Asia/Rangoon")).strftime("%b %d, %Y")
+    except Exception:  # noqa: BLE001
+        return _dt.datetime.fromtimestamp(ts).strftime("%b %d, %Y")
+
+
+def bs_project_rows(G) -> list:
+    """[{name, current, mtime, done, total, pct}] — the app's own project list; the open project first, then
+    newest local change first. Progress only for the open project (the others are not loaded)."""
+    ss = st.session_state
+    names = [str(n) for n in (ss.get("project_list") or [])]
+    cur = G["current_project"]() if callable(G.get("current_project")) else None
+    if cur and cur not in names:
+        names.insert(0, cur)
+    summ = None
+    try:
+        if callable(G.get("substep_status")):
+            summ = progress_summary(G["substep_status"]())
+    except Exception:  # noqa: BLE001
+        summ = None
+    rows = []
+    for n in names:
+        r = {"name": n, "current": n == cur, "mtime": bs_local_mtime(G.get("BASE_DIR"), n) if G.get("BASE_DIR") else None,
+             "done": None, "total": None, "pct": None}
+        if r["current"] and summ:
+            r.update(done=summ["done"], total=summ["total"], pct=summ["pct"])
+        rows.append(r)
+    rows.sort(key=lambda r: (not r["current"], -(r["mtime"] or 0), r["name"].lower()))
+    return rows
+
+
+def _bs_project_list(G, limit=None) -> None:
+    rows = bs_project_rows(G)
+    if limit:
+        rows = rows[:limit]
+    st.markdown('<div class="rfo-bs-head"><span>' + _esc(L("Name", "နာမည်")) + "</span><span>"
+                + _esc(L("Progress", "တိုးတက်မှု")) + "</span><span>" + _esc(L("Last change on this computer", "ဒီစက်ပေါ်မှာ နောက်ဆုံးပြင်ချိန်"))
+                + "</span></div>", unsafe_allow_html=True)
+    now = _bs_now().timestamp()
+    for i, r in enumerate(rows):
+        with st.container(key=f"rfo_bs_row_{i}"):
+            st.button(r["name"], key=f"rfo_bs_p_{i}", icon=":material/folder_open:" if r["current"] else ":material/folder:",
+                      on_click=_bs_open_project, args=(G, r["name"]))
+            if r["current"] and r["total"]:
+                prog = ("<b>" + _esc(L("Open now", "ဖွင့်ထားသည်")) + "</b> · "
+                        + _esc(L(f"{r['done']} of {r['total']} sub-steps done ({r['pct']}%)",
+                                 f"အဆင့်ခွဲ {r['total']} ခုမှာ {r['done']} ခု ပြီး ({r['pct']}%)")))
+            elif r["current"]:
+                prog = "<b>" + _esc(L("Open now", "ဖွင့်ထားသည်")) + "</b>"
+            else:
+                prog = _esc(L("Shown after you open it", "ဖွင့်ပြီးမှ ပြမည်"))
+            st.markdown('<span class="rfo-bs-c">' + prog + "</span>", unsafe_allow_html=True)
+            st.markdown('<span class="rfo-bs-c">' + _esc(bs_when(r["mtime"], now)) + "</span>", unsafe_allow_html=True)
+
+
+def _bs_info(G) -> None:
+    cur = G["current_project"]() if callable(G.get("current_project")) else ""
+    st.markdown('<div class="rfo-bs-h1">' + _esc(L("Info", "အချက်အလက်")) + " — " + _esc(cur) + "</div>", unsafe_allow_html=True)
+    try:
+        subs = G["substep_status"]()
+        summ = progress_summary(subs)
+        body = "".join("<tr><td>" + _esc(str(s[0])) + " " + _esc(L(s[1], s[2])) + "</td><td>"
+                       + _esc(L("Done", "ပြီးပြီ") if s[3] else L("Not done", "မပြီးသေး")) + "</td></tr>" for s in subs)
+        st.markdown('<p class="rfo-bs-note">' + _esc(L(f"{summ['done']} of {summ['total']} sub-steps done ({summ['pct']}%) — counted from this project's saved files.",
+                                                         f"အဆင့်ခွဲ {summ['total']} ခုမှာ {summ['done']} ခု ပြီး ({summ['pct']}%) — ဒီ project ရဲ့ သိမ်းထားတဲ့ဖိုင်ကနေ ရေတွက်သည်။"))
+                    + '</p><table class="rfo-bs-tbl"><tr><th>' + _esc(L("Sub-step", "အဆင့်ခွဲ")) + "</th><th>"
+                    + _esc(L("Status", "အခြေအနေ")) + "</th></tr>" + body + "</table>", unsafe_allow_html=True)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        files = G["_rfo_recent_files"](8) if callable(G.get("_rfo_recent_files")) else []
+    except Exception:  # noqa: BLE001
+        files = []
+    st.markdown('<div class="rfo-bs-h2">' + _esc(L("Recent files", "မကြာသေးခင်က ဖိုင်များ")) + "</div>", unsafe_allow_html=True)
+    if files:
+        st.markdown('<table class="rfo-bs-tbl"><tr><th>' + _esc(L("File", "ဖိုင်")) + "</th><th>" + _esc(L("Activity", "လုပ်ဆောင်ချက်"))
+                    + "</th><th>" + _esc(L("Time", "အချိန်")) + "</th></tr>"
+                    + "".join("<tr><td>" + _esc(f[1]) + "</td><td>" + _esc(f[2]) + "</td><td>" + _esc(f[0]) + "</td></tr>" for f in files)
+                    + "</table>", unsafe_allow_html=True)
+    else:
+        st.markdown('<p class="rfo-bs-note">' + _esc(L("No files yet.", "ဖိုင် မရှိသေးပါ။")) + "</p>", unsafe_allow_html=True)
+
+
+def backstage_items(G) -> list:
+    """Side list of the backstage: (id, EN, MM, icon, kind, arg). kind: view (stays here) / page / sub.
+    Only items whose function exists. Pure given G."""
+    G = G if isinstance(G, dict) else {}
+    go = callable(G.get("_rfo_goto"))
+    out = [("home", "Home", "Home", ":material/home:", "view", "home")]
+    if go:
+        out.append(("new", "New", "အသစ်", ":material/note_add:", "page", "New Project"))
+    if templates_count():
+        out.append(("templates", "Templates (browse)", "Templates (ကြည့်ရန်)", ":material/collections_bookmark:", "view", "templates"))
+    out.append(("open", "Open", "ဖွင့်ရန်", ":material/folder_open:", "view", "open"))
+    out.append(("-", "", "", "", "sep", None))
+    if callable(G.get("substep_status")):
+        out.append(("info", "Info", "အချက်အလက်", None, "view", "info"))
+    if callable(G.get("_rfo_open_substep")):
+        out.append(("export", "Export", "ထုတ်ယူရန်", None, "sub", "3.5"))
+    if go:
+        out.append(("account", "Account", "အကောင့်", None, "page", NAV_USER_PAGES[0] if NAV_USER_PAGES else "Profile"))
+    out.append(("help", "Help", "အကူအညီ", None, "view", "help"))
+    return out
+
+
+def render_backstage(G) -> None:
+    """The File screen. Drawn over the whole window; the back arrow (or any item that opens a page) closes it."""
+    G = G if isinstance(G, dict) else {}
+    ss = st.session_state
+    items = backstage_items(G)
+    views = [it[5] for it in items if it[4] == "view"]
+    view = ss.get(_BS_VIEW) if ss.get(_BS_VIEW) in views else "home"
+    with st.container(key="rfo_bs", horizontal=True):
+        with st.container(key="rfo_bs_side"):
+            st.button(" ", key="rfo_bs_back", icon=":material/arrow_circle_left:", on_click=_bs_close)
+            for iid, en, mm, icon, kind, arg in items:
+                if kind == "sep":
+                    st.markdown('<div class="rfo-bs-sep"></div>', unsafe_allow_html=True)
+                    continue
+                on = kind == "view" and arg == view
+                k = ("rfo_bson_" if on else "rfo_bsi_") + iid
+                if kind == "view":
+                    st.button(L(en, mm), key=k, icon=icon, on_click=_bs_view, args=(arg,))
+                elif kind == "page":
+                    st.button(L(en, mm), key=k, icon=icon, on_click=_bs_page, args=(G, arg))
+                else:
+                    st.button(L(en, mm), key=k, icon=icon, on_click=_m16_sub, args=(G, arg))
+        with st.container(key="rfo_bs_main"):
+            if view == "templates":
+                st.markdown('<div class="rfo-bs-h1">' + _esc(L("Templates (browse)", "Templates (ကြည့်ရန်)")) + "</div>", unsafe_allow_html=True)
+                st.markdown('<p class="rfo-bs-note">' + _esc(L(
+                    "Browse only for now: 'Use this starter' only remembers the choice — it does not fill anything into "
+                    "the proposal, screener, discussion guide or report yet. Applying a starter into a step needs the app hook (see report).",
+                    "အခု ဖတ်ကြည့်ရုံပဲ: 'Use this starter' က ရွေးချယ်မှုကို မှတ်ထားရုံပဲ — proposal၊ screener၊ discussion guide၊ report ထဲကို ဘာမှ ဖြည့်မပေးသေးဘူး။ Step တစ်ခုထဲကို starter ထည့်ဖို့ app hook လိုတယ်။"))
+                    + "</p>", unsafe_allow_html=True)
+                mod = templates_module()
+                if mod is not None:
+                    mod.render_templates_page(st)
+            elif view == "info":
+                _bs_info(G)
+            elif view == "help":
+                ver = str(ss.get("_rfo_user_tip") or "")
+                ver = ver.split(" · ")[-1] if " · " in ver else ""
+                st.markdown('<div class="rfo-bs-h1">' + _esc(L("Help", "အကူအညီ")) + "</div>", unsafe_allow_html=True)
+                st.markdown(help_html("guide", ver), unsafe_allow_html=True)
+            elif view == "open":
+                st.markdown('<div class="rfo-bs-h1">' + _esc(L("Open", "ဖွင့်ရန်")) + "</div>", unsafe_allow_html=True)
+                st.markdown('<span class="rfo-bs-tab">' + _esc(L("Projects", "Project များ")) + "</span>", unsafe_allow_html=True)
+                _bs_project_list(G)
+            else:
+                en, mm = bs_greeting(_bs_now().hour)
+                st.markdown('<div class="rfo-bs-h1">' + _esc(L(en, mm)) + "</div>", unsafe_allow_html=True)
+                if callable(G.get("_rfo_goto")):
+                    st.markdown('<div class="rfo-bs-h2" style="border-top:0;padding-top:0">' + _esc(L("New", "အသစ်")) + "</div>", unsafe_allow_html=True)
+                    with st.container(key="rfo_bs_new", horizontal=True):
+                        st.button(L("Blank project", "Project အလွတ်"), key="rfo_bs_blank", icon=":material/add:",
+                                  on_click=_bs_page, args=(G, "New Project"))
+                st.markdown('<span class="rfo-bs-tab">' + _esc(L("Recent", "မကြာသေးခင်က")) + "</span>", unsafe_allow_html=True)
+                _bs_project_list(G, limit=8)
+
+
+_shell_ribbon_pre16 = shell_ribbon
+
+
+def shell_ribbon(groups, key: str = "rfo_rib") -> None:
+    """office16: the page's own ribbon — or, while a menu tab (Review / Files / View / Help) is open, that
+    menu's groups. Tools are drawn by the same code as before (no dead buttons)."""
+    menu = menu_current()
+    try:
+        groups = ribbon19(groups)                                # office19
+    except Exception:  # noqa: BLE001 — never lose the ribbon over a label
+        pass
+    shown = groups
+    if menu == MENU_FILE[0]:
+        _shell_ribbon_pre16(groups, key)
+        try:
+            render_backstage(_m16_app(groups))
+        except Exception:  # noqa: BLE001 — the backstage must never take the page down
+            st.session_state[_MENU_KEY] = None
+        return
+    if menu:
+        try:
+            mg = menu_groups(menu, _m16_app(groups), page=st.session_state.get("page"))
+        except Exception:  # noqa: BLE001
+            mg = []
+        if mg:
+            shown = mg
+        else:
+            st.session_state[_MENU_KEY] = None
+    _shell_ribbon_pre16(shown, key)
+    kind = st.session_state.pop(_MENU_HELP, None)
+    if kind:
+        _help_card(kind)
