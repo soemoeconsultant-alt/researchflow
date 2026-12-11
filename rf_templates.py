@@ -14,6 +14,11 @@ Rules (from the approved spec + expert rules):
 - Evidence rule: findings need n=X of Y + verbatim quote + source;
   numbers come from Python counting, never from AI text.
 - Stdlib only. No AI calls. This module never writes files.
+- Apply: ``apply_template(template_id, step_state)`` fills a chosen
+  starter's section structure into a step's stored-data dict and
+  reports exactly what was filled vs skipped. It never overwrites
+  user-filled data (see the Apply section below). The app.py caller
+  saves the returned dict with the step's existing save_* helper.
 - The menu/tab wiring lives in rf_office.py (SM.Consultant); see
   APP_PY_NEED at the bottom for the app.py hook.
 """
@@ -592,6 +597,256 @@ def resolve_template(template_id, project_config=None):
 
 
 # ---------------------------------------------------------------------------
+# Apply — fill a starter's section structure into a step's state.
+#
+# Evidence from app.py (office22 base, app-usage-hook-office23.py):
+# - Steps store data in plain dicts, saved with the existing save_*
+#   helpers; apply only transforms dicts, never writes files.
+#   1.2 Proposal basis -> design.json (save_design); the proposal DOCX
+#   is generated from brief + design (proposal_build); quotation ->
+#   quotation_vNN.json (save_quotation). Brief -> brief.json.
+#   2.1 Screener -> design.json ["questionnaire"] (save_design);
+#   readiness = questionnaire has >= 1 question.
+#   2.3 Discussion Guide -> design.json ["dg_text"] +
+#   notes/discussion_guide.txt; editor key "dg_editor".
+#   3.5 Report -> theme in .ui_prefs.json report_themes {project:
+#   theme}; report type is a local selectbox, NOT persisted; there is
+#   no report-structure store yet.
+# - Why the screener is checklist, not question rows: the app's own
+#   questionnaire checks would flag skeleton rows as fails
+#   (Q-SCREENER-SECTION for every non-"Screening" section,
+#   Q-OUTCOME-MISSING for no outcome rule) and any row at all would
+#   falsely mark 2.1 ready (readiness = questions non-empty).
+# - Why the guide IS native text: dg_text is a free-text field in the
+#   app's own DG markup ("## Section N: ... (X Mins)", "> "
+#   instruction lines); a skeleton parses cleanly and the editor shows
+#   it directly. Timings in the skeleton sum to the session length,
+#   so the app's timing check passes; uncovered objectives only warn,
+#   correctly — the skeleton is unfinished by design.
+# - codebook.json strips extra fields (_codebook_clean: "extra fields
+#   are not kept"), so the codebook starter's checklist lives in
+#   design.json, never in codebook.json.
+# ---------------------------------------------------------------------------
+
+# kind -> where its structure goes. "state" names the dict the caller
+# passes in; "key" is the namespaced checklist key inside that dict
+# (for native-guide mode the native field dg_text IS the structure,
+# so "key" names that field instead).
+STEP_TARGETS = {
+    "proposal": {"step": "1.2 Proposal", "mode": "checklist",
+                 "key": "template_sections_proposal",
+                 "state": "design dict (notes/design.json, save_design)"},
+    "screener": {"step": "2.1 Screener", "mode": "checklist",
+                 "key": "template_sections_screener",
+                 "state": "design dict (notes/design.json, save_design)"},
+    "survey": {"step": "2.1 Screener (survey questionnaire)", "mode": "checklist",
+               "key": "template_sections_survey",
+               "state": "design dict (notes/design.json, save_design)"},
+    "guide": {"step": "2.3 Discussion Guide", "mode": "native-guide",
+              "key": "dg_text",
+              "state": "design dict (notes/design.json, save_design)"},
+    "recruitment": {"step": "2.2 Recruitment", "mode": "checklist",
+                    "key": "template_sections_recruitment",
+                    "state": "fieldwork dict (notes/fieldwork.json, save_fieldwork)"},
+    "codebook": {"step": "3.3 Coding", "mode": "checklist",
+                 "key": "template_sections_codebook",
+                 "state": "design dict (notes/design.json, save_design) — NOT codebook.json, which strips extra fields"},
+    "analysis": {"step": "3.3 Coding / 3.4 Analysis", "mode": "checklist",
+                 "key": "template_sections_analysis",
+                 "state": "design dict (notes/design.json, save_design)"},
+    "report": {"step": "3.5 Report", "mode": "checklist",
+               "key": "template_sections_report",
+               "state": "caller-owned dict — no report-structure store exists yet; suggested new file notes/report_structure.json via store_write_text"},
+}
+
+
+def apply_target(template_id):
+    """STEP_TARGETS entry for a template id, plus id/kind.
+
+    Raises ValueError on an unknown id (same as resolve_template).
+    """
+    tpl = TEMPLATES.get(template_id)
+    if tpl is None:
+        raise ValueError("Unknown template: %s" % template_id)
+    target = dict(STEP_TARGETS[tpl["kind"]])
+    target["template_id"] = template_id
+    target["kind"] = tpl["kind"]
+    return target
+
+
+def _guide_skeleton(sections):
+    """DG-markup skeleton text for a guide template.
+
+    Numbered sections follow the app's own heading format
+    ("## Section N: <title> (<minutes> Mins)") so the app's timing
+    check sees sequential numbers summing to the session length.
+    Untimed sections (e.g. the pre-read checklist, 0 min) stay
+    unnumbered. Guidance goes on "> " instruction lines. A marker
+    title plus [Venue] / [Date] / [Recording — confirm] placeholders
+    say this is a skeleton, not a finished guide.
+    """
+    lines = [
+        "# DISCUSSION GUIDE — STARTER SKELETON",
+        "> Starter skeleton — fill in each section with real questions, then save. This is structure only, not a finished guide.",
+        "Venue: [Venue] | Date: [Date] | Recording: [Recording — confirm]",
+        "",
+    ]
+    n = 0
+    for sec in sections:
+        title = str(sec.get("title") or "").strip()
+        guidance = str(sec.get("guidance") or "").strip()
+        minutes = sec.get("minutes")
+        if not title:
+            continue
+        if isinstance(minutes, int) and minutes > 0:
+            n += 1
+            lines.append("## Section %d: %s (%d Mins)" % (n, title, minutes))
+        else:
+            lines.append("## %s" % title)
+        if guidance:
+            lines.append("> %s" % guidance)
+        lines.append("")
+    return "\n".join(lines).strip() + "\n"
+
+
+def apply_template(template_id, step_state, project_config=None, replace=False):
+    """Apply a starter template's section structure into a step's state.
+
+    ``step_state`` is the step's stored-data dict (design dict,
+    fieldwork dict, or a caller-owned dict for reports — see
+    STEP_TARGETS / apply_target). Returns ``(new_state, report)``.
+    Never mutates ``step_state``. Pure: no Streamlit, no files, no AI.
+
+    Rules (all mandatory):
+    - Structure/guidance only, never filled client content. Checklist
+      slots start with ``content`` "" for the researcher to write.
+    - Never silently overwrite user data: only empty slots are filled.
+      A non-empty Discussion Guide is never replaced; a checklist that
+      already holds researcher-written content is never replaced.
+    - Unknown template id raises ValueError (same as resolve_template);
+      a non-dict step_state raises TypeError.
+    - ``report`` is {"template_id", "template_name", "kind", "step",
+      "mode", "state_key", "filled": [titles],
+      "skipped": [{"title", "reason"}], "changed": bool} — the caller
+      shows filled vs skipped, and must NOT claim success when
+      "changed" is False.
+    - ``replace=True`` only replaces an existing checklist of a
+      DIFFERENT template when every slot's content is still empty.
+    """
+    if not isinstance(step_state, dict):
+        raise TypeError("step_state must be a dict, got %s" % type(step_state).__name__)
+    import copy
+    resolved = resolve_template(template_id, project_config)  # ValueError on unknown id
+    target = STEP_TARGETS[resolved["kind"]]
+    out = copy.deepcopy(step_state)
+    sections = [s for s in resolved["sections"] if str(s.get("title") or "").strip()]
+    report = {
+        "template_id": template_id,
+        "template_name": resolved["name"],
+        "kind": resolved["kind"],
+        "step": target["step"],
+        "mode": target["mode"],
+        "state_key": target["key"],
+        "filled": [],
+        "skipped": [],
+        "changed": False,
+    }
+    if target["mode"] == "native-guide":
+        if str(out.get("dg_text") or "").strip():
+            for sec in sections:
+                report["skipped"].append({
+                    "title": sec["title"],
+                    "reason": "Discussion Guide already has text — edit it; apply never overwrites",
+                })
+            return out, report
+        out["dg_text"] = _guide_skeleton(sections)
+        report["filled"] = [s["title"] for s in sections]
+        report["changed"] = True
+        return out, report
+    # Checklist mode: one namespaced key per step, one template at a time.
+    key = target["key"]
+    existing = out.get(key)
+    if isinstance(existing, dict) and existing.get("template_id") == template_id:
+        for sec in sections:
+            report["skipped"].append({
+                "title": sec["title"],
+                "reason": "Already applied (%s)" % template_id,
+            })
+        return out, report
+    if isinstance(existing, dict) and existing.get("template_id"):
+        if not replace:
+            for sec in sections:
+                report["skipped"].append({
+                    "title": sec["title"],
+                    "reason": "Already applied: %s — clear it first" % existing.get("template_id"),
+                })
+            return out, report
+        old_sections = existing.get("sections") or []
+        has_content = any(
+            isinstance(s, dict) and str(s.get("content") or "").strip()
+            for s in old_sections
+        )
+        if has_content:
+            for sec in sections:
+                report["skipped"].append({
+                    "title": sec["title"],
+                    "reason": "Existing template has researcher content — refusing to replace",
+                })
+            return out, report
+    elif key in out and existing is not None:
+        # Something unrecognised already lives under the key — never
+        # overwrite what we cannot identify.
+        for sec in sections:
+            report["skipped"].append({
+                "title": sec["title"],
+                "reason": "Something unrecognised is already stored under %s — clear it first" % key,
+            })
+        return out, report
+    entries = []
+    for sec in sections:
+        entry = {"title": sec["title"], "guidance": sec["guidance"], "content": ""}
+        if isinstance(sec.get("minutes"), int):
+            entry["minutes"] = sec["minutes"]
+        entries.append(entry)
+    out[key] = {"template_id": template_id, "template_name": resolved["name"], "sections": entries}
+    report["filled"] = [s["title"] for s in sections]
+    report["changed"] = True
+    return out, report
+
+
+def clear_applied_template(step_state, kind, force=False):
+    """Remove a step's applied-template checklist.
+
+    Returns ``(new_state, removed, reason)``. Never mutates the input.
+    Refuses when the checklist holds researcher-written content unless
+    ``force=True``. A missing checklist removes nothing (removed False).
+    Unknown kind raises ValueError. Guide templates apply as dg_text,
+    not a checklist — clear those by emptying the guide text instead.
+    """
+    if not isinstance(step_state, dict):
+        raise TypeError("step_state must be a dict, got %s" % type(step_state).__name__)
+    target = STEP_TARGETS.get(kind)
+    if target is None:
+        raise ValueError("Unknown template kind: %s" % kind)
+    if target["mode"] != "checklist":
+        return step_state, False, "Guide templates apply as dg_text, not a checklist — clear by emptying the guide text"
+    import copy
+    out = copy.deepcopy(step_state)
+    key = target["key"]
+    existing = out.get(key)
+    if not isinstance(existing, dict) or not existing.get("template_id"):
+        return out, False, "Nothing applied under %s" % key
+    has_content = any(
+        isinstance(s, dict) and str(s.get("content") or "").strip()
+        for s in (existing.get("sections") or [])
+    )
+    if has_content and not force:
+        return out, False, "Checklist holds researcher content — refusing to clear without force=True"
+    del out[key]
+    return out, True, "Cleared %s" % existing.get("template_id")
+
+
+# ---------------------------------------------------------------------------
 # Streamlit render — one function, called from the app menu tab.
 # Import streamlit lazily so the module (and its tests) work without it.
 # ---------------------------------------------------------------------------
@@ -602,9 +857,10 @@ def render_templates_page(st, project_config=None):
     Shows templates grouped by kind; selecting one shows its section
     structure; "Use this starter" stores the choice in
     ``st.session_state["template_chosen"]`` and returns
-    ``(template_id, sections)``. The caller saves it — this module
-    never writes files or calls AI. Returns (None, None) until a
-    template is chosen.
+    ``(template_id, sections)``. The caller then applies it with
+    ``apply_template(template_id, step_state)`` and saves the returned
+    dict — this module never writes files or calls AI. Returns
+    (None, None) until a template is chosen.
     """
     st.subheader("Templates")
     st.caption("Starters — structure only. Fill with your own project data.")
@@ -655,6 +911,56 @@ APP_PY_NEED = {
         "persona_count, colours, fonts) or None"
     ),
     "menu": "Templates tab lives in rf_office.py menu (item 20); this module only renders it.",
-    "returns": "(template_id, sections) when the user presses 'Use this starter'; caller saves the empty structure.",
+    "returns": "(template_id, sections) when the user presses 'Use this starter'; the caller then applies it (see 'apply' below) and saves.",
     "files_written": "None — this module never writes files or calls AI.",
+    "apply": {
+        "import": "from rf_templates import apply_template, apply_target, clear_applied_template",
+        "what": (
+            "apply_template(template_id, step_state, project_config=None, replace=False) "
+            "-> (new_state, report). Pure: no Streamlit, no files, no AI. "
+            "Never mutates step_state. Unknown id raises ValueError."
+        ),
+        "routing": (
+            "Which dict to pass, per template kind (see apply_target(template_id)): "
+            "proposal / screener / survey / guide / codebook / analysis -> the design dict, "
+            "i.e. load_design(), saved back with save_design() (notes/design.json). "
+            "recruitment -> the fieldwork dict, i.e. load_fieldwork(), saved with "
+            "save_fieldwork() (notes/fieldwork.json). "
+            "report -> a caller-owned dict; NO report-structure store exists yet, so the "
+            "caller persists it as a NEW file notes/report_structure.json via "
+            "store_write_text('notes', 'report_structure.json', json.dumps(new_state)). "
+            "Guide is the only native mode: apply writes design['dg_text'] (the skeleton); "
+            "every other kind stores a checklist under a namespaced key "
+            "(template_sections_<step>) inside the passed dict."
+        ),
+        "caller_steps": (
+            "1) After render_templates_page returns (template_id, sections), load the "
+            "step dict for that kind (see 'routing'). "
+            "2) new_state, report = apply_template(template_id, step_dict, project_config). "
+            "3) If report['changed'] is False, show report['skipped'] reasons and save "
+            "NOTHING — never claim success. "
+            "4) If changed, save new_state with the step's save_* helper (save_design / "
+            "save_fieldwork / store_write_text for reports), then show report['filled'] "
+            "vs report['skipped']. "
+            "5) Guide only: also set st.session_state['dg_editor'] = new_state['dg_text'] "
+            "so the editor shows the skeleton at once (the editor seeds from dg_text "
+            "only when the key is absent — the same direct set the AI-draft flow uses). "
+            "6) Checklist kinds only: render the applied sections on the step page from "
+            "new_state[target key] — one content field per section, saved back into the "
+            "same key with the same save_* helper when the researcher writes. "
+            "7) Never call apply twice on the same dict without re-loading it first."
+        ),
+        "session_keys_touched": (
+            "Guide only: 'dg_editor' (set to the new dg_text). Suggested report key: "
+            "'template_apply_report' (the apply report dict, for the filled-vs-skipped "
+            "message). Nothing else — apply itself touches no session state."
+        ),
+        "never": (
+            "Never save inside apply (it is pure). Never write a checklist into "
+            "codebook.json — the app's _codebook_clean drops extra fields, so the "
+            "codebook starter lives in design.json. Never put template guidance into "
+            "a content field (brief/design text) — guidance stays in the checklist "
+            "or, for guides, on '> ' instruction lines."
+        ),
+    },
 }

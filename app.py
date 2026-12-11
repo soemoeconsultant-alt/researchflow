@@ -39,9 +39,9 @@ except Exception:
     pass
 # office11: Part B (rf_persona) + the helper's Parts C (rf_audit) and D (rf_infographic).
 # Each import is guarded on its own: a fault in one of these files never stops the rest of the app.
-rfp = rfc = rfd = rfu = None
+rfp = rfc = rfd = rfu = rft = None
 _rf_side_err = {}
-for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage"):
+for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates"):
     try:
         _rf_side_mod = _rf_il.import_module(_rf_side)
         with open(_rf_side_mod.__file__, "rb") as _rf_side_f:
@@ -57,6 +57,8 @@ for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage"):
             rfd = _rf_side_mod
         elif _rf_side == "rf_usage":
             rfu = _rf_side_mod  # office23: Usage hook (item 24)
+        elif _rf_side == "rf_templates":
+            rft = _rf_side_mod  # office24: Templates apply caller (item 20)
     except Exception as _rf_side_e:
         _rf_side_err[_rf_side] = f"{type(_rf_side_e).__name__}: {str(_rf_side_e)[:200]}"
 # office-ui end
@@ -99,7 +101,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office23"
+APP_VERSION = "4.18-office24"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -1159,6 +1161,139 @@ def save_fieldwork(data):
     """Save the fieldwork state (Drive + local, via the notes folder)."""
     _stop_if_damaged(FW_FIELDWORK_FILE)  # v3.60 F5: never overwrite a damaged file
     return store_write_text("notes", FW_FIELDWORK_FILE, json.dumps(data, ensure_ascii=False, indent=2))
+
+
+# --- office24: Templates apply caller (item 20) ---
+# File > Templates (rf_office backstage) sets session_state["template_chosen"]
+# to the chosen template id. _apply_template_choice() below consumes it once
+# per run (after the ribbon/backstage has rendered, before the page body),
+# fills the starter structure into its step via rf_templates.apply_template
+# (fill-empty-only — never overwrites researcher data) and saves with that
+# step's own save helper. Checklist kinds render on their step page via
+# _render_template_checklist(); the guide kind writes the native dg_text.
+def _template_report_state():
+    """Saved report-starter structure for the current project, or {}."""
+    try:
+        data = json.loads((NOTES_DIR / "report_structure.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _template_step_io(kind):
+    """(load_fn, save_fn) for a template kind's step dict (see rf_templates
+    STEP_TARGETS): recruitment -> fieldwork dict, report -> the caller-owned
+    notes/report_structure.json, every other kind -> the design dict."""
+    if kind == "recruitment":
+        return load_fieldwork, save_fieldwork
+    if kind == "report":
+        return _template_report_state, lambda d: store_write_text(
+            "notes", "report_structure.json",
+            json.dumps(d, ensure_ascii=False, indent=2))
+    return load_design, save_design
+
+
+def _apply_template_choice():
+    """Consume a "Use this starter" choice once and apply it to its step.
+
+    The choice is popped first, so it can never apply twice — not on the
+    rerun this handler itself triggers, and not after a project switch.
+    changed=False saves nothing and shows the skipped reasons; changed=True
+    saves with the step's save helper and shows filled vs skipped. Any
+    failure is reported, never raised into the page (Streamlit's own
+    stop/rerun control flow is re-raised untouched)."""
+    chosen = st.session_state.pop("template_chosen", None)
+    if not chosen:
+        return
+    template_id = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
+    if rft is None:
+        _flash(T("Templates are unavailable right now — nothing was applied.",
+                 "Templates အခု သုံးလို့မရသေးပါ — ဘာမှ မထည့်လိုက်ပါ။"), kind="warning")
+        st.rerun()
+    try:
+        target = rft.apply_target(template_id)
+        _load, _save = _template_step_io(target["kind"])
+        new_state, report = rft.apply_template(template_id, _load())
+        st.session_state["template_apply_report"] = report
+        if report["changed"]:
+            _save(new_state)
+            if target["kind"] == "guide":
+                st.session_state["dg_editor"] = new_state["dg_text"]
+    except Exception as e:
+        if type(e).__name__ in ("StopException", "RerunException"):
+            raise
+        _flash(T(f"Template not applied: {str(e)[:200]}",
+                 f"Template မထည့်လိုက်ပါ: {str(e)[:200]}"), kind="error")
+        st.rerun()
+    if report["changed"]:
+        _skipped = len(report["skipped"])
+        _flash(T(
+            f"Template applied to {report['step']}: {len(report['filled'])} section(s) filled"
+            + (f", {_skipped} skipped." if _skipped else "."),
+            f"Template ကို {report['step']} ထဲ ထည့်ပြီးပြီ: အပိုင်း {len(report['filled'])} ခု ဖြည့်ပြီး"
+            + (f"၊ {_skipped} ခု ကျော်သွားတယ်။" if _skipped else "။")))
+    else:
+        _reasons = []
+        for _sk in report["skipped"]:
+            if _sk.get("reason") and _sk["reason"] not in _reasons:
+                _reasons.append(_sk["reason"])
+        _flash(T("Template not applied — " + ("; ".join(_reasons) or "nothing to fill."),
+                 "Template မထည့်လိုက်ပါ — " + ("; ".join(_reasons) or "ဖြည့်စရာ မရှိပါ။")),
+               kind="warning")
+    st.rerun()
+
+
+def _render_template_checklist(kind):
+    """Applied-template checklist for one step page (no-op when none applied).
+
+    One content field per section; guidance stays as a caption, never as
+    content. Save writes the fields back into the same namespaced key with
+    the step's own save helper, re-loading first so other saved data in the
+    dict is never clobbered. Widget keys carry project + template id, so
+    another project's text never shows here."""
+    if rft is None:
+        return
+    try:
+        target = rft.STEP_TARGETS[kind]
+        _load, _save = _template_step_io(kind)
+        entry = _load().get(target["key"])
+    except Exception:
+        return
+    if not isinstance(entry, dict) or not entry.get("sections"):
+        return
+    _tid = str(entry.get("template_id") or "")
+    with st.expander(T(f"Template: {entry.get('template_name') or _tid}",
+                       f"Template: {entry.get('template_name') or _tid}")):
+        st.caption(T("Starter structure only — write your own content in each section, then Save.",
+                     "အစပုံစံပဲ — အပိုင်းတိုင်းမှာ ကိုယ့်အကြောင်းအရာ ရေးပြီး Save နှိပ်ပါ။"))
+        _keys = []
+        for _i, _sec in enumerate(entry["sections"]):
+            if not isinstance(_sec, dict):
+                continue
+            _k = f"tpl_{kind}_{current_project()}_{_tid}_{_i}"
+            _keys.append((_i, _k))
+            if _k not in st.session_state:
+                st.session_state[_k] = str(_sec.get("content") or "")
+            st.markdown(f"**{_sec.get('title') or ''}**")
+            if _sec.get("guidance"):
+                st.caption(str(_sec["guidance"]))
+            st.text_area(T("Your content", "ကိုယ့်အကြောင်းအရာ"), key=_k,
+                         label_visibility="collapsed", height=90)
+        if st.button(T("Save template sections", "Template အပိုင်းများ သိမ်းမယ်"),
+                     key=f"tpl_save_{kind}", type="primary"):
+            _state = _load()
+            _cur = _state.get(target["key"])
+            if not isinstance(_cur, dict) or _cur.get("template_id") != _tid:
+                _flash(T("Template changed since this page loaded — nothing saved. Reopen the step and try again.",
+                         "စာမျက်နှာ ဖွင့်ပြီးနောက် Template ပြောင်းသွားတယ် — ဘာမှ မသိမ်းလိုက်ပါ။ Step ကို ပြန်ဖွင့်ပြီး ထပ်ကြိုးစားပါ။"),
+                       kind="warning")
+            else:
+                for _i, _k in _keys:
+                    if _i < len(_cur.get("sections") or []) and isinstance(_cur["sections"][_i], dict):
+                        _cur["sections"][_i]["content"] = st.session_state.get(_k, "")
+                _save(_state)
+                _flash(T("Template sections saved.", "Template အပိုင်းများ သိမ်းပြီးပြီ။"))
+            st.rerun()
 
 
 def _fw_plan_sessions(design):
@@ -11698,6 +11833,11 @@ else:
             side=False)
 # office-ui end
 
+# office24: a template chosen in File > Templates is applied here — the
+# ribbon/backstage above has already rendered this run, Drive sync is done,
+# and no page body (or the DG editor widget) has been created yet.
+_apply_template_choice()
+
 if _stage_no == 2:
     # v4.11 (Phase 4): Stage 2 is a 3-sub-step accordion (script §3(ဂ)).
     # Rendered here, next to the Stage 3 one above.
@@ -12136,6 +12276,7 @@ elif page == "Proposal & Quotation":
     # Stage 1 / Step 2: agree the research approach, sample and fieldwork plan,
     # prepare proposal/quotation, then record the client's approval.
     st.title(T("Proposal & Quotation", "Proposal နဲ့ Quotation"))
+    _render_template_checklist("proposal")  # office24
     _brief = load_brief()
     _design = load_design()
     _quote = load_quotation()
@@ -12346,6 +12487,9 @@ elif page == "Research Design":
     _rd_is_dg = (_rd_open == 1)
     _rd_step = "Discussion Guide" if _rd_is_dg else "Screener"
     st.title(T(_rd_step, _rd_step))
+    if not _rd_is_dg:  # office24: screener/survey starters live on 2.1; the guide is native dg_text
+        _render_template_checklist("screener")
+        _render_template_checklist("survey")
     _brief = load_brief()
     _design = load_design()
     _has_brief = bool(_brief)
@@ -12776,6 +12920,7 @@ elif page == "Fieldworks":
     # The form runs here behind the login gate; a public link-only route for
     # respondents needs an auth exception and is NOT built in v3.26.
     st.title(T("Fieldwork", "ကွင်းဆင်းလုပ်ငန်း"))
+    _render_template_checklist("recruitment")  # office24
     # Workflow status reminder only; this does not block fieldwork actions.
     if load_brief().get("approval") != "Approved":
         st.warning(
@@ -13738,6 +13883,8 @@ elif page == "Transcripts":
 
 elif page == "Data Cleansing":
     st.title(T("Data Cleansing", "ဒေတာ သန့်စင်ခြင်း"))
+    _render_template_checklist("codebook")  # office24
+    _render_template_checklist("analysis")  # office24
     st.caption(T("Prepare qualitative transcripts and survey data for analysis. Review flagged issues; source files stay unchanged.",
                  "Analysis မလုပ်ခင် qualitative transcript နဲ့ survey data ကို ပြင်ဆင်ပါ။ ပြဿနာပြထားတာတွေကို စစ်ပြီး source ဖိုင်တွေကို မပြင်ဘဲ ထားပါတယ်။"))
     _qc_full_files, _qc_pending_groups = get_full_transcripts()
@@ -14721,6 +14868,7 @@ elif page == "Presentation":
     st.rerun()
 elif page == "Reports":
     st.title(T("Reports", "Report များ"))
+    _render_template_checklist("report")  # office24
     # Reports use the saved brief and research design as export context.
     _pbrief = load_brief()
     _pdesign = load_design()
