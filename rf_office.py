@@ -3451,7 +3451,7 @@ def _bs_rename(G, cur) -> None:
         "Only the name changes. The files inside the project stay as they are. Letters, numbers, spaces, - and _ only.",
         "နာမည်ပဲ ပြောင်းပါတယ်။ Project ထဲက ဖိုင်တွေ အရင်အတိုင်း ရှိပါတယ်။ စာလုံး၊ ဂဏန်း၊ space၊ - နဲ့ _ ပဲ သုံးပါ။")) + "</p>", unsafe_allow_html=True)
     with st.container(key="rfo_bs_rename", horizontal=True, vertical_alignment="bottom"):
-        st.text_input(L("New name", "နာမည်အသစ်"), key="rfo_bs_rename_to", max_chars=80, placeholder=str(cur).split(" -- ")[-1])
+        st.text_input(L("New name", "နာမည်အသစ်"), key="rfo_bs_rename_to", max_chars=80, placeholder=project_display(cur))
         st.button(L("Rename", "နာမည်ပြောင်းမယ်"), key="rfo_bs_rename_go", icon=":material/edit:", on_click=_bs_rename_do, args=(G,))
 
 
@@ -3519,6 +3519,14 @@ def templates_count():
         return len(mod.list_templates()) if mod and callable(getattr(mod, "list_templates", None)) else 0
     except Exception:  # noqa: BLE001
         return 0
+
+
+def templates_apply_live():
+    """office25: is choosing a starter a real apply (not browse-only)? True when the templates module
+    imports and holds starters — app.py (office24) consumes st.session_state["template_chosen"] itself
+    (_apply_template_choice: fill-empty-only via rf_templates.apply_template, saved with the step's own
+    save helper), so no app function name is needed from rf_office.py. Pure given the module."""
+    return templates_count() > 0
 
 
 def bs_greeting(hour: int) -> tuple:
@@ -3612,9 +3620,10 @@ def _bs_project_list(G, limit=None) -> None:
                 + _esc(L("Progress", "တိုးတက်မှု")) + "</span><span>" + _esc(L("Last change on this computer", "ဒီစက်ပေါ်မှာ နောက်ဆုံးပြင်ချိန်"))
                 + "</span></div>", unsafe_allow_html=True)
     now = _bs_now().timestamp()
+    labels = project_labels([r["name"] for r in bs_project_rows(G)])   # office24: display names, kept apart
     for i, r in enumerate(rows):
         with st.container(key=f"rfo_bs_row_{i}"):
-            st.button(project_display(r["name"]), key=f"rfo_bs_p_{i}", icon=":material/folder_open:" if r["current"] else ":material/folder:",
+            st.button(labels.get(r["name"]) or project_display(r["name"]), key=f"rfo_bs_p_{i}", icon=":material/folder_open:" if r["current"] else ":material/folder:",
                       on_click=_bs_open_project, args=(G, r["name"]))
             if r["current"] and r["total"]:
                 prog = ("<b>" + _esc(L("Open now", "ဖွင့်ထားသည်")) + "</b> · "
@@ -3672,7 +3681,11 @@ def backstage_items(G) -> list:
     if go:
         out.append(("new", "New", "အသစ်", ":material/note_add:", "page", "New Project"))
     if templates_count():
-        out.append(("templates", "Templates (browse)", "Templates (ကြည့်ရန်)", ":material/collections_bookmark:", "view", "templates"))
+        # office25: the "(browse)" tag is gone — since app.py office24, "Use this starter" really applies
+        # (fill-empty-only, never overwrites), so the label is plain "Templates" whenever apply is live.
+        _live = templates_apply_live()
+        out.append(("templates", "Templates" if _live else "Templates (browse)", "Templates" if _live else "Templates (ကြည့်ရန်)",
+                    ":material/collections_bookmark:", "view", "templates"))
     out.append(("open", "Open", "ဖွင့်ရန်", ":material/folder_open:", "view", "open"))
     out.append(("-", "", "", "", "sep", None))
     if callable(G.get("substep_status")):
@@ -3681,6 +3694,12 @@ def backstage_items(G) -> list:
         out.append(("timeline", "Timeline", "အချိန်ဇယား", None, "view", "timeline"))
     if trash_ready(G):                                           # office21 · item 26
         out.append(("trash", "Trash", "Trash", None, "view", "trash"))
+    for fid, en, mm in (("usage", "Usage", "AI သုံးစွဲမှု"), ("team", "Team", "အဖွဲ့"), ("charts", "Charts", "ဇယားပုံများ")):
+        try:                                                     # office24 · M: off unless its flag is on AND it is ready
+            if feature_ready(fid, G):
+                out.append((fid, en, mm, None, "view", fid))
+        except Exception:  # noqa: BLE001
+            pass
     if callable(G.get("_rfo_open_substep")):
         out.append(("export", "Export", "ထုတ်ယူရန်", None, "sub", "3.5"))
     if go:
@@ -3712,9 +3731,23 @@ def render_backstage(G) -> None:
                 else:
                     st.button(L(en, mm), key=k, icon=icon, on_click=_m16_sub, args=(G, arg))
         with st.container(key="rfo_bs_main"):
-            if view == "templates":
-                st.markdown('<div class="rfo-bs-h1">' + _esc(L("Templates (browse)", "Templates (ကြည့်ရန်)")) + "</div>", unsafe_allow_html=True)
+            if view in ("usage", "team", "charts") or (view == "templates" and feature_ready("templates_apply", G)):
+                feature_view(view, G)                            # office24 · M (flags, default off)
+            elif view == "templates":
+                # office25: the "browse only" note is stale — since app.py office24, "Use this starter"
+                # fills the starter into its step (empty fields only, never overwrites what you wrote)
+                # and saves with that step's own save helper; the filled sections then show on the step
+                # page as a checklist to write in and save (_render_template_checklist). The choice is
+                # left in session_state for app.py to consume — never popped here.
+                _live = templates_apply_live()
+                st.markdown('<div class="rfo-bs-h1">' + _esc(L("Templates", "Templates")) + "</div>", unsafe_allow_html=True)
                 st.markdown('<p class="rfo-bs-note">' + _esc(L(
+                    "'Use this starter' fills the starter's sections into its step — empty fields only, "
+                    "never overwrites what you already wrote — and saves with that step's own save. "
+                    "The filled sections then show on the step page as a checklist you can write in and save.",
+                    "‘Use this starter’ က starter ရဲ့ အပိုင်းတွေကို သက်ဆိုင်ရာ step ထဲ ထည့်ပေးတယ် — ဗလာနေရာတွေပဲ ဖြည့်တယ်၊ "
+                    "ရေးပြီးသားကို ဘယ်တော့မှ မဖျက်ဘူး — ပြီးတော့ အဲဒီ step ရဲ့ Save နဲ့ သိမ်းတယ်။ ထည့်ပြီးတဲ့ အပိုင်းတွေကို "
+                    "step စာမျက်နှာမှာ checklist အနေနဲ့ မြင်ရပြီး ကိုယ်တိုင် ရေးပြီး Save လုပ်နိုင်တယ်။") if _live else L(
                     "Browse only for now: 'Use this starter' only remembers the choice — it does not fill anything into "
                     "the proposal, screener, discussion guide or report yet. Applying a starter into a step needs the app hook (see report).",
                     "အခု ဖတ်ကြည့်ရုံပဲ: 'Use this starter' က ရွေးချယ်မှုကို မှတ်ထားရုံပဲ — proposal၊ screener၊ discussion guide၊ report ထဲကို ဘာမှ ဖြည့်မပေးသေးဘူး။ Step တစ်ခုထဲကို starter ထည့်ဖို့ app hook လိုတယ်။"))
@@ -3853,6 +3886,8 @@ def crumb_display(crumb) -> str:
         head, tail = crumb.rsplit(" · ", 1)
         if _PROJECT_SEP in tail:
             return head + " · " + project_display(tail)
+    elif _PROJECT_SEP in crumb and " · " not in crumb and " › " not in crumb:
+        return project_display(crumb)        # office24: Profile / New project pages — the crumb IS the project name
     return crumb
 
 
@@ -3911,3 +3946,201 @@ _shell_css_pre22 = shell_css
 def shell_css(mode: str | None = None) -> str:
     """office22: the same shell CSS; in dark mode also the three readability rules (K4). Pure."""
     return _shell_css_pre22(mode) + (_SHELL22_DARK if str(mode or "").lower() == "dark" else "")
+
+
+# ================= office24 =================================================================================
+# L1 · project names for display in LISTS: project_labels() gives every stored folder name its display name
+#      (project_display) and keeps two projects apart when their display names are the same — the owner's tag
+#      is then added in brackets ("Tea (tester_one)"); a name without a tag stays as it is. Used by the File >
+#      Open / Recent list and by the Dashboard "Open project" box.
+# L2 · the Dashboard "Open project" box is drawn by app.py (st.selectbox, key "rfo_open_project") with the
+#      stored folder names as options and no label function. While app.py is not changed, the same box gets a
+#      label function here: st.selectbox is wrapped for THIS ONE KEY only, and only when the caller gave no
+#      format_func of its own. Options and the selected value stay the stored names, so the app's own switch
+#      (project_select_target) works exactly as before. Every other selectbox goes straight through.
+#      Once app.py passes format_func=rfo.project_label_func(options) itself, this wrapper does nothing.
+# L3 · File screen side list: an item changes its key when it becomes the open one, so for a moment the old
+#      copy (still on screen from the run before) and the new copy were both shown — "Trash" twice. Seen on
+#      every click with a DOM probe (harness24/dup_probe.py). Same cure as the top tabs (office15 G2) and the
+#      sheet tabs (office14): a left-over item is taken out as soon as this run has drawn one item.
+# L4 · end of page, measured on every page at 1280x827 (harness24/pad_probe.py): sub-step pages, Profile and
+#      New project end 11-13px above the topmost fixed bar — fine. The Dashboard did not: it has no work frame
+#      (so no 2.1rem under it) and no sheet tabs (so page padding .9rem = 13px), but the status bar is 29px
+#      high — the last line of the page (the app's own boxes under the Continue button) sat under the bar.
+#      Pages without a work frame and without sheet tabs now keep 3.4rem (48px) at the end.
+# L5 · Profile / New project: the crumb above the title is the project name alone — shown without the tag.
+def project_labels(names) -> dict:
+    """{stored name: label to show}. Labels are unique: equal display names get the owner's tag in brackets,
+    and if that is still not unique the stored name itself is shown. Pure."""
+    names = [str(n) for n in (names or [])]
+    disp = {n: project_display(n) for n in names}
+    count = {}
+    for n in set(names):
+        count[disp[n]] = count.get(disp[n], 0) + 1
+    out = {}
+    for n in names:
+        lab = disp[n]
+        if count.get(lab, 0) > 1 and _PROJECT_SEP in n:
+            lab = lab + " (" + n.split(_PROJECT_SEP, 1)[0].strip() + ")"
+        out[n] = lab
+    seen = {}
+    for n in set(names):
+        seen[out[n]] = seen.get(out[n], 0) + 1
+    for n in names:
+        if seen.get(out[n], 0) > 1:
+            out[n] = n
+    return out
+
+
+def project_label_func(options):
+    """format_func for a project selectbox: stored name -> unique display label. Pure."""
+    labels = project_labels(options)
+    return lambda n: labels.get(str(n), project_display(n))
+
+
+_PROJECT_BOX_KEYS = ("rfo_open_project",)
+
+
+def _selectbox24(label, options=(), *args, **kwargs):
+    """st.selectbox, plus display labels for the Dashboard project box (L2). Anything else: unchanged."""
+    try:
+        if kwargs.get("key") in _PROJECT_BOX_KEYS and "format_func" not in kwargs and len(args) < 2:
+            kwargs["format_func"] = project_label_func(list(options))
+    except Exception:  # noqa: BLE001 — never lose the box over a label
+        kwargs.pop("format_func", None)
+    return getattr(st, "_rfo24_selectbox_orig")(label, options, *args, **kwargs)
+
+
+def install_project_box() -> bool:
+    """Wrap st.selectbox once per process. The original is kept on the streamlit module itself, so calling
+    this again (or loading this file again) only swaps in the newest wrapper around the same original."""
+    try:
+        if not callable(getattr(st, "_rfo24_selectbox_orig", None)):
+            st._rfo24_selectbox_orig = st.selectbox
+        st.selectbox = _selectbox24
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+install_project_box()
+
+# M · wiring points for the other developer's four features (items 20, 22, 24, 25). ALL OFF by default: with a
+#     flag off nothing of that feature is drawn or imported. With a flag on, the item is still shown only when
+#     (1) its module imports and (2) its data / app hook is really there — otherwise it stays hidden, so the
+#     menu never offers a page that would be empty or a button that does nothing.
+#       RFO_MENU_USAGE            File > Usage   rf_usage.render_usage_page(st, log_path=<project>/notes/usage_log.json)
+#                                 shown when that log holds at least one record (written by app.py's recording hook)
+#       RFO_MENU_TEAM             File > Team    rf_team.render_team_page(st, members, current_user_email, team_path)
+#                                 shown when <project>/notes/team.json holds at least one member, app.py has
+#                                 current_user_email(), and app.py has the save function named in RFO_TEAM_SAVE_FN
+#                                 (called as fn(members) after the page's own add / remove — the module never saves)
+#       RFO_MENU_CHARTS           File > Charts  rf_charts.render_charts_page(st, rows=<rows>)
+#                                 shown when app.py has the row function named in RFO_CHARTS_ROWS_FN and it
+#                                 returns at least one well-formed row (rf_charts.validate_rows)
+#       RFO_TEMPLATES_APPLY       File > Templates goes through feature_view (same page, plain heading) instead
+#                                 of the browse branch; shown that way only when the flag is on AND apply is live.
+#                                 office25: apply needs NO app function — app.py office24 consumes
+#                                 session_state["template_chosen"] itself (_apply_template_choice: fill-empty-only,
+#                                 saved with the step's own save helper). The "(browse)" label and the browse-only
+#                                 note are gone whenever apply is live, flag or no flag.
+#     For a test without editing this file: environment RFO_FEATURES="usage,team,charts,templates_apply".
+RFO_MENU_USAGE = False
+RFO_MENU_TEAM = False
+RFO_MENU_CHARTS = False
+RFO_TEMPLATES_APPLY = False
+RFO_TEAM_SAVE_FN = "team_save_members"          # name of app.py's saver — set to the real name when it exists
+RFO_CHARTS_ROWS_FN = "charts_survey_rows"       # name of app.py's row feed — set to the real name when it exists
+RFO_TEMPLATES_APPLY_FN = "template_apply"       # office25: OBSOLETE — app.py office24 consumes session_state["template_chosen"]
+                                                  # itself (_apply_template_choice); no app function is called. Kept so
+                                                  # nothing that still names it breaks.
+_FEATURE_FLAGS = {"usage": "RFO_MENU_USAGE", "team": "RFO_MENU_TEAM", "charts": "RFO_MENU_CHARTS",
+                  "templates_apply": "RFO_TEMPLATES_APPLY"}
+_FEATURE_MODULES = {"usage": "rf_usage", "team": "rf_team", "charts": "rf_charts", "templates_apply": "rf_templates"}
+
+
+def feature_on(fid: str) -> bool:
+    """Is the flag of this feature on (constant, or named in the RFO_FEATURES environment variable)?"""
+    import os as _os
+    if bool(globals().get(_FEATURE_FLAGS.get(fid, ""), False)):
+        return True
+    return fid in [x.strip() for x in (_os.environ.get("RFO_FEATURES") or "").split(",") if x.strip()]
+
+
+def _feature_notes_file(G, name):
+    import os as _os
+    nd = G.get("NOTES_DIR") if isinstance(G, dict) else None
+    return _os.path.join(str(nd), name) if nd is not None else ""
+
+
+def feature_data(fid: str, G):
+    """What the feature's page needs, read with the feature's own loader — or None when it is not there.
+    usage: the log records · team: the member list · charts: the rows · templates_apply: True when apply is live
+    (office25: no app function — app.py consumes the choice itself)."""
+    G = G if isinstance(G, dict) else {}
+    mod = office21_module(_FEATURE_MODULES[fid])
+    if mod is None:
+        return None
+    if fid == "usage":
+        recs = mod.load_usage(_feature_notes_file(G, "usage_log.json"))
+        return recs or None
+    if fid == "team":
+        if not callable(G.get("current_user_email")) or not callable(G.get(RFO_TEAM_SAVE_FN)):
+            return None
+        members = mod.load_team(_feature_notes_file(G, "team.json"))
+        return members or None
+    if fid == "charts":
+        fn = G.get(RFO_CHARTS_ROWS_FN)
+        if not callable(fn):
+            return None
+        kept = mod.validate_rows(fn() or [])[0]
+        return kept or None
+    if fid == "templates_apply":
+        # office25: no app function is needed any more — app.py office24 consumes
+        # st.session_state["template_chosen"] itself (_apply_template_choice). Ready = module + starters.
+        return True if templates_apply_live() else None
+    return None
+
+
+def feature_ready(fid: str, G) -> bool:
+    """Flag on AND module there AND data / hook there. Never raises."""
+    try:
+        return bool(fid in _FEATURE_FLAGS and feature_on(fid) and feature_data(fid, G) is not None)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def feature_view(fid: str, G) -> None:
+    """Draw one of the four pages inside the File screen. Only called when feature_ready() said yes."""
+    G = G if isinstance(G, dict) else {}
+    data = feature_data("templates_apply" if fid == "templates" else fid, G)
+    if fid == "usage":
+        office21_module("rf_usage").render_usage_page(st, records=data, log_path=_feature_notes_file(G, "usage_log.json"))
+    elif fid == "team":
+        new = office21_module("rf_team").render_team_page(st, members=list(data), current_user_email=G["current_user_email"](),
+                                                          team_path=_feature_notes_file(G, "team.json"))
+        st.session_state.pop("team_member_added", None)
+        if isinstance(new, list) and new != list(data):          # the page added / removed someone: the app saves
+            G[RFO_TEAM_SAVE_FN](new)
+            st.rerun()
+    elif fid == "charts":
+        office21_module("rf_charts").render_charts_page(st, rows=data)
+    elif fid == "templates":
+        # office25: just render the page. The choice stays in session_state["template_chosen"] for app.py
+        # (_apply_template_choice) to consume once — popping it here would stop the apply, and there is
+        # no app function to call any more. The flag only decides whether this branch (same page, plain
+        # heading) is used instead of the browse branch above.
+        st.markdown('<div class="rfo-bs-h1">' + _esc(L("Templates", "Templates")) + "</div>", unsafe_allow_html=True)
+        templates_module().render_templates_page(st)
+
+
+_SHELL24_CSS = """
+.stApp [data-testid="stMain"] [data-testid="stMainBlockContainer"]:not(:has(.st-key-rfo_sheets button)):not(:has(.st-key-rfo_work)),.stApp [data-testid="stMain"] .block-container:not(:has(.st-key-rfo_sheets button)):not(:has(.st-key-rfo_work)){padding-bottom:3.4rem!important}
+.st-key-rfo_bs_side:has([data-testid="stElementContainer"]:not([data-stale="true"]) button) [data-testid="stElementContainer"][data-stale="true"]{display:none!important}
+"""
+_shell_css_pre24 = shell_css
+
+
+def shell_css(mode: str | None = None) -> str:
+    """office24: the same shell CSS plus L3 / L4. Pure."""
+    return _shell_css_pre24(mode) + _SHELL24_CSS
