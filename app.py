@@ -39,9 +39,9 @@ except Exception:
     pass
 # office11: Part B (rf_persona) + the helper's Parts C (rf_audit) and D (rf_infographic).
 # Each import is guarded on its own: a fault in one of these files never stops the rest of the app.
-rfp = rfc = rfd = rfu = rft = rfteam = rfde = rfpr = None
+rfp = rfc = rfd = rfu = rft = rfteam = rfde = rfpr = rfcl = None
 _rf_side_err = {}
-for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates", "rf_team", "rf_design_export", "rf_persona_report"):
+for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates", "rf_team", "rf_design_export", "rf_persona_report", "rf_cleanse"):
     try:
         _rf_side_mod = _rf_il.import_module(_rf_side)
         with open(_rf_side_mod.__file__, "rb") as _rf_side_f:
@@ -65,6 +65,8 @@ for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_tem
             rfde = _rf_side_mod  # office31: design-system report export
         elif _rf_side == "rf_persona_report":
             rfpr = _rf_side_mod  # office33: persona deck/docx + clean exports (blockers 3-6)
+        elif _rf_side == "rf_cleanse":
+            rfcl = _rf_side_mod  # office35: transcript mistake checks (3.2)
     except Exception as _rf_side_e:
         _rf_side_err[_rf_side] = f"{type(_rf_side_e).__name__}: {str(_rf_side_e)[:200]}"
 # office-ui end
@@ -107,7 +109,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office34"
+APP_VERSION = "4.18-office35"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -2107,6 +2109,145 @@ def _qc_summary():
     needs = sum(1 for e in files.values()
                 if isinstance(e, dict) and e.get("status") == "Needs correction")
     return checked, corrected, needs, len(files), len(qc_load_audit())
+
+
+# --- office35 start: transcript mistake checks (rf_cleanse, step 3.2) ---
+# Owner direction: clean transcription AI mistakes — made-up, wrong,
+# off-topic text. Checks FLAG lines only; original never changed; cleaned
+# copy saved beside original only after researcher keep/fix/drop decisions.
+def _cleanse_topic_words():
+    """DG + brief + codebook words for the off-topic check (best effort)."""
+    words = set()
+    try:
+        dg = str(load_design().get("dg_text") or "")
+        words.update(re.findall(r"[A-Za-z]{4,}|[\u1000-\u109f]{3,}", dg))
+    except Exception:
+        pass
+    try:
+        for v in (load_brief() or {}).values():
+            if isinstance(v, str):
+                words.update(re.findall(r"[A-Za-z]{4,}|[\u1000-\u109f]{3,}", v))
+    except Exception:
+        pass
+    try:
+        cb, _corrupt = load_codebook()
+        for c in cb.get("codes") or []:
+            for k in ("name_en", "name_mm"):
+                words.update(re.findall(r"[A-Za-z]{4,}|[\u1000-\u109f]{3,}",
+                                        str(c.get(k) or "")))
+    except Exception:
+        pass
+    return sorted(words)
+
+
+def _render_cleanse_section(selected, path):
+    """office35: run checks button + review table + save cleaned copy."""
+    if rfcl is None:
+        return
+    _key = re.sub(r"[^\w]+", "_", selected)
+    with st.expander(T("Transcript mistake check — made-up / wrong / off-topic",
+                       "Transcript အမှားစစ်ဆေးခြင်း — ဖန်တီး / မှား / အကြောင်းအရာလွဲ")):
+        st.caption(T(rfcl.HONEST_LIMIT_EN, rfcl.HONEST_LIMIT_MM))
+        _words = st.text_input(
+            T("Project word list (brand names, numbers — comma separated)",
+              "Project စကားလုံးစာရင်း (brand နာမည်၊ ဂဏန်း — ကော်မာခွဲ)"),
+            key="cleanse_words_" + _key)
+        _audio_min = st.number_input(
+            T("Audio length in minutes (0 = unknown)",
+              "အသံဖိုင် အရှည် မိနစ် (0 = မသိ)"),
+            min_value=0.0, value=0.0, step=1.0, key="cleanse_audio_" + _key)
+        _c1, _c2 = st.columns(2)
+        if _c1.button(T("Run mistake checks (no AI)", "အမှားစစ်မယ် (AI မပါ)"),
+                      key="cleanse_run_" + _key, type="primary"):
+            _text = path.read_text(encoding="utf-8", errors="replace")
+            _flags = rfcl.check_piece(
+                _text,
+                audio_seconds=(_audio_min * 60) or None,
+                word_list=[w.strip() for w in _words.split(",") if w.strip()],
+                topic_words=_cleanse_topic_words())
+            st.session_state["cleanse_flags_" + _key] = _flags
+            st.rerun()
+        if _c2.button(T("AI second pass (1 call, marks only)",
+                        "AI ဒုတိယအကြိမ် စစ်မယ် (1 call၊ အမှတ်အသားပဲ)"),
+                      key="cleanse_ai_" + _key):
+            _text = path.read_text(encoding="utf-8", errors="replace")
+            with st.spinner(T("AI checking…", "AI စစ်နေပါတယ်…")):
+                try:
+                    def _cleanse_ask(_p):
+                        _t, _m = ask_gemini(_p)  # Usage counted inside
+                        if _t is None:
+                            raise RuntimeError(_m)
+                        return _t
+                    _ai_flags = rfcl.run_ai_pass(_text, _cleanse_ask)
+                except Exception as _e:
+                    _ai_flags = []
+                    st.error(str(_e)[:300])
+            _flags = st.session_state.get("cleanse_flags_" + _key, [])
+            _seen = {(f["line"], f["reason"]) for f in _flags}
+            st.session_state["cleanse_flags_" + _key] = _flags + [
+                f for f in _ai_flags if (f["line"], f["reason"]) not in _seen]
+            st.rerun()
+        _flags = st.session_state.get("cleanse_flags_" + _key)
+        if _flags is None:
+            return
+        _sum = rfcl.summarize_flags(_flags)
+        st.caption(T(
+            f"Flagged {_sum['lines']} line(s): made-up {_sum['made_up']}, "
+            f"wrong {_sum['wrong']}, off-topic {_sum['off_topic']}.",
+            f"အမှတ်အသားပြ စာကြောင်း {_sum['lines']} ကြောင်း: ဖန်တီး "
+            f"{_sum['made_up']}၊ မှား {_sum['wrong']}၊ အကြောင်းအရာလွဲ "
+            f"{_sum['off_topic']}။"))
+        if not _flags:
+            st.success(T("No suspicious lines found by the checks.",
+                         "စစ်ဆေးမှုမှာ သံသယဖြစ်စရာ စာကြောင်း မတွေ့ပါ။"))
+            return
+        _text = path.read_text(encoding="utf-8", errors="replace")
+        _decisions = {}
+        for _row in rfcl.build_review_rows(_flags, _text):
+            st.markdown(f"**Line {_row['line']}** {_row['time']} "
+                        f"{_row['speaker']} — {', '.join(_row['categories'])}")
+            st.caption("; ".join(_row["reasons"]))
+            st.text(_row["text"])
+            _act = st.selectbox(
+                T("Decision", "ဆုံးဖြတ်ချက်"), ["keep", "fix", "drop"],
+                key=f"cleanse_act_{_key}_{_row['line']}")
+            _fix = ""
+            if _act == "fix":
+                _fix = st.text_input(
+                    T("Corrected text (body only)", "ပြင်ထားတဲ့ စာသား"),
+                    value=_row["text"],
+                    key=f"cleanse_fix_{_key}_{_row['line']}")
+            _decisions[_row["line"]] = {"action": _act, "text": _fix}
+        if st.button(T("Save cleaned copy (original untouched)",
+                       "သန့်စင်ထားတဲ့ မိတ္တူသိမ်းမယ် (မူရင်း မထိ)"),
+                     key="cleanse_save_" + _key, type="primary"):
+            _cleaned, _audit, _counts = rfcl.apply_decisions(_text, _decisions)
+            _stem = selected[:-4] if selected.endswith(".txt") else selected
+            _name = f"{_stem}_cleaned.txt"
+            store_write_text("transcripts", _name, _cleaned)
+            try:
+                _old = json.loads((NOTES_DIR / "cleanse_audit.json")
+                                  .read_text(encoding="utf-8"))
+                if not isinstance(_old, list):
+                    _old = []
+            except Exception:
+                _old = []
+            _old.append({
+                "timestamp": datetime.datetime.now(
+                    ZoneInfo("Asia/Rangoon")).strftime("%Y-%m-%d %H:%M"),
+                "file": selected, "cleaned_file": _name,
+                "counts": _counts, "audit": _audit})
+            store_write_text("notes", "cleanse_audit.json",
+                             json.dumps(_old, ensure_ascii=False, indent=2))
+            _flash(T(
+                f"Saved {_name} — flagged {_counts['flagged']}, "
+                f"kept {_counts['kept']}, fixed {_counts['fixed']}, "
+                f"dropped {_counts['dropped']}. Original untouched.",
+                f"{_name} သိမ်းပြီးပြီ — အမှတ်အသားပြ {_counts['flagged']}၊ "
+                f"ထား {_counts['kept']}၊ ပြင် {_counts['fixed']}၊ "
+                f"ဖယ် {_counts['dropped']}။ မူရင်း မထိပါ။"))
+            st.rerun()
+# --- office35 end ---
 
 
 # --- Insights builder helpers (v3.27) ---
@@ -14462,6 +14603,7 @@ elif page == "Data Cleansing":
                     st.session_state["qc_note_" + re.sub(r"[^\w]+", "_", _qc_selected)] = _rfo_note
                     st.rerun()
             # office-ui end
+            _render_cleanse_section(_qc_selected, _qc_path)  # office35
             _qc_corrected_text = st.text_area(T("Transcript text (edit only verified corrections)", "Transcript စာသား (သေချာအတည်ပြုထားတာကိုသာ ပြင်ပါ)"),
                                                height=420, key=_qc_editor_key)
             _qc_note = st.text_input(T("Correction note (optional)", "ပြင်ဆင်ချက်မှတ်စု (မဖြစ်မနေ မဟုတ်)"), key="qc_note_" + re.sub(r"[^\w]+", "_", _qc_selected))

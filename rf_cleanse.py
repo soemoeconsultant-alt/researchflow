@@ -1,0 +1,508 @@
+"""rf_cleanse.py — transcript data cleansing checks (step 3.2), office35.
+
+Owner direction: the app must clean transcription AI mistakes — made-up
+text, wrong text, off-topic text. Helper proposal: board comment 7629324930.
+
+Rules (never broken here):
+- The original transcript is NEVER deleted or changed by this module.
+- Checks only FLAG suspicious lines with a reason. A person decides
+  keep / fix / drop for every flagged line.
+- A cleaned copy is produced only from those decisions, saved beside the
+  original by the caller; dropped lines go to an audit list.
+- The optional AI second pass marks line numbers + reason ONLY. It never
+  rewrites text. One call per piece; the caller counts Usage.
+
+Pure Python, no Streamlit, no network. The caller supplies the AI ask
+function. Counts are computed here in Python, never by AI.
+"""
+
+import re
+from collections import Counter
+
+HONEST_LIMIT_EN = (
+    "Honest limit: the app cannot hear the audio. It only points at lines "
+    "that look suspicious — repeated, impossible, wrongly written, or "
+    "off-topic. A person must listen / read and confirm every line before "
+    "anything is fixed or dropped. Nothing is deleted automatically."
+)
+HONEST_LIMIT_MM = (
+    "အမှန်အတိုင်း ပြောရရင် — app က အသံကို မကြားနိုင်ပါ။ သံသယဖြစ်စရာ "
+    "စာကြောင်းတွေကိုပဲ ညွှန်ပြပေးနိုင်ပါတယ်။ တစ်ခုခု ပြင်တာ၊ ဖယ်တာမလုပ်ခင် "
+    "လူကိုယ်တိုင် နားထောင်/ဖတ်ပြီး အတည်ပြုရပါမယ်။ အလိုအလျောက် ဘာမှ မဖျက်ပါ။"
+)
+
+# Same label styles as app.py _QC_SPEAKER_RE / _EV_TURN_RE (office30):
+# optional [MM:SS] / [HH:MM:SS] timestamp, **…:** / […] wrappers.
+_TURN_RE = re.compile(
+    r"^\s*(?:\[(\d{1,3}):(\d{2})(?::(\d{2}))?\]\s*)?"
+    r"(?:\*\*|\[)?(Speaker\s*\d+|Moderator|Respondent|Interviewer|ဖြေသူ|မေးသူ)"
+    r"(?:\*\*|\])?\s*:\s*(.*)$",
+    re.IGNORECASE,
+)
+_TIME_ONLY_RE = re.compile(r"^\s*\[(\d{1,3}):(\d{2})(?::(\d{2}))?\]\s*(.*)$")
+
+_MODERATOR_LABELS = {"moderator", "interviewer", "မေးသူ"}
+
+# Scripts that should never appear in a Myanmar/English transcript.
+_WRONG_SCRIPT_RANGES = (
+    ("Cyrillic", "Ѐ-ӿ"), ("Arabic", "؀-ۿ"), ("Devanagari", "ऀ-ॿ"),
+    ("CJK", "一-鿿"), ("Hangul", "가-힯"), ("Thai", "฀-๿"),
+    ("Hebrew", "֐-׿"), ("Greek", "Ͱ-Ͽ"),
+)
+_WRONG_SCRIPT_RE = re.compile(
+    "[" + "".join(r for _n, r in _WRONG_SCRIPT_RANGES) + "]")
+
+_MYANMAR_RE = re.compile(r"[က-႟]")
+_LATIN_RE = re.compile(r"[A-Za-z]")
+
+# Myanmar combining signs that cannot stand alone / follow a space.
+_MM_DEPENDENT = "ာိီုူေဲံ့း္်ျွှ"  # vowel signs, medials, asat, virama…
+_MM_CONSONANT = re.compile(r"[က-အ]")
+# Impossible sequences: virama/asat followed by a vowel sign, doubled
+# vowel signs of the same kind, dependent sign after whitespace/start.
+_MM_BAD_SEQ = [
+    (re.compile(r"[့း]\s*[ာိီုူေ]"), "tone mark before vowel sign"),
+    (re.compile(r"်[ာိီုူေဲံ]"), "asat (်) followed by vowel sign"),
+    (re.compile(r"္(?![က-အ])"), "virama (္) not stacking a consonant"),
+    (re.compile(r"(^|\s)[ာိီုူေဲံ့း]"), "dependent vowel sign with no consonant"),
+    (re.compile(r"([ာိီုူေဲံ့း])\1"), "doubled vowel/tone sign"),
+    (re.compile(r"[ျြွှ]{3,}"), "three or more medials stacked"),
+]
+
+_LATIN_GIBBERISH_RE = re.compile(r"\b(?=[A-Za-z]{6,}\b)[bcdfghjklmnpqrstvwxz]{6,}\b", re.I)
+_REPEAT_LETTER_RE = re.compile(r"([A-Za-zက-႟])\1{4,}")
+
+
+def _ts_to_seconds(a, b, c):
+    a, b = int(a), int(b)
+    if c is not None:
+        return a * 3600 + b * 60 + int(c)
+    return a * 60 + b
+
+
+def parse_lines(text):
+    """Split transcript text into line dicts.
+
+    Each: {no (1-based), raw, time_s (float|None), time_str, speaker, body}.
+    Lines without a speaker label keep speaker='' and body=raw stripped.
+    """
+    out = []
+    for i, raw in enumerate(str(text or "").splitlines(), start=1):
+        m = _TURN_RE.match(raw)
+        if m:
+            t = None
+            if m.group(1) is not None:
+                t = _ts_to_seconds(m.group(1), m.group(2), m.group(3))
+            out.append({
+                "no": i, "raw": raw, "time_s": t,
+                "time_str": _fmt_time(t),
+                "speaker": re.sub(r"\s+", " ", m.group(4)).strip(),
+                "body": (m.group(5) or "").strip(),
+            })
+            continue
+        m2 = _TIME_ONLY_RE.match(raw)
+        if m2:
+            t = _ts_to_seconds(m2.group(1), m2.group(2), m2.group(3))
+            out.append({"no": i, "raw": raw, "time_s": t,
+                        "time_str": _fmt_time(t), "speaker": "",
+                        "body": (m2.group(4) or "").strip()})
+            continue
+        out.append({"no": i, "raw": raw, "time_s": None, "time_str": "",
+                    "speaker": "", "body": raw.strip()})
+    return out
+
+
+def _fmt_time(t):
+    if t is None:
+        return ""
+    t = int(t)
+    if t >= 3600:
+        return f"{t // 3600:02d}:{(t % 3600) // 60:02d}:{t % 60:02d}"
+    return f"{t // 60:02d}:{t % 60:02d}"
+
+
+def _norm(s):
+    return re.sub(r"\s+", " ", re.sub(r"[^\wက-႟ ]", "", str(s or "").lower())).strip()
+
+
+def _flag(flags, line, category, reason, detail=""):
+    flags.append({
+        "line": line["no"], "time": line["time_str"],
+        "speaker": line["speaker"], "category": category,
+        "reason": reason, "detail": detail,
+        "text": line["body"][:300],
+    })
+
+
+def _edit_distance(a, b, cap=2):
+    if abs(len(a) - len(b)) > cap:
+        return cap + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1,
+                           prev[j - 1] + (ca != cb)))
+        prev = cur
+        if min(prev) > cap:
+            return cap + 1
+    return prev[-1]
+
+
+def check_piece(text, audio_seconds=None, word_list=None, topic_words=None,
+                max_chars_per_second=25.0, long_block_lines=8):
+    """Python checks on one transcript piece. No AI. Returns flag dicts:
+    {line, time, speaker, category, reason, detail, text}.
+    category: 'made_up' | 'wrong' | 'off_topic'.
+
+    word_list: project words (brand names, numbers as strings) the text
+    must match. topic_words: DG/brief/codebook words for off-topic check.
+    audio_seconds: real audio length when known.
+    """
+    lines = parse_lines(text)
+    flags = []
+    content = [ln for ln in lines if ln["body"]]
+    if not content:
+        return flags
+
+    # ---------- A1 made-up: repetition loops ----------
+    norms = [_norm(ln["body"]) for ln in content]
+    # same line repeated consecutively (>=2 extra copies = loop)
+    run = 1
+    for i in range(1, len(content)):
+        if norms[i] and norms[i] == norms[i - 1] and len(norms[i]) >= 8:
+            run += 1
+            if run >= 3:
+                _flag(flags, content[i], "made_up", "repeated_loop",
+                      f"same line repeated {run} times in a row")
+        else:
+            run = 1
+    # phrase loop inside one line: a 3+ word phrase repeated >=3 times
+    for ln in content:
+        words = _norm(ln["body"]).split()
+        # single word looped consecutively (ကောင်းပါတယ် ကောင်းပါတယ် …)
+        _run = 1
+        for _i in range(1, len(words)):
+            _run = _run + 1 if words[_i] == words[_i - 1] and len(words[_i]) >= 3 else 1
+            if _run >= 4:
+                _flag(flags, ln, "made_up", "word_loop",
+                      f"word repeated {_run} times in a row: {words[_i][:40]}")
+                break
+        if len(words) < 9:
+            continue
+        for size in (4, 3):
+            grams = [" ".join(words[j:j + size])
+                     for j in range(len(words) - size + 1)]
+            top, n = Counter(grams).most_common(1)[0]
+            if n >= 3:
+                _flag(flags, ln, "made_up", "phrase_loop",
+                      f"phrase repeated {n} times: {top[:60]}")
+                break
+    # same sentence returning many times across the piece (non-consecutive)
+    sent_counts = Counter(n for n in norms if len(n) >= 20)
+    seen_count = Counter()
+    for ln, nrm in zip(content, norms):
+        if len(nrm) >= 20 and sent_counts[nrm] >= 4:
+            seen_count[nrm] += 1
+            if seen_count[nrm] >= 3:  # first two may be genuine agreement
+                _flag(flags, ln, "made_up", "repeated_sentence",
+                      f"this sentence appears {sent_counts[nrm]} times in the piece")
+
+    # ---------- A1 made-up: timestamps ----------
+    prev_t = None
+    prev_line = None
+    for ln in content:
+        t = ln["time_s"]
+        if t is None:
+            continue
+        if audio_seconds and t > float(audio_seconds) + 1:
+            _flag(flags, ln, "made_up", "timestamp_past_audio",
+                  f"{ln['time_str']} is past the audio length "
+                  f"({_fmt_time(float(audio_seconds))})")
+        if prev_t is not None and t < prev_t - 1:
+            _flag(flags, ln, "made_up", "timestamp_backwards",
+                  f"time goes backwards: {_fmt_time(prev_t)} -> {ln['time_str']}")
+        # chars-per-second burst between this line and the previous timed line
+        if prev_t is not None and prev_line is not None and t > prev_t:
+            chars = len(prev_line["body"])
+            cps = chars / (t - prev_t)
+            if chars >= 60 and cps > max_chars_per_second:
+                _flag(flags, prev_line, "made_up", "speech_too_fast",
+                      f"{chars} chars in {int(t - prev_t)}s "
+                      f"({cps:.0f} chars/s — faster than speech)")
+        prev_t, prev_line = t, ln
+
+    # ---------- A1 made-up: long block, no speaker change, at the end ----
+    blocks = []  # (speaker, [lines])
+    for ln in content:
+        if blocks and ln["speaker"] and ln["speaker"] == blocks[-1][0]:
+            blocks[-1][1].append(ln)
+        elif ln["speaker"]:
+            blocks.append((ln["speaker"], [ln]))
+        elif blocks:
+            blocks[-1][1].append(ln)
+    if blocks:
+        spk, blk = blocks[-1]
+        total_chars = sum(len(x["body"]) for x in blk)
+        if len(blk) >= long_block_lines or total_chars >= 1800:
+            _flag(flags, blk[0], "made_up", "long_end_block",
+                  f"final block: {len(blk)} lines / {total_chars} chars from "
+                  f"{spk} with no speaker change — check for invented ending")
+    for spk, blk in blocks[:-1]:
+        if len(blk) >= long_block_lines + 6:
+            _flag(flags, blk[0], "made_up", "long_block",
+                  f"{len(blk)} lines from {spk} with no speaker change")
+
+    # ---------- A1 made-up: wrong script / language ----------
+    mm_total = sum(len(_MYANMAR_RE.findall(ln["body"])) for ln in content)
+    latin_total = sum(len(_LATIN_RE.findall(ln["body"])) for ln in content)
+    piece_is_myanmar = mm_total >= latin_total
+    for ln in content:
+        body = ln["body"]
+        bad = _WRONG_SCRIPT_RE.search(body)
+        if bad:
+            _flag(flags, ln, "made_up", "wrong_script",
+                  f"character from another script: {bad.group(0)!r}")
+            continue
+        if piece_is_myanmar and len(body) >= 60:
+            mm = len(_MYANMAR_RE.findall(body))
+            lat = len(_LATIN_RE.findall(body))
+            if lat >= 40 and mm == 0:
+                _flag(flags, ln, "made_up", "wrong_language",
+                      "long English-only line inside a Myanmar transcript")
+
+    # ---------- A2 wrong: broken Myanmar / Latin gibberish ----------
+    for ln in content:
+        body = ln["body"]
+        for rx, why in _MM_BAD_SEQ:
+            if rx.search(body):
+                _flag(flags, ln, "wrong", "broken_myanmar", why)
+                break
+        if _REPEAT_LETTER_RE.search(body):
+            _flag(flags, ln, "wrong", "repeated_letters",
+                  "same letter repeated 5+ times")
+        gib = _LATIN_GIBBERISH_RE.search(body)
+        if gib:
+            _flag(flags, ln, "wrong", "latin_gibberish",
+                  f"unreadable Latin word: {gib.group(0)[:30]}")
+
+    # ---------- A2 wrong: word list contradictions ----------
+    words = [str(w).strip() for w in (word_list or []) if str(w).strip()]
+    if words:
+        correct = {w.lower() for w in words}
+        brand_words = [w for w in words if not w.replace(",", "").isdigit()
+                       and len(w) >= 4]
+        number_words = [w.replace(",", "") for w in words
+                        if w.replace(",", "").isdigit()]
+        for ln in content:
+            body = ln["body"]
+            body_ascii = body.translate(str.maketrans("၀၁၂၃၄၅၆၇၈၉", "0123456789"))
+            tokens = re.findall(r"[A-Za-z][A-Za-z\-']{2,}|[က-႟]{4,}|\d[\d,]*", body_ascii)
+            for tok in tokens:
+                low = tok.lower()
+                if low in correct:
+                    continue
+                if tok.replace(",", "").isdigit():
+                    num = tok.replace(",", "")
+                    for want in number_words:
+                        if (len(num) == len(want) and num != want
+                                and sum(a != b for a, b in zip(num, want)) == 1):
+                            _flag(flags, ln, "wrong", "number_mismatch",
+                                  f"number {tok} — project word list has {want}")
+                            break
+                    continue
+                for want in brand_words:
+                    if _edit_distance(low, want.lower()) <= (1 if len(want) < 7 else 2):
+                        _flag(flags, ln, "wrong", "word_mismatch",
+                              f"{tok!r} — project word list has {want!r}")
+                        break
+
+    # ---------- A2 wrong: speaker label appearing once ----------
+    spk_counts = Counter(ln["speaker"] for ln in content if ln["speaker"])
+    if len(spk_counts) >= 3:
+        for ln in content:
+            spk = ln["speaker"]
+            if (spk and spk_counts[spk] == 1
+                    and spk.lower() not in _MODERATOR_LABELS):
+                _flag(flags, ln, "wrong", "speaker_once",
+                      f"{spk} appears only once in this piece")
+
+    # ---------- A3 off-topic ----------
+    topics = [str(w).strip().lower() for w in (topic_words or [])
+              if len(str(w).strip()) >= 3]
+    if topics:
+        after_question = False
+        for ln in content:
+            spk = ln["speaker"].lower()
+            if spk in _MODERATOR_LABELS:
+                after_question = True
+                continue
+            if not after_question or not ln["speaker"]:
+                continue
+            body = ln["body"]
+            if len(body) < 60:
+                continue
+            low = body.lower()
+            if not any(t in low for t in topics):
+                _flag(flags, ln, "off_topic", "no_topic_overlap",
+                      "long answer with no DG/brief/codebook word in it")
+
+    # one flag per (line, reason); sort by line
+    seen, out = set(), []
+    for f in sorted(flags, key=lambda x: (x["line"], x["category"], x["reason"])):
+        key = (f["line"], f["reason"])
+        if key not in seen:
+            seen.add(key)
+            out.append(f)
+    return out
+
+
+# ---------- B. Optional AI second pass (marks only, never rewrites) ----------
+
+def build_ai_prompt(text, topic_hint=""):
+    """Prompt for ONE AI call on one piece. Model returns line numbers +
+    reason only. It must never rewrite or invent text."""
+    lines = parse_lines(text)
+    numbered = "\n".join(
+        f"{ln['no']}: [{ln['time_str'] or '--:--'}] {ln['speaker'] or '-'}: {ln['body']}"
+        for ln in lines if ln["body"])
+    hint = f"\nDiscussion topic hint: {topic_hint}\n" if topic_hint else ""
+    return (
+        "You are checking a machine transcript for transcription mistakes. "
+        "You cannot hear the audio.\n"
+        "Mark ONLY lines that look like: made-up/invented text, wrongly "
+        "heard words, or off-topic text that does not belong in this "
+        "discussion.\n"
+        "Rules: do NOT rewrite any line. Do NOT invent corrected text. "
+        "Return ONLY lines in this exact format, one per suspicious line:\n"
+        "LINE <number> | <made_up|wrong|off_topic> | <short reason>\n"
+        "If nothing is suspicious, return exactly: NONE\n"
+        f"{hint}\nTranscript (numbered):\n{numbered}\n"
+    )
+
+
+_AI_LINE_RE = re.compile(
+    r"LINE\s+(\d+)\s*\|\s*(made_up|wrong|off_topic)\s*\|\s*(.+)", re.IGNORECASE)
+
+
+def parse_ai_response(response, text):
+    """Parse the AI marking response into flag dicts. Lines that do not
+    exist in the piece are dropped — the model cannot invent lines."""
+    by_no = {ln["no"]: ln for ln in parse_lines(text)}
+    flags = []
+    for m in _AI_LINE_RE.finditer(str(response or "")):
+        no = int(m.group(1))
+        if no not in by_no:
+            continue
+        ln = by_no[no]
+        flags.append({
+            "line": no, "time": ln["time_str"], "speaker": ln["speaker"],
+            "category": m.group(2).lower(), "reason": "ai_marked",
+            "detail": m.group(3).strip()[:200], "text": ln["body"][:300],
+        })
+    return flags
+
+
+def run_ai_pass(text, ask_fn, topic_hint=""):
+    """One AI call for one piece. ask_fn(prompt) -> str (or (str, model)).
+    Caller counts Usage. Returns flag dicts; [] when model says NONE.
+    Raises whatever ask_fn raises — caller shows the error."""
+    resp = ask_fn(build_ai_prompt(text, topic_hint=topic_hint))
+    if isinstance(resp, tuple):
+        resp = resp[0]
+    if not resp or str(resp).strip().upper() == "NONE":
+        return []
+    return parse_ai_response(resp, text)
+
+
+# ---------- C. Review table + decisions ----------
+
+def build_review_rows(flags, text):
+    """Merge flags into one review row per flagged line:
+    {line, time, speaker, categories, reasons, text, action:'keep'}.
+    The researcher changes action to 'fix' or 'drop' per row."""
+    by_line = {}
+    for f in flags or []:
+        row = by_line.setdefault(f["line"], {
+            "line": f["line"], "time": f.get("time", ""),
+            "speaker": f.get("speaker", ""), "categories": [],
+            "reasons": [], "text": f.get("text", ""), "action": "keep",
+            "fix_text": "",
+        })
+        if f["category"] not in row["categories"]:
+            row["categories"].append(f["category"])
+        reason = f["reason"] + (f" — {f['detail']}" if f.get("detail") else "")
+        if reason not in row["reasons"]:
+            row["reasons"].append(reason)
+    return [by_line[k] for k in sorted(by_line)]
+
+
+def _rebuild_line(orig, new_body):
+    """Keep the original [time] Speaker: prefix, replace only the body."""
+    m = _TURN_RE.match(orig["raw"])
+    if m:
+        prefix = orig["raw"][:len(orig["raw"]) - len(m.group(5) or "")]
+        return prefix + new_body
+    m2 = _TIME_ONLY_RE.match(orig["raw"])
+    if m2:
+        prefix = orig["raw"][:len(orig["raw"]) - len(m2.group(4) or "")]
+        return prefix + new_body
+    return new_body
+
+
+def apply_decisions(text, decisions):
+    """Apply researcher decisions to a COPY. Original text is untouched.
+
+    decisions: {line_no: {'action': 'keep'|'fix'|'drop', 'text': fixed_body}}
+               or {line_no: 'keep'|'fix'|'drop'} ('fix' needs text, so a
+               bare 'fix' without text keeps the line and is counted kept).
+    Returns (cleaned_text, audit_list, counts).
+    audit_list: dropped/fixed entries {line, time, speaker, action,
+    before, after}. counts: {flagged, kept, fixed, dropped} — Python.
+    """
+    lines = parse_lines(text)
+    by_no = {ln["no"]: ln for ln in lines}
+    decisions = decisions or {}
+    out, audit = [], []
+    counts = {"flagged": len(decisions), "kept": 0, "fixed": 0, "dropped": 0}
+    for ln in lines:
+        dec = decisions.get(ln["no"], decisions.get(str(ln["no"])))
+        if dec is None:
+            out.append(ln["raw"])
+            continue
+        if isinstance(dec, str):
+            dec = {"action": dec, "text": ""}
+        action = str(dec.get("action", "keep")).lower()
+        fix_text = str(dec.get("text", "") or "").strip()
+        if action == "drop":
+            counts["dropped"] += 1
+            audit.append({"line": ln["no"], "time": ln["time_str"],
+                          "speaker": ln["speaker"], "action": "drop",
+                          "before": ln["raw"], "after": ""})
+            continue
+        if action == "fix" and fix_text:
+            new_raw = _rebuild_line(ln, fix_text)
+            counts["fixed"] += 1
+            audit.append({"line": ln["no"], "time": ln["time_str"],
+                          "speaker": ln["speaker"], "action": "fix",
+                          "before": ln["raw"], "after": new_raw})
+            out.append(new_raw)
+            continue
+        counts["kept"] += 1
+        out.append(ln["raw"])
+    # lines in decisions that do not exist are ignored, never invented
+    counts["flagged"] = sum(1 for k in decisions
+                            if int(k) in by_no) if decisions else 0
+    return "\n".join(out), audit, counts
+
+
+def summarize_flags(flags):
+    """Python counts by category: {total, made_up, wrong, off_topic, lines}."""
+    c = Counter(f["category"] for f in flags or [])
+    return {
+        "total": len(flags or []),
+        "made_up": c.get("made_up", 0),
+        "wrong": c.get("wrong", 0),
+        "off_topic": c.get("off_topic", 0),
+        "lines": len({f["line"] for f in flags or []}),
+    }
