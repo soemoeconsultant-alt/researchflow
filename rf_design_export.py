@@ -1,0 +1,327 @@
+"""office31: design-system report export section for the Reports page.
+
+Template choice = system suggestion from Brief method/target/objectives
++ manual override (20 report template types). Theme choice = owner
+default + 23 PowerPoint themes. PPTX via rf_template_decks builders;
+DOCX/Excel template types via rf_docx_design / rf_excel_design.
+
+Evidence rule: only real project content is passed in — brief fields,
+analysis section headings, finding bullets and verbatim quotes exactly
+as saved. Sections with no data are skipped by the builders and
+reported; nothing is invented here.
+"""
+import datetime
+import re
+from pathlib import Path
+
+import streamlit as st
+
+TEMPLATES = [
+    ("report-employee-personas", "Employee Personas (PPTX)"),
+    ("report-qual-concept-test", "Qual Concept Test (PPTX)"),
+    ("report-quant-full", "Quant Full (PPTX)"),
+    ("report-topline-ua", "Topline / U&A (PPTX)"),
+    ("report-quant-tracker", "Quant Tracker (PPTX)"),
+    ("report-tvc-effectiveness", "TVC Effectiveness (PPTX)"),
+    ("report-one-segment-deep-dive", "One-Segment Deep Dive (PPTX)"),
+    ("report-programme-evaluation", "Programme Evaluation (PPTX)"),
+    ("report-qual-shopper-full", "Qual Shopper Full (PPTX)"),
+    ("report-b2b-qual", "B2B / Merchant Qual (PPTX)"),
+    ("report-trade-posm-qual", "Trade / POSM Qual (PPTX)"),
+    ("report-quant-segmentation", "Quant Segmentation (PPTX)"),
+    ("report-brand-study", "Brand Study (PPTX)"),
+    ("report-qual-ua-full", "Qual U&A Full (PPTX)"),
+    ("report-pack-shelf-test", "Pack & Shelf Test (PPTX)"),
+    ("report-ad-creative-test", "Ad Creative Test (PPTX)"),
+    ("docx-idi-report", "IDI Report (DOCX)"),
+    ("docx-persona-summary", "Persona Summary (DOCX)"),
+    ("docx-immersion-summary", "Immersion Summary (DOCX)"),
+    ("excel-observation-notes", "Observation Notes (Excel)"),
+]
+
+# template_id -> primary evidence repeat key in its builder sequence, so
+# the same quotes are not duplicated across every evidence section.
+_EVIDENCE_KEY = {
+    "report-employee-personas": "culture_evidence",
+    "report-qual-concept-test": "triggers",
+    "report-quant-full": "pain_points",
+    "report-topline-ua": "missions",
+    "report-tvc-effectiveness": "discussion",
+    "report-one-segment-deep-dive": "aspirations",
+    "report-programme-evaluation": "pain_points",
+    "report-qual-shopper-full": "shopping_habits",
+    "report-b2b-qual": "core_finding",
+    "report-trade-posm-qual": "region_findings",
+    "report-qual-ua-full": "lifestyle",
+    "report-pack-shelf-test": "lifestyle",
+    "report-ad-creative-test": "first_impression",
+}
+_HERO_KEYS = ("overview", "background", "summary", "key_insights",
+              "executive_summary", "headline", "findings_summary",
+              "key_findings", "key_takeaway")
+
+
+def suggest_template(brief, design):
+    """System suggestion from Brief method/target/objectives (owner
+    direction 2026-12-10: system suggests, user overrides manually)."""
+    text = " ".join(str((brief or {}).get(k, "")) for k in
+                    ("methodology", "target_audience", "objectives",
+                     "industry", "client_need")).lower()
+    text += " " + str((design or {}).get("method", "")).lower()
+    rules = [
+        (("employee", "persona", "evp", "staff"), "report-employee-personas"),
+        (("tracker", "tracking", "wave"), "report-quant-tracker"),
+        (("tvc", "tv commercial", "advertis"), "report-tvc-effectiveness"),
+        (("pack", "shelf", "packaging"), "report-pack-shelf-test"),
+        (("concept", "clt", "product test"), "report-qual-concept-test"),
+        (("shopper", "shop-along", "shop along"), "report-qual-shopper-full"),
+        (("merchant", "b2b", "retailer interview"), "report-b2b-qual"),
+        (("posm", "trade", "display"), "report-trade-posm-qual"),
+        (("segment", "sizing"), "report-quant-segmentation"),
+        (("brand", "positioning", "perception"), "report-brand-study"),
+        (("programme", "program", "membership", "evaluation"),
+         "report-programme-evaluation"),
+        (("survey", "quant", "questionnaire", "sample size"),
+         "report-quant-full"),
+        (("idi", "in-depth", "depth interview"), "docx-idi-report"),
+        (("immersion", "home visit"), "docx-immersion-summary"),
+        (("observation", "fieldwork notes"), "excel-observation-notes"),
+        (("fgd", "focus group", "qual"), "report-qual-ua-full"),
+    ]
+    for words, tid in rules:
+        if any(w in text for w in words):
+            return tid
+    return "report-topline-ua"
+
+
+def _sections(text):
+    """[(heading, [lines])] from markdown-ish analysis text."""
+    out, head, lines = [], "Analysis", []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        m = re.match(r"^#{1,3}\s+(.*)$", line)
+        if m:
+            if lines or out:
+                out.append((head, lines))
+            head, lines = m.group(1).strip(), []
+        elif line:
+            lines.append(line)
+    out.append((head, lines))
+    return [(h, ls) for h, ls in out if ls or h != "Analysis"]
+
+
+def _bullets(lines, limit=6):
+    out = []
+    for line in lines:
+        m = re.match(r"^[-*•]\s+(.*)$", line)
+        if m:
+            out.append(re.sub(r"\*\*(.*?)\*\*", r"\1", m.group(1)).strip())
+    return [b for b in out if b][:limit]
+
+
+def _quotes(text, limit=6):
+    """Verbatim quotes: blockquote lines only, exactly as saved."""
+    out = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if line.startswith(">"):
+            q = line.lstrip("> ").strip().strip('"“”')
+            if q:
+                out.append(q)
+    return out[:limit]
+
+
+def build_content(template_id, brief, analysis_text, title, project,
+                  source_name):
+    brief = brief or {}
+    secs = _sections(analysis_text)
+    headings = [h for h, _ in secs if h.lower() != "analysis"][:10]
+    findings, recommendations = [], []
+    for head, lines in secs:
+        low = head.lower()
+        if "recommend" in low or "action" in low:
+            recommendations += _bullets(lines)
+        elif any(k in low for k in ("finding", "insight", "summary",
+                                    "conclusion", "key")):
+            findings += _bullets(lines)
+    if not findings:
+        for _h, lines in secs:
+            findings += _bullets(lines, limit=3)
+            if len(findings) >= 6:
+                break
+    quotes = _quotes(analysis_text)
+    date = datetime.date.today().strftime("%b %Y")
+    content = {"meta": {"title": title, "project": project, "date": date,
+                        "subtitle": str(brief.get("client_name", "")),
+                        "prepared_by": "ResearchFlow"}}
+    if headings:
+        content["agenda"] = {"items": headings}
+    hero = {"headline": findings[0] if findings else title,
+            "takeaway": str(brief.get("objectives", ""))[:300],
+            "insights": [(f"Finding {i + 1}", f)
+                         for i, f in enumerate(findings[1:4])]}
+    for key in _HERO_KEYS:
+        content[key] = hero
+    ev_key = _EVIDENCE_KEY.get(template_id)
+    if ev_key and (quotes or findings):
+        content[ev_key] = [{
+            "headline": findings[i] if i < len(findings) else "Evidence",
+            "quote": q, "source": source_name,
+            "rows": [(findings[i] if i < len(findings) else "Finding",
+                      q, recommendations[i]
+                      if i < len(recommendations) else "")]
+            if i < len(findings) else [],
+        } for i, q in enumerate(quotes)] or [{
+            "headline": f, "quote": "", "source": source_name,
+            "rows": [(f, "", recommendations[i]
+                      if i < len(recommendations) else "")],
+        } for i, f in enumerate(findings[:4])]
+    if recommendations:
+        content["recommendations"] = {
+            "headline": "Recommendations",
+            "items": [{"finding": findings[i] if i < len(findings) else "",
+                       "recommendation": r}
+                      for i, r in enumerate(recommendations[:6])]}
+        content["conclusions"] = content["recommendations"]
+    content["closing"] = {"title": "Thank you",
+                          "next_steps": recommendations[:3]}
+    return content, findings, quotes, recommendations
+
+
+def render_design_export(T, brief, design, analysis_text, title, project,
+                         source_name, reports_dir, store_upload):
+    """Design-system export expander on the Reports page (office31)."""
+    with st.expander(T("Design report export (new templates + themes)",
+                       "Design report export (template + theme အသစ်)")):
+        try:
+            from rf_themes import THEME_NAMES, report_theme
+            from rf_template_decks import build_template_deck
+        except Exception as e:  # guarded: never break the Reports page
+            st.warning(f"Design modules unavailable: {e}")
+            return
+        suggested = suggest_template(brief, design)
+        labels = [label for _tid, label in TEMPLATES]
+        ids = [tid for tid, _label in TEMPLATES]
+        st.caption(T(f"System suggestion: {labels[ids.index(suggested)]} "
+                     "(from Brief method / target) — change it if needed.",
+                     f"System အကြံ: {labels[ids.index(suggested)]} "
+                     "(Brief method / target ကနေ) — လိုရင် ပြောင်းပါ။"))
+        pick = st.selectbox(T("Report template", "Report template"),
+                            labels, index=ids.index(suggested),
+                            key="design_template_pick")
+        template_id = ids[labels.index(pick)]
+        theme_names = [T("Owner default", "Owner default")] + list(THEME_NAMES)
+        theme_pick = st.selectbox(T("Theme", "Theme"), theme_names,
+                                  key="design_theme_pick")
+        theme = None if theme_pick == theme_names[0] else theme_pick
+        if not st.button(T("Generate design report",
+                           "Design report ထုတ်ပါ"),
+                         key="design_generate_btn"):
+            return
+        content, findings, quotes, recs = build_content(
+            template_id, brief, analysis_text, title, project, source_name)
+        reports_dir = Path(reports_dir)
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        stem = re.sub(r"[^A-Za-z0-9_-]+", "_", title).strip("_") or "report"
+        try:
+            with st.spinner(T("Generating...", "ထုတ်နေပါတယ်...")):
+                if template_id.startswith("docx-"):
+                    path, mime = _build_docx(
+                        template_id, theme, report_theme, brief, title,
+                        project, source_name, findings, quotes, recs,
+                        reports_dir, stem)
+                elif template_id.startswith("excel-"):
+                    path, mime = _build_excel(
+                        theme, report_theme, title, project,
+                        reports_dir, stem)
+                else:
+                    path = reports_dir / f"{stem}_{template_id}.pptx"
+                    result = build_template_deck(
+                        template_id, content, theme=theme,
+                        output_path=str(path))
+                    mime = ("application/vnd.openxmlformats-officedocument"
+                            ".presentationml.presentation")
+                    st.caption(T(
+                        f"Slides built: {result.get('slides')} · "
+                        f"skipped (no data): "
+                        f"{', '.join(result.get('skipped') or []) or 'none'}",
+                        f"Slide {result.get('slides')} ခု · "
+                        f"data မရှိလို့ ကျော်တာ: "
+                        f"{', '.join(result.get('skipped') or []) or 'မရှိ'}"))
+        except Exception as e:
+            st.error(f"Design export failed: {type(e).__name__}: {e}")
+            return
+        try:
+            store_upload("reports", path.name)
+        except Exception:
+            pass
+        st.success(f"Done — {path.name}")
+        st.download_button(T("Download", "Download"), data=path.read_bytes(),
+                           file_name=path.name, mime=mime,
+                           key="design_download_btn")
+
+
+def _theme_obj(theme, report_theme, project):
+    if theme is None:
+        from rf_report_design import DEFAULT_THEME
+        return DEFAULT_THEME
+    return report_theme(theme, client_name=project or "Client")
+
+
+def _build_docx(template_id, theme, report_theme, brief, title, project,
+                source_name, findings, quotes, recs, reports_dir, stem):
+    th = _theme_obj(theme, report_theme, project)
+    path = reports_dir / f"{stem}_{template_id}.docx"
+    date = datetime.date.today().strftime("%d %b %Y")
+    key_quotes = [{"quote": q, "tag": "Evidence", "source": source_name} for q in quotes]
+    if template_id == "docx-persona-summary":
+        # No persona mapping data is passed here; never invent personas.
+        raise ValueError("Persona Summary needs mapped persona data "
+                         "(Stage 3 persona mapping) — not in this analysis.")
+    if template_id == "docx-immersion-summary":
+        from rf_docx_design import build_immersion_summary
+        build_immersion_summary(
+            str(path), theme=th, project=project, title=title, date=date,
+            mindset_label="KEY FINDINGS",
+            mindset_text=findings[0] if findings else title,
+            snapshot=[("Project", project), ("Source", source_name),
+                      ("Method", str(brief.get("methodology", ""))),
+                      ("Target", str(brief.get("target_audience", "")))],
+            moments=[{"time": "", "moment": f, "observation": "",
+                      "quote": quotes[i] if i < len(quotes) else "",
+                      "source": source_name}
+                     for i, f in enumerate(findings[:5])],
+            insights=[(f, "", recs[i] if i < len(recs) else "")
+                      for i, f in enumerate(findings[:5])],
+            key_quotes=key_quotes, source_line=f"Source: {source_name}")
+    else:
+        from rf_docx_design import build_idi_report
+        build_idi_report(
+            str(path), theme=th, project=project, idi_label=title,
+            topic=str(brief.get("objectives", ""))[:120], moderator="",
+            date=date,
+            snapshot=[("Project", project), ("Source", source_name),
+                      ("Method", str(brief.get("methodology", ""))),
+                      ("Target", str(brief.get("target_audience", "")))],
+            gains_intro="", gains=[],
+            findings=[{"title": f, "paragraphs": [],
+                       "quote": quotes[i] if i < len(quotes) else "",
+                       "source": source_name}
+                      for i, f in enumerate(findings[:6])],
+            customer_needs=[], market_needs=[],
+            actions=[(r, "") for r in recs], key_quotes=key_quotes, missing=(),
+            source_line=f"Source: {source_name}")
+    return path, ("application/vnd.openxmlformats-officedocument"
+                  ".wordprocessingml.document")
+
+
+def _build_excel(theme, report_theme, title, project, reports_dir, stem):
+    from rf_excel_design import build_observation_workbook
+    th = _theme_obj(theme, report_theme, project)
+    path = reports_dir / f"{stem}_excel-observation-notes.xlsx"
+    # Empty log template: no observation rows exist in the analysis, and
+    # rows are never invented. Researcher fills the log in Excel/app.
+    build_observation_workbook(str(path), theme=th, title=title,
+                               project=project, rows=(), actions=())
+    return path, ("application/vnd.openxmlformats-officedocument"
+                  ".spreadsheetml.sheet")
