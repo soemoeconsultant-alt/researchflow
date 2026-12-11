@@ -1696,8 +1696,14 @@ def project_map(substeps, stage_names=None, on_open=None, current=None, key: str
                     if int(sid.split(".")[0]) != n:
                         continue
                     note = str((notes or {}).get(sid) or "").strip()
-                    pre = "rfo_msdone_" if done else ("rfo_msnow_" if sid == cur else
-                                                       ("rfo_msprog_" if note else "rfo_mstodo_"))
+                    # office26: the mark follows the SAME rule as the page header and File > Info
+                    # (step_state_cached: done / started / not started from the app's own state functions).
+                    # The current sub-step keeps its gold frame, but reads "In progress" only when something
+                    # is really saved for it; when the app's state is not known, the old rule applies.
+                    _stt = step_state_cached(sid)
+                    _started = bool(note) or (_stt == "now") or (_stt is None and sid == cur)
+                    pre = "rfo_msdone_" if done else (("rfo_msnow_" if sid == cur else "rfo_msprog_") if _started
+                                                       else ("rfo_mscur_" if sid == cur else "rfo_mstodo_"))
                     st.button(f"{sid}  {L(en, mm)}" + (f" · {note}" if note else ""), key=pre + _key(sid), use_container_width=True,
                               on_click=on_open, args=(sid,) if on_open else None)
             if i < len(stage_nos) - 1:
@@ -2094,6 +2100,9 @@ def nav_veil() -> None:
     moved = seen is not None and tuple(seen) != _nav_sig()
     label = L("Opening…", "ဖွင့်နေသည်…")
     css = _STYLE_ONLY
+    if not ss.get("_rfo_ran26"):                # office26 (N5): first run of a session — an "Opening…" card
+        ss["_rfo_ran26"] = True                 # until the title bar is drawn (same single style element)
+        css += _SPLASH26 % ("ResearchFlow Master — " + label)
     if flagged or hard or moved:
         css += (_VEIL_CSS % label) + _VEIL8_EXTRA
     hard = hard and not moved
@@ -4144,3 +4153,193 @@ _shell_css_pre24 = shell_css
 def shell_css(mode: str | None = None) -> str:
     """office24: the same shell CSS plus L3 / L4. Pure."""
     return _shell_css_pre24(mode) + _SHELL24_CSS
+
+
+# ================= office26 =================================================================================
+# N1 · one status per sub-step, everywhere. The page header (pill + Summary pane) reads the app's
+#      _s1/_s2/_s3_substep_state(): done / started / not started. File > Info used to print only Done / Not
+#      done, and the Dashboard map called the first open sub-step "In progress" even with nothing saved. Both
+#      now read the same three states from the same functions (step_states), so the three places agree.
+# N2 · File screen: a page shows only its own content. While the app redraws (slow on the hosted app) the
+#      leftovers of the page before (e.g. Timeline's "Set deadlines" under Trash) stayed visible: hidden now.
+# N3 · File screen: the step / Dashboard body under the File screen is not drawn (display:none) while it is
+#      open — nothing of the step shows through, scrolls behind, or is read out with the File page.
+# N4 · a new session whose address names a sub-step (?rfo=1.2 — a direct link, or a reload) opens that
+#      sub-step straight away, once, instead of the Dashboard with a "session restarted" note
+#      (RFO_RESUME_AUTO; set False to get the note back). If opening fails the note is shown as before.
+# N5 · first run of a session: an "Opening…" card until the title bar is drawn (_SPLASH26, added to the one
+#      style element nav_veil already writes). It never covers a screen that has a button or an input (the
+#      sign-in screen) and takes no clicks.
+# N6 · Team wiring point follows app.py office25 (see RFO_TEAM_SECTION_FN); flag still OFF.
+_SPLASH26 = ('.stApp:not(:has(.rfo-title)):not(:has([data-testid="stMainBlockContainer"] button))'
+             ':not(:has([data-testid="stMainBlockContainer"] input))::before{content:"%s";position:fixed;inset:0;'
+             'display:grid;place-items:center;font:600 1.05rem/1.4 system-ui,sans-serif;color:#0f5132;'
+             'background:#f3f6f4;z-index:5;pointer-events:none}')
+_STEP_STATE_FNS = ((1, "_s1_substep_state"), (2, "_s2_substep_state"), (3, "_s3_substep_state"))
+_STEP_STATES_KEY = "_rfo_step_states26"
+
+
+def step_states(G) -> dict:
+    """{sub-step id: (state, summary EN, summary MM)} with state done / now / todo, from the app's own
+    state functions (the ones the page header uses). Empty dict when they are not there. Never raises."""
+    out = {}
+    G = G if isinstance(G, dict) else {}
+    try:
+        for n, fn_name in _STEP_STATE_FNS:
+            fn = G.get(fn_name)
+            if not callable(fn):
+                return {}
+            ids = [sid for sid in SUBSTEP_IDS if sid.startswith(str(n) + ".")]
+            rows = list(fn())
+            if len(rows) != len(ids):
+                return {}
+            for sid, row in zip(ids, rows):
+                out[sid] = ("done" if row[0] else ("now" if row[1] else "todo"), str(row[2] or ""), str(row[3] or ""))
+    except Exception:  # noqa: BLE001
+        return {}
+    return out
+
+
+def step_state_cached(sid):
+    """State of one sub-step as computed for this run (shell_ribbon), or None when not known."""
+    try:
+        row = (st.session_state.get(_STEP_STATES_KEY) or {}).get(str(sid))
+        return row[0] if row else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def step_state_label(state: str) -> str:
+    return {"done": L("Done", "ပြီး"), "now": L("In progress", "လုပ်နေဆဲ")}.get(state, L("Not started", "မစရသေး"))
+
+
+def _bs_info(G) -> None:
+    """office26: File > Info — the same three states (and the same 'saved so far' line) as the page header."""
+    cur = G["current_project"]() if callable(G.get("current_project")) else ""
+    st.markdown('<div class="rfo-bs-h1">' + _esc(L("Info", "အချက်အလက်")) + " — " + _esc(project_display(cur)) + "</div>", unsafe_allow_html=True)
+    try:
+        subs = G["substep_status"]()
+        summ = progress_summary(subs)
+        states = step_states(G)
+        rows = []
+        for s in subs:
+            sid = str(s[0])
+            stt = states.get(sid)
+            state = "done" if s[3] else ((stt[0] if stt[0] != "done" else "todo") if stt else "todo")
+            if stt:
+                label = step_state_label(state)
+                saved = L(stt[1], stt[2])
+            else:                                                # the app's state functions are not there: old wording
+                label = L("Done", "ပြီးပြီ") if s[3] else L("Not done", "မပြီးသေး")
+                saved = ""
+            rows.append("<tr><td>" + _esc(sid) + " " + _esc(L(s[1], s[2])) + '</td><td class="rfo-st26-' + state + '">'
+                        + _esc(label) + "</td>" + (("<td>" + _esc(saved) + "</td>") if states else "") + "</tr>")
+        st.markdown('<p class="rfo-bs-note">' + _esc(L(f"{summ['done']} of {summ['total']} sub-steps done ({summ['pct']}%) — counted from this project's saved files.",
+                                                         f"အဆင့်ခွဲ {summ['total']} ခုမှာ {summ['done']} ခု ပြီး ({summ['pct']}%) — ဒီ project ရဲ့ သိမ်းထားတဲ့ဖိုင်ကနေ ရေတွက်သည်။"))
+                    + '</p><table class="rfo-bs-tbl"><tr><th>' + _esc(L("Sub-step", "အဆင့်ခွဲ")) + "</th><th>"
+                    + _esc(L("Status", "အခြေအနေ")) + "</th>"
+                    + (("<th>" + _esc(L("Saved so far", "သိမ်းပြီးသား")) + "</th>") if states else "")
+                    + "</tr>" + "".join(rows) + "</table>", unsafe_allow_html=True)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        _bs_rename(G, cur)                                       # office21 · item 28
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_shell_ribbon_pre26 = shell_ribbon
+
+
+def shell_ribbon(groups, key: str = "rfo_rib") -> None:
+    """office26: the same ribbon. On the Dashboard the sub-step states are read once for this run, so the
+    map marks each sub-step by the page-header rule (N1). Other pages: nothing extra is read."""
+    try:
+        if st.session_state.get("page") == "Dashboard":
+            st.session_state[_STEP_STATES_KEY] = step_states(_m16_app(groups))
+        else:
+            st.session_state.pop(_STEP_STATES_KEY, None)
+    except Exception:  # noqa: BLE001
+        pass
+    _shell_ribbon_pre26(groups, key)
+
+
+RFO_RESUME_AUTO = True
+_nav_resume_note_pre26 = nav_resume_note
+
+
+def nav_resume_note(valid, on_open, label=None, key: str = "rfo_resume") -> None:  # noqa: D401
+    """office26 (N4): open the sub-step / page named in the address of a NEW session straight away — once per
+    session; the note with its two buttons stays as the fallback (flag off, or the open did not work)."""
+    ss = st.session_state
+    page = ss.get("_rfo_resume")
+    go = False
+    try:
+        if (RFO_RESUME_AUTO and page and page != "Dashboard" and callable(on_open) and not ss.get("_rfo_resume_auto26")
+                and ss.get("page") == "Dashboard" and (page in SUBSTEP_IDS or page in valid)):
+            ss["_rfo_resume_auto26"] = True
+            on_open(page)
+            go = ss.get("page") != "Dashboard"
+    except Exception:  # noqa: BLE001
+        go = False
+    if go:
+        ss["_rfo_resume"] = ""
+        st.rerun()
+    _nav_resume_note_pre26(valid, on_open, label, key)
+
+
+# N6 · Team (item 22), following app.py office25 (dee7191d). app.py now owns the whole Team page:
+#        _render_team_section()   loads NOTES_DIR/team.json (rfteam.load_team), draws rf_team.render_team_page
+#                                 with current_user_email(), saves with rfteam.save_team when the list changed,
+#                                 flashes "Team saved." and reruns. Module handle in app.py: rfteam.
+#      So File > Team only has to call that one function — no member list, no save function, is passed.
+#      It is drawn in the Dashboard body today (expander "Team"). rf_team uses fixed widget keys (team_new_name,
+#      team_new_email, team_new_role, team_add_btn, team_remove_pick, team_remove_btn), and the Dashboard body
+#      is still run under the File screen — so the menu item and the expander must never exist together.
+#      The menu item therefore appears only when ALL of these hold:
+#        RFO_MENU_TEAM is True (here) · rf_team imports · app.py has _render_team_section() ·
+#        app.py says the expander is gone by defining  RFO_TEAM_IN_MENU = True.
+RFO_TEAM_SECTION_FN = "_render_team_section"
+RFO_TEAM_APP_MARK = "RFO_TEAM_IN_MENU"
+RFO_TEAM_SAVE_FN = RFO_TEAM_SECTION_FN            # old name kept; the saver now lives inside that function
+_feature_data_pre26 = feature_data
+_feature_view_pre26 = feature_view
+
+
+def feature_data(fid: str, G):
+    """office26: Team is ready when app.py's own Team section is there and app.py marked the expander as gone."""
+    if fid == "team":
+        G = G if isinstance(G, dict) else {}
+        if office21_module("rf_team") is None or not callable(G.get(RFO_TEAM_SECTION_FN)) or G.get(RFO_TEAM_APP_MARK) is not True:
+            return None
+        return True
+    return _feature_data_pre26(fid, G)
+
+
+def feature_view(fid: str, G) -> None:
+    """office26: File > Team draws app.py's own section (it loads, saves and reruns by itself)."""
+    if fid == "team":
+        G = G if isinstance(G, dict) else {}
+        cur = G["current_project"]() if callable(G.get("current_project")) else ""
+        st.markdown('<div class="rfo-bs-h1">' + _esc(L("Team", "အဖွဲ့")) + " — " + _esc(project_display(cur)) + "</div>", unsafe_allow_html=True)
+        G[RFO_TEAM_SECTION_FN]()
+        return
+    _feature_view_pre26(fid, G)
+
+
+_SHELL26_CSS = """
+[class*="st-key-rfo_mscur_"] button{border-color:var(--rfo-gold)!important;background:var(--rfo-gold-soft)!important}
+[class*="st-key-rfo_mscur_"] button p{font-weight:700!important}
+[class*="st-key-rfo_mscur_"] button>div>span::before{border-color:var(--rfo-gold);color:var(--rfo-gold)}
+.rfo-bs-tbl td.rfo-st26-done{color:var(--rfo-fx-ink,var(--rfo-green));font-weight:700}
+.rfo-bs-tbl td.rfo-st26-now{font-weight:700}
+.rfo-bs-tbl td.rfo-st26-todo{color:var(--rfo-muted)}
+.st-key-rfo_bs_main:has([data-testid="stElementContainer"]:not([data-stale="true"])) [data-stale="true"]{display:none!important}
+[data-testid="stMainBlockContainer"]:has(.st-key-rfo_bs)>[data-testid="stVerticalBlock"]>[data-testid="stLayoutWrapper"]:not(:has(.st-key-rfo_bs)),[data-testid="stMainBlockContainer"]:has(.st-key-rfo_bs)>[data-testid="stVerticalBlock"]>[data-testid="stElementContainer"]:not(:has(style)){display:none!important}
+"""
+_shell_css_pre26 = shell_css
+
+
+def shell_css(mode: str | None = None) -> str:
+    """office26: the same shell CSS plus N1 (map mark, Info colours), N2 and N3. Pure."""
+    return _shell_css_pre26(mode) + _SHELL26_CSS
