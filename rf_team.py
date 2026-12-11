@@ -26,6 +26,10 @@ Rules enforced here
 * ``add_member`` never mutates its input list; it returns a new list.
 * ``load_team`` returns [] for a missing, empty or broken file and
   never crashes.
+* The caller should save through the app's Drive-backed store
+  (``store_write_text("notes", "team.json", dumps_team(members))``)
+  so the team list survives a restart/redeploy; ``save_team`` is a
+  plain local write kept for compatibility.
 * This page is about team members, not respondents — it never displays
   respondent names.
 """
@@ -42,6 +46,8 @@ __all__ = [
     "ROLE_ACTIONS",
     "ROLE_LABELS",
     "load_team",
+    "loads_team",
+    "dumps_team",
     "save_team",
     "add_member",
     "remove_member",
@@ -134,9 +140,31 @@ def load_team(path):
     return [dict(m) for m in data if _valid_member(m)]
 
 
+def loads_team(text):
+    """Parse team JSON text. Returns [] on empty/broken input — same
+    tolerance as load_team(), for callers that read the synced notes
+    copy as text. Only well-formed member records are kept."""
+    try:
+        data = json.loads(text or "")
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [dict(m) for m in data if _valid_member(m)]
+
+
+def dumps_team(members):
+    """Serialise the team to JSON text, so the caller can save it
+    through the app's Drive-backed store (store_write_text) instead of
+    a plain local write that a restart/redeploy would lose."""
+    return json.dumps(list(members or []), ensure_ascii=False, indent=2)
+
+
 def save_team(members, path):
     """Write the team to a JSON file. Explicit only — the caller chooses
-    when to call this; nothing in this module saves on its own."""
+    when to call this; nothing in this module saves on its own.
+    Plain local write; prefer dumps_team() + the app's Drive-backed
+    store so the team list survives a restart/redeploy."""
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(list(members), fh, ensure_ascii=False, indent=2)
 
@@ -400,9 +428,11 @@ Hook-up for app.py (menu wiring itself lives in rf_office.py, helper's side):
                                team_path='notes/team.json',
                                project_config=project_config)
     # Caller saves after a change, e.g. when
-    # st.session_state.get("team_member_added") is set:
-    #   from rf_team import save_team
-    #   save_team(members, 'notes/team.json')
+    # st.session_state.get("team_member_added") is set. Save through
+    # the app's Drive-backed store so the team list survives a
+    # restart/redeploy (a plain local write would be lost):
+    #   from rf_team import dumps_team
+    #   store_write_text("notes", "team.json", dumps_team(members))
 — Call inside the Team menu tab (item 22) in rf_office.py.
 — Suggested team file: notes/team.json under the project folder
   (one file per project, JSON list — see module docstring).

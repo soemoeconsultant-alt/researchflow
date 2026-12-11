@@ -103,7 +103,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office27"
+APP_VERSION = "4.18-office28"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -1303,6 +1303,10 @@ def _render_template_checklist(kind):
 # notes/team.json, passes the signed-in email, and saves once when the
 # list changed (add sets session_state["team_member_added"]; remove only
 # returns the shorter list, so change is detected by comparison).
+# office28: the save goes through store_write_text (local atomic write
+# + Drive upload + retry queue, same as usage_log.json in office27) so
+# the team list survives a restart/redeploy; load reads the synced
+# local notes copy (sync_from_drive restores notes/ files).
 # Permissions are list-only — can() is shown, not enforced (owner has
 # not decided). The rf_office.py menu entry can replace the Dashboard
 # expander later; the two must never render together (fixed widget keys
@@ -1331,7 +1335,8 @@ def _render_team_section():
     st.session_state.pop("team_member_added", None)
     if _updated is not None and _updated != _members:
         try:
-            rfteam.save_team(_updated, str(_team_path))
+            store_write_text("notes", "team.json",
+                             rfteam.dumps_team(_updated))
         except Exception as e:
             if type(e).__name__ in ("StopException", "RerunException"):
                 raise
