@@ -294,7 +294,7 @@ def render_team_page(st, members=None, current_user_email=None,
             st.markdown("You can: " + ", ".join(allowed) + ".")
         if denied:
             st.markdown("You cannot: " + ", ".join(denied) + ".")
-    elif current_user_email:
+    elif current_user_email and summary["members"]:
         st.markdown(
             ":warning: You are not on this project's team yet — "
             "you can only view it. Ask an owner to add you."
@@ -328,9 +328,13 @@ def render_team_page(st, members=None, current_user_email=None,
             "anyone can manage the team."
         )
 
-    # --- add / remove (owners only) ------------------------------------
+    # --- add / remove (owners only; empty team = bootstrap) ------------
+    # An empty team has no owner yet, so nobody could ever add the first
+    # member. Bootstrap: while the team is empty, anyone signed in may
+    # add the first member, who becomes the owner.
+    bootstrap = not summary["members"]
     i_am_owner = me is not None and me.get("role") == "owner"
-    if not i_am_owner:
+    if not i_am_owner and not bootstrap:
         if me is not None:
             st.markdown(
                 ":warning: Only an owner can add or remove team members."
@@ -340,12 +344,16 @@ def render_team_page(st, members=None, current_user_email=None,
     st.markdown("**Add a member**")
     new_name = st.text_input("Name", key="team_new_name")
     new_email = st.text_input("Email", key="team_new_email")
-    new_role = st.selectbox(
-        "Role",
-        options=list(ROLES),
-        format_func=lambda r: ROLE_LABELS[r],
-        key="team_new_role",
-    )
+    if bootstrap:
+        new_role = "owner"
+        st.caption("The first member becomes the project owner.")
+    else:
+        new_role = st.selectbox(
+            "Role",
+            options=list(ROLES),
+            format_func=lambda r: ROLE_LABELS[r],
+            key="team_new_role",
+        )
     if st.button("Add member", key="team_add_btn"):
         try:
             updated = add_member(
