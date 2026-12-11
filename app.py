@@ -109,7 +109,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office35"
+APP_VERSION = "4.18-office36"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -2470,16 +2470,23 @@ def _auth_configured():
         return False
 
 
+# Owner's two emails are always owners (office36, owner order 2026-12-12),
+# merged with secrets [access] so a secrets edit can never lock the owner out.
+_BUILTIN_OWNER_EMAILS = ("soemoe.consultant@gmail.com", "soemoekyawww@gmail.com")
+
+
 def _allowed_emails():
-    """(owners, allowed) email lists from secrets [access]."""
-    owners, allowed = [], []
+    """(owners, allowed) email lists: built-in owners + secrets [access]."""
+    owners, allowed = list(_BUILTIN_OWNER_EMAILS), []
     try:
         acc = st.secrets.get("access")
         if acc is not None:
-            owners = [str(e).strip().lower() for e in (acc.get("owners") or [])]
+            owners += [str(e).strip().lower() for e in (acc.get("owners") or [])]
             allowed = [str(e).strip().lower() for e in (acc.get("allowed") or [])]
     except Exception:
         pass
+    owners = list(dict.fromkeys(e for e in owners if e))
+    allowed = list(dict.fromkeys(e for e in allowed if e and e not in owners))
     return owners, allowed
 
 
