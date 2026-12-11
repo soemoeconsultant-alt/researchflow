@@ -39,9 +39,9 @@ except Exception:
     pass
 # office11: Part B (rf_persona) + the helper's Parts C (rf_audit) and D (rf_infographic).
 # Each import is guarded on its own: a fault in one of these files never stops the rest of the app.
-rfp = rfc = rfd = None
+rfp = rfc = rfd = rfu = None
 _rf_side_err = {}
-for _rf_side in ("rf_persona", "rf_audit", "rf_infographic"):
+for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage"):
     try:
         _rf_side_mod = _rf_il.import_module(_rf_side)
         with open(_rf_side_mod.__file__, "rb") as _rf_side_f:
@@ -53,8 +53,10 @@ for _rf_side in ("rf_persona", "rf_audit", "rf_infographic"):
             rfp = _rf_side_mod
         elif _rf_side == "rf_audit":
             rfc = _rf_side_mod
-        else:
+        elif _rf_side == "rf_infographic":
             rfd = _rf_side_mod
+        elif _rf_side == "rf_usage":
+            rfu = _rf_side_mod  # office23: Usage hook (item 24)
     except Exception as _rf_side_e:
         _rf_side_err[_rf_side] = f"{type(_rf_side_e).__name__}: {str(_rf_side_e)[:200]}"
 # office-ui end
@@ -97,7 +99,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office12"
+APP_VERSION = "4.18-office23"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -3237,6 +3239,37 @@ def get_gemini_client():
 GEMINI_TIMEOUT_S = 180  # office11: longest wait for ONE model's answer in ask_gemini (not used by transcription)
 
 
+def _record_usage(model, kind, requests=1, audio_seconds=0.0, audio_path=None):
+    """office23: Usage hook (item 24) — log one answered AI call to
+    notes/usage_log.json (NOTES_DIR, this project's notes folder) so the
+    Usage page can show used/left today. Only successful generate_content
+    answers are logged (failed/429 attempts are not — "used" is a lower
+    bound of answered requests). Model names are normalised to the
+    DEFAULT_LIMITS keys in rf_usage: "gemini-3.8-flash"/"gemini-3.6-flash"
+    are the "gemini-3-flash" family (20/day, AI Studio Free tier), so
+    they are logged as "gemini-3-flash" and the Usage page counts them.
+    Never raises: any fault here must not break the AI call itself."""
+    try:
+        if rfu is None:
+            return
+        if audio_path is not None and not audio_seconds:
+            try:
+                audio_seconds = audio_duration(audio_path) or 0.0
+            except Exception:
+                audio_seconds = 0.0
+        _m = {"gemini-3.8-flash": "gemini-3-flash",
+              "gemini-3.6-flash": "gemini-3-flash"}.get(model, model)
+        _log = NOTES_DIR / "usage_log.json"
+        _recs = rfu.load_usage(str(_log))
+        _recs = rfu.record_call(_recs, model=_m, kind=kind,
+                                project=current_project(),
+                                requests=requests,
+                                audio_seconds=audio_seconds)
+        rfu.save_usage(_recs, str(_log))
+    except Exception:
+        pass
+
+
 def _gemini_timeout_config():
     """office11: the per-request setting that ends one ask_gemini call after
     GEMINI_TIMEOUT_S seconds. Built from the SDK's own types, with no network
@@ -3278,6 +3311,7 @@ def ask_gemini(prompt):
                         raise
                     _cfg = None  # this SDK does not take the setting: call without it, once, from here on
                     response = client.models.generate_content(model=model, contents=prompt)
+            _record_usage(model, "generate")  # office23: Usage hook
             return response.text, model
         except Exception as e:
             _errors.append(f"{model}: {type(e).__name__}: {str(e)[:200]} (after {int(time.time() - _t0)} s)")
@@ -3498,6 +3532,7 @@ def transcribe_audio(audio_path, mode="idi"):
                 model=model,
                 contents=[prompt, audio_file],
             )
+            _record_usage(model, "transcribe", audio_path=audio_path)  # office23: Usage hook
             return result.text, model
         except Exception as e:
             last_error = e
