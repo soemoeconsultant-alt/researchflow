@@ -39,9 +39,9 @@ except Exception:
     pass
 # office11: Part B (rf_persona) + the helper's Parts C (rf_audit) and D (rf_infographic).
 # Each import is guarded on its own: a fault in one of these files never stops the rest of the app.
-rfp = rfc = rfd = rfu = rft = None
+rfp = rfc = rfd = rfu = rft = rfteam = None
 _rf_side_err = {}
-for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates"):
+for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates", "rf_team"):
     try:
         _rf_side_mod = _rf_il.import_module(_rf_side)
         with open(_rf_side_mod.__file__, "rb") as _rf_side_f:
@@ -59,6 +59,8 @@ for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_tem
             rfu = _rf_side_mod  # office23: Usage hook (item 24)
         elif _rf_side == "rf_templates":
             rft = _rf_side_mod  # office24: Templates apply caller (item 20)
+        elif _rf_side == "rf_team":
+            rfteam = _rf_side_mod  # office25: Team save caller (item 22)
     except Exception as _rf_side_e:
         _rf_side_err[_rf_side] = f"{type(_rf_side_e).__name__}: {str(_rf_side_e)[:200]}"
 # office-ui end
@@ -101,7 +103,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office24"
+APP_VERSION = "4.18-office25"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -1294,6 +1296,50 @@ def _render_template_checklist(kind):
                 _save(_state)
                 _flash(T("Template sections saved.", "Template အပိုင်းများ သိမ်းပြီးပြီ။"))
             st.rerun()
+
+
+# office25: Team (item 22) — rf_team renders the page and returns the
+# member list; _render_team_section() below is the save caller. It loads
+# notes/team.json, passes the signed-in email, and saves once when the
+# list changed (add sets session_state["team_member_added"]; remove only
+# returns the shorter list, so change is detected by comparison).
+# Permissions are list-only — can() is shown, not enforced (owner has
+# not decided). The rf_office.py menu entry can replace the Dashboard
+# expander later; the two must never render together (fixed widget keys
+# in rf_team would clash).
+def _render_team_section():
+    """Team page + save caller for the current project (no-op when the
+    rf_team module failed to import). Load/save faults flash and never
+    crash the Dashboard; Streamlit stop/rerun flow is re-raised."""
+    if rfteam is None:
+        return
+    _team_path = NOTES_DIR / "team.json"
+    _members = rfteam.load_team(str(_team_path))
+    try:
+        _updated = rfteam.render_team_page(
+            st, members=_members,
+            current_user_email=current_user_email(),
+            team_path=str(_team_path), project_config=None)
+    except Exception as e:
+        if type(e).__name__ in ("StopException", "RerunException"):
+            raise
+        st.warning(T("Team page unavailable right now.",
+                     "Team စာမျက်နှာ အခု မရသေးပါ။"))
+        return
+    # The add signal is consumed here so it can never save twice; the
+    # returned list is the source of truth for both add and remove.
+    st.session_state.pop("team_member_added", None)
+    if _updated is not None and _updated != _members:
+        try:
+            rfteam.save_team(_updated, str(_team_path))
+        except Exception as e:
+            if type(e).__name__ in ("StopException", "RerunException"):
+                raise
+            _flash(T(f"Team not saved: {str(e)[:200]}",
+                     f"Team မသိမ်းလိုက်ပါ: {str(e)[:200]}"), kind="error")
+            st.rerun()
+        _flash(T("Team saved.", "Team သိမ်းပြီးပြီ။"))
+        st.rerun()
 
 
 def _fw_plan_sessions(design):
@@ -11984,6 +12030,14 @@ if page == "Dashboard":
             if _hc2.button(T("Cancel", "မဖျောက်တော့ဘူး"), key="proj_hide_cancel"):
                 st.session_state.pop("hide_project_target", None)
                 st.rerun()
+
+    # office25: Team (item 22) — who works on this project. Rendered here
+    # (app.py Dashboard body) so it can be proven on Office Test; the
+    # rf_office.py menu entry can replace this expander once proven —
+    # never render both (fixed widget keys in rf_team would clash).
+    if rfteam is not None:
+        with st.expander(T("Team", "အဖွဲ့")):
+            _render_team_section()
 
     with st.expander(T("How it works", "ဘယ်လိုအလုပ်လုပ်လဲ။")):
         # v4.16: the 3-stage flow with the 10 sub-steps — the old 5-stage
