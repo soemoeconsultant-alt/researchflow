@@ -189,8 +189,17 @@ def build_content(template_id, brief, analysis_text, title, project,
 
 
 def render_design_export(T, brief, design, analysis_text, title, project,
-                         source_name, reports_dir, store_upload):
-    """Design-system export expander on the Reports page (office31)."""
+                         source_name, reports_dir, store_upload,
+                         persona_loader=None):
+    """Design-system export expander on the Reports page (office31).
+
+    office33: persona_loader (optional callable from app.py) returns
+    {personas, quotes, codebook, respondents, audit_result,
+    objectives, config, evp_reason} from project notes, audit-gated.
+    Employee Personas PPTX + Persona Summary DOCX then build from
+    coded data via rf_persona_report; without it (or on its clear
+    ValueError) the old generic-content exporter stays as fallback
+    for PPTX and DOCX reports why persona data is missing."""
     with st.expander(T("Design report export (new templates + themes)",
                        "Design report export (template + theme အသစ်)")):
         try:
@@ -225,11 +234,32 @@ def render_design_export(T, brief, design, analysis_text, title, project,
         stem = re.sub(r"[^A-Za-z0-9_-]+", "_", title).strip("_") or "report"
         try:
             with st.spinner(T("Generating...", "ထုတ်နေပါတယ်...")):
-                if template_id.startswith("docx-"):
+                if template_id == "docx-persona-summary" and persona_loader is not None:
+                    path, mime = _build_persona_docx(
+                        persona_loader, title, reports_dir, stem, T)
+                elif template_id.startswith("docx-"):
                     path, mime = _build_docx(
                         template_id, theme, report_theme, brief, title,
                         project, source_name, findings, quotes, recs,
                         reports_dir, stem)
+                elif template_id == "report-employee-personas" and persona_loader is not None:
+                    path, mime = _build_persona_deck(
+                        persona_loader, theme, title, project,
+                        reports_dir, stem, T)
+                    if path is None:  # fallback: generic-content deck
+                        path = reports_dir / f"{stem}_{template_id}.pptx"
+                        result = build_template_deck(
+                            template_id, content, theme=theme,
+                            output_path=str(path))
+                        mime = ("application/vnd.openxmlformats-officedocument"
+                                ".presentationml.presentation")
+                        st.caption(T(
+                            f"Slides built: {result.get('slides')} · "
+                            f"skipped (no data): "
+                            f"{', '.join(result.get('skipped') or []) or 'none'}",
+                            f"Slide {result.get('slides')} ခု · "
+                            f"data မရှိလို့ ကျော်တာ: "
+                            f"{', '.join(result.get('skipped') or []) or 'မရှိ'}"))
                 elif template_id.startswith("excel-"):
                     path, mime = _build_excel(
                         theme, report_theme, title, project,
@@ -259,6 +289,80 @@ def render_design_export(T, brief, design, analysis_text, title, project,
         st.download_button(T("Download", "Download"), data=path.read_bytes(),
                            file_name=path.name, mime=mime,
                            key="design_download_btn")
+
+
+def _persona_data_or_fallback(persona_loader, T):
+    """(data, None) or (None, reason) — never invents personas."""
+    try:
+        return persona_loader(), None
+    except Exception as e:
+        return None, str(e)
+
+
+def _build_persona_deck(persona_loader, theme, title, project,
+                        reports_dir, stem, T):
+    """Employee Personas PPTX from coded data (office33); falls back
+    to the generic-content deck with a clear message when persona
+    data is missing / audit has not passed."""
+    data, reason = _persona_data_or_fallback(persona_loader, T)
+    path = reports_dir / f"{stem}_report-employee-personas.pptx"
+    mime = ("application/vnd.openxmlformats-officedocument"
+            ".presentationml.presentation")
+    if data is None:
+        st.warning(T(
+            f"Persona data not ready ({reason}) — generic template "
+            "deck built instead; finish mapping/coding/audit on 3.3 "
+            "for the real persona deck.",
+            f"Persona data မပြင်ဆင်ရသေးဘူး ({reason}) — generic "
+            "template deck ပဲ ထုတ်ထားတယ်; persona deck အစစ်အတွက် "
+            "3.3 မှာ mapping/coding/audit အရင် ပြီးအောင်လုပ်ပါ။"))
+        return None, None  # caller builds generic deck
+    from rf_persona_report import build_persona_deck
+    result = build_persona_deck(
+        data["personas"], data["quotes"], data["codebook"], path,
+        respondents=data.get("respondents"),
+        audit_result=data.get("audit_result"),
+        objectives=data.get("objectives"), theme=theme,
+        config=data.get("config"),
+        title=f"{title} — Employee Personas", project=project)
+    rep = result.get("persona_report", {})
+    st.caption(T(
+        f"Slides built: {result.get('slides')} · personas "
+        f"{rep.get('personas_shown')} · base {rep.get('mapped')} of "
+        f"{rep.get('total')} · EVP source: {data.get('evp_reason', '')}",
+        f"Slide {result.get('slides')} ခု · persona "
+        f"{rep.get('personas_shown')} ခု · base {rep.get('mapped')} / "
+        f"{rep.get('total')} · EVP အရင်းအမြစ်: {data.get('evp_reason', '')}"))
+    for skipped in rep.get("skipped_personas", []):
+        st.caption(T(f"Skipped: {skipped}", f"ကျော်ခဲ့တာ: {skipped}"))
+    return path, mime
+
+
+def _build_persona_docx(persona_loader, title, reports_dir, stem, T):
+    """Persona Summary DOCX from coded data (office33). No fallback
+    content exists for DOCX personas — clear error, never invented."""
+    data, reason = _persona_data_or_fallback(persona_loader, T)
+    if data is None:
+        raise ValueError(
+            "Persona Summary needs mapped persona data (%s) — finish "
+            "mapping/coding/audit on 3.3 first." % reason)
+    from rf_persona_report import build_persona_docx
+    path = reports_dir / f"{stem}_docx-persona-summary.docx"
+    _, rep = build_persona_docx(
+        data["personas"], data["quotes"], data["codebook"], path,
+        respondents=data.get("respondents"),
+        audit_result=data.get("audit_result"),
+        objectives=data.get("objectives"),
+        title=f"{title} — Employee Personas")
+    st.caption(T(
+        f"Personas {rep.get('personas_shown')} · base "
+        f"{rep.get('mapped')} of {rep.get('total')}",
+        f"Persona {rep.get('personas_shown')} ခု · base "
+        f"{rep.get('mapped')} / {rep.get('total')}"))
+    for skipped in rep.get("skipped_personas", []):
+        st.caption(T(f"Skipped: {skipped}", f"ကျော်ခဲ့တာ: {skipped}"))
+    return path, ("application/vnd.openxmlformats-officedocument"
+                  ".wordprocessingml.document")
 
 
 def _theme_obj(theme, report_theme, project):

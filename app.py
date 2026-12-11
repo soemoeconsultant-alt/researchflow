@@ -39,9 +39,9 @@ except Exception:
     pass
 # office11: Part B (rf_persona) + the helper's Parts C (rf_audit) and D (rf_infographic).
 # Each import is guarded on its own: a fault in one of these files never stops the rest of the app.
-rfp = rfc = rfd = rfu = rft = rfteam = rfde = None
+rfp = rfc = rfd = rfu = rft = rfteam = rfde = rfpr = None
 _rf_side_err = {}
-for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates", "rf_team", "rf_design_export"):
+for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates", "rf_team", "rf_design_export", "rf_persona_report"):
     try:
         _rf_side_mod = _rf_il.import_module(_rf_side)
         with open(_rf_side_mod.__file__, "rb") as _rf_side_f:
@@ -63,6 +63,8 @@ for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_tem
             rfteam = _rf_side_mod  # office25: Team save caller (item 22)
         elif _rf_side == "rf_design_export":
             rfde = _rf_side_mod  # office31: design-system report export
+        elif _rf_side == "rf_persona_report":
+            rfpr = _rf_side_mod  # office33: persona deck/docx + clean exports (blockers 3-6)
     except Exception as _rf_side_e:
         _rf_side_err[_rf_side] = f"{type(_rf_side_e).__name__}: {str(_rf_side_e)[:200]}"
 # office-ui end
@@ -105,7 +107,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office32"
+APP_VERSION = "4.18-office33"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -6109,6 +6111,13 @@ def analysis_to_pptx(analysis_text, title_text, out_path, template="Business Cle
 
 
 def analysis_to_docx(analysis_text, title_text, out_path):
+    # office33 (blocker 4): markdown stripped + Myanmar font via
+    # rf_persona_report; old renderer below stays as fallback.
+    if rfpr is not None:
+        try:
+            return rfpr.analysis_to_docx_clean(analysis_text, title_text, out_path)
+        except Exception:
+            pass
     doc = Document()
     doc.add_heading(title_text, level=0)
     doc.add_paragraph("Market Research AI — ResearchFlow")
@@ -10381,6 +10390,80 @@ def _rfp_save_quotes(rows):
 def _rfp_missing(name):
     st.warning(T(f"This part is not available right now ({name}: {_rf_side_err.get(name, 'not loaded')}). The rest of the app is not affected.",
                  f"ဒီအပိုင်းကို အခု သုံးလို့မရသေးဘူး ({name}: {_rf_side_err.get(name, 'not loaded')})။ App ရဲ့ ကျန်တဲ့အပိုင်းတွေ မထိခိုက်ဘူး။"))
+
+
+# --- office33: persona report wiring (rf_persona_report, blockers 3-6) ---
+def _clean_export(text):
+    """Analysis text with literal markdown marks removed (blocker 4);
+    unchanged text when rf_persona_report is unavailable."""
+    if rfpr is None:
+        return text
+    try:
+        return rfpr.clean_export_text(text)
+    except Exception:
+        return text
+
+
+def _persona_report_data(brief=None):
+    """Persona deck/docx inputs from project notes, audit-gated.
+
+    Shapes adapted HERE (wiring layer; helper files untouched):
+    rf_persona.audit_inputs() -> {audit, personas[{name,members,count,
+    shared_codes}], quotes[normalized coded quotes], config, bundle
+    {respondents (names stripped), speaker_map}}. Quotes gain fgd /
+    position from respondents + speaker_map (normalize_coded_quotes
+    drops them). EVP cards resolved with rf_persona_report's resolver
+    (blocker 5) instead of rf_audit.resolve_evp_cards. Raises
+    ValueError with a clear reason when data is missing / audit has
+    not passed — caller falls back to the old exporter."""
+    if rfp is None or rfc is None:
+        raise ValueError("persona mapping/audit modules unavailable")
+    _cb, _cb_bad = load_codebook()
+    _data, _bad = load_coded_quotes()
+    if _bad:
+        raise ValueError("saved coding file could not be read")
+    if not (_data.get("quotes") or []):
+        raise ValueError("no coded quotes yet — code quotes on 3.3 first")
+    _turns_of = lambda _p: rfp.piece_turns(_rfp_read_piece(_p), _p)
+    _res = rfp.audit_inputs(_rfp_store(), list(_data.get("quotes") or []),
+                            _cb, rfc, _rfp_pieces(), _turns_of)
+    _audit = _res.get("audit") or {}
+    if _res.get("damaged"):
+        raise ValueError("damaged file(s): " + ", ".join(_res["damaged"]))
+    if not _audit.get("passed"):
+        _fails = "; ".join(str(_c.get("name", "")) for _c in _audit.get("failures", [])[:4])
+        raise ValueError("Python audit has not passed yet" + (f" ({_fails})" if _fails else ""))
+    if not _res.get("personas"):
+        raise ValueError("no personas grouped yet — finish mapping/coding on 3.3")
+    _bundle = _res.get("bundle") or {}
+    _respondents = _bundle.get("respondents") or []
+    _by_id = {str(_r.get("participant_id") or ""): _r for _r in _respondents}
+    _fgd_by_chunk = {}
+    for _m in _bundle.get("speaker_map") or []:
+        if _m.get("chunk_file") and _m.get("fgd"):
+            _fgd_by_chunk.setdefault(str(_m["chunk_file"]), str(_m["fgd"]))
+    _quotes = []
+    for _q in _res.get("quotes") or []:
+        _row = dict(_q)
+        _person = _by_id.get(str(_row.get("participant_id") or ""), {})
+        if not _row.get("fgd"):
+            _row["fgd"] = _person.get("fgd") or _fgd_by_chunk.get(str(_row.get("chunk_file") or ""), "")
+        if not _row.get("position"):
+            _row["position"] = _person.get("position", "")
+        if not _row.get("department"):
+            _row["department"] = _person.get("department", "")
+        _quotes.append(_row)
+    _config = dict(_res.get("config") or {})
+    if rfpr is not None:
+        _card_a, _card_b, _evp_reason = rfpr.resolve_evp_cards(_config, _cb)
+    else:
+        _card_a, _card_b = rfc.resolve_evp_cards(_config, _cb)
+        _evp_reason = "rf_audit resolver (rf_persona_report unavailable)"
+    _config["evp_card_a"], _config["evp_card_b"] = _card_a, _card_b
+    return {"personas": _res["personas"], "quotes": _quotes, "codebook": _cb,
+            "respondents": _respondents, "audit_result": _audit,
+            "objectives": (brief or {}).get("objectives", ""),
+            "config": _config, "evp_reason": _evp_reason}
 
 
 def _codebook_default():
@@ -15358,7 +15441,8 @@ elif page == "Reports":
             try:
                 rfde.render_design_export(
                     T, _pbrief, _pdesign, _analysis_text, title_text,
-                    _proj, selected, REPORTS_DIR, store_upload_existing)
+                    _proj, selected, REPORTS_DIR, store_upload_existing,
+                    persona_loader=lambda: _persona_report_data(_pbrief))
             except Exception as _rfde_e:
                 st.warning(f"Design export unavailable: {_rfde_e}")
 
@@ -15423,7 +15507,7 @@ elif page == "Reports":
                 _summary_text = _build_summary_text(_pbrief, _analysis_text, _stem, selected)
                 _summary_path = REPORTS_DIR / f"{_stem}_summary.docx"
                 with st.spinner(T("Exporting Summary...", "Summary ထုတ်နေပါတယ်...")):
-                    analysis_to_docx(_summary_text, f"{title_text} — Summary", _summary_path)
+                    analysis_to_docx(_clean_export(_summary_text), f"{title_text} — Summary", _summary_path)
                 store_upload_existing("reports", _summary_path.name)
                 st.success(f"Done — {_summary_path.name}")
                 st.download_button(
@@ -15438,10 +15522,26 @@ elif page == "Reports":
                 st.info(T("No topline yet — create the executive summary (topline) below first, or add an Executive Summary or Key Findings section to the analysis.",
                           "Topline မရှိသေးဘူး — အောက်မှာ executive summary (topline) အရင် လုပ်ပါ၊ ဒါမှမဟုတ် analysis မှာ Executive Summary ဒါမှမဟုတ် Key Findings အပိုင်း ထည့်ပါ။"))
             elif st.button("Export Topline (DOCX)"):
-                _topline_text = _build_topline_text(_pbrief, _analysis_text, _stem, selected)
                 _topline_path = REPORTS_DIR / f"{_stem}_topline.docx"
                 with st.spinner(T("Exporting Topline...", "Topline ထုတ်နေပါတယ်...")):
-                    analysis_to_docx(_topline_text, f"{title_text} — Topline", _topline_path)
+                    # office33 (blocker 4): topline with verbatim quotes +
+                    # Myanmar font; old text builder stays as fallback.
+                    _tl_quotes_n = None
+                    if rfpr is not None:
+                        try:
+                            _cq_data, _cq_bad = load_coded_quotes()
+                            _, _tl_quotes_n = rfpr.build_topline_docx(
+                                _pbrief, _analysis_text, f"{title_text} — Topline",
+                                _topline_path, source_name=selected,
+                                quotes=[] if _cq_bad else _cq_data.get("quotes", []))
+                        except Exception:
+                            _tl_quotes_n = None
+                    if _tl_quotes_n is None:
+                        _topline_text = _build_topline_text(_pbrief, _analysis_text, _stem, selected)
+                        analysis_to_docx(_clean_export(_topline_text), f"{title_text} — Topline", _topline_path)
+                    elif not _tl_quotes_n:
+                        st.info(T("Topline exported without verbatim quotes — none found in the analysis or coded quotes.",
+                                  "Topline ထုတ်ပြီးပြီ၊ verbatim quote မပါဘူး — analysis / coded quotes ထဲမှာ မတွေ့လို့။"))
                 store_upload_existing("reports", _topline_path.name)
                 st.success(f"Done — {_topline_path.name}")
                 st.download_button(
@@ -15454,7 +15554,7 @@ elif page == "Reports":
             if st.button("Export Full report (DOCX)"):
                 _full_path = REPORTS_DIR / f"{_stem}_full_report.docx"
                 with st.spinner(T("Exporting Full report...", "Full report ထုတ်နေပါတယ်...")):
-                    analysis_to_docx(_assembled_text, f"{title_text} — Full report", _full_path)
+                    analysis_to_docx(_clean_export(_assembled_text), f"{title_text} — Full report", _full_path)
                 store_upload_existing("reports", _full_path.name)
                 st.success(f"Done — {_full_path.name}")
                 st.download_button(
@@ -15467,7 +15567,7 @@ elif page == "Reports":
             if st.button("Export Presentation (PPTX)"):
                 _pres_path = REPORTS_DIR / selected.replace("_analysis.txt", ".pptx")
                 with st.spinner(T("Exporting Presentation...", "Presentation ထုတ်နေပါတယ်...")):
-                    analysis_to_pptx(_pptx_text, title_text, _pres_path, template,
+                    analysis_to_pptx(_clean_export(_pptx_text), title_text, _pres_path, template,
                                      subtitle=_pptx_subtitle, footer=_pptx_footer, theme=theme)
                 store_upload_existing("reports", _pres_path.name)
                 st.success(f"Done — {_pres_path.name} ({template} · {theme})")
@@ -15542,8 +15642,64 @@ elif page == "Reports":
                     _pr_pptx = REPORTS_DIR / f"{_stem}_personas.pptx"
                     _pr_docx = REPORTS_DIR / f"{_stem}_personas.docx"
 
+                    # office33: design-system persona deck/docx
+                    # (rf_persona_report) from coded_quotes + personas +
+                    # respondents + audit; old exporter below = fallback.
+                    if rfpr is None:
+                        st.info(T("Design persona export unavailable (rf_persona_report not loaded) — old exporter below.",
+                                  "Design persona export သုံးလို့မရသေးဘူး (rf_persona_report မတက်ဘူး) — အောက်က exporter အဟောင်း သုံးပါ။"))
+                    else:
+                        _pr_design_pptx = REPORTS_DIR / f"{_stem}_personas_design.pptx"
+                        _pr_design_docx = REPORTS_DIR / f"{_stem}_personas_design.docx"
+                        _pr_col1, _pr_col2 = st.columns(2)
+                        if _pr_col1.button(T("Generate persona deck (design PPTX)", "Persona deck ထုတ်ပါ (design PPTX)"), key="rfpr_deck_btn"):
+                            try:
+                                _pd = _persona_report_data(_pbrief)
+                                with st.spinner(T("Generating persona deck...", "Persona deck ထုတ်နေပါတယ်...")):
+                                    _deck_res = rfpr.build_persona_deck(
+                                        _pd["personas"], _pd["quotes"], _pd["codebook"],
+                                        _pr_design_pptx, respondents=_pd["respondents"],
+                                        audit_result=_pd["audit_result"],
+                                        objectives=_pd["objectives"], config=_pd["config"],
+                                        title=f"{title_text} — Employee Personas",
+                                        project=_proj, subtitle=str(_pbrief.get("client_name", "")))
+                                store_upload_existing("reports", _pr_design_pptx.name)
+                                _prep = _deck_res.get("persona_report", {})
+                                st.success(f"Done — {_pr_design_pptx.name} ({_deck_res.get('slides')} slides, "
+                                           f"{_prep.get('personas_shown')} personas, base {_prep.get('mapped')} of {_prep.get('total')})")
+                                for _sk in _prep.get("skipped_personas", []):
+                                    st.caption(T(f"Skipped: {_sk}", f"ကျော်ခဲ့တာ: {_sk}"))
+                                st.caption(T(f"EVP source: {_pd['evp_reason']}", f"EVP အရင်းအမြစ်: {_pd['evp_reason']}"))
+                            except Exception as _pd_e:
+                                st.warning(T(f"Design persona deck not built: {_pd_e} — old exporter below still works.",
+                                             f"Design persona deck မထုတ်ဘူး: {_pd_e} — အောက်က exporter အဟောင်း ဆက်သုံးလို့ရတယ်။"))
+                        if _pr_col2.button(T("Generate persona summary (design DOCX)", "Persona summary ထုတ်ပါ (design DOCX)"), key="rfpr_docx_btn"):
+                            try:
+                                _pd = _persona_report_data(_pbrief)
+                                with st.spinner(T("Generating persona summary...", "Persona summary ထုတ်နေပါတယ်...")):
+                                    _, _prep = rfpr.build_persona_docx(
+                                        _pd["personas"], _pd["quotes"], _pd["codebook"],
+                                        _pr_design_docx, respondents=_pd["respondents"],
+                                        audit_result=_pd["audit_result"],
+                                        objectives=_pd["objectives"],
+                                        title=f"{title_text} — Employee Personas")
+                                store_upload_existing("reports", _pr_design_docx.name)
+                                st.success(f"Done — {_pr_design_docx.name} ({_prep.get('personas_shown')} personas, "
+                                           f"base {_prep.get('mapped')} of {_prep.get('total')})")
+                                for _sk in _prep.get("skipped_personas", []):
+                                    st.caption(T(f"Skipped: {_sk}", f"ကျော်ခဲ့တာ: {_sk}"))
+                            except Exception as _pd_e:
+                                st.warning(T(f"Design persona summary not built: {_pd_e} — old exporter below still works.",
+                                             f"Design persona summary မထုတ်ဘူး: {_pd_e} — အောက်က exporter အဟောင်း ဆက်သုံးလို့ရတယ်။"))
+                        for _pr_p, _pr_mime in ((_pr_design_pptx, "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+                                                (_pr_design_docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")):
+                            if _pr_p.exists():
+                                st.download_button(f"Download {_pr_p.name}", data=_pr_p.read_bytes(), file_name=_pr_p.name,
+                                                   mime=_pr_mime, key=f"rfpr_dl_{_pr_p.suffix}")
+                        st.caption(T("Old persona exporter (fallback) below.", "Persona exporter အဟောင်း (fallback) အောက်မှာ။"))
+
                     def _pr_export_pptx(_t, _ti, _p):
-                        analysis_to_pptx(_t, _ti, _p, template)
+                        analysis_to_pptx(_clean_export(_t), _ti, _p, template)
                         store_upload_existing("reports", _p.name)
                         return _p.name
 
@@ -15608,7 +15764,7 @@ elif page == "Reports":
         if col_pptx.button("Export PPTX"):
             out_path = REPORTS_DIR / selected.replace("_analysis.txt", ".pptx")
             with st.spinner(T("Exporting PPTX...", "PPTX ထုတ်နေပါတယ်...")):
-                analysis_to_pptx(_pptx_text, title_text, out_path, template,
+                analysis_to_pptx(_clean_export(_pptx_text), title_text, out_path, template,
                                  subtitle=_pptx_subtitle, footer=_pptx_footer, theme=theme)
             store_upload_existing("reports", out_path.name)
             st.success(f"Done — {out_path.name} ({template} · {theme})")
@@ -15621,7 +15777,7 @@ elif page == "Reports":
         if col_docx.button("Export DOCX"):
             out_path = REPORTS_DIR / selected.replace("_analysis.txt", ".docx")
             with st.spinner("DOCX ထုတ်နေပါတယ်..."):
-                analysis_to_docx(_docx_text, title_text, out_path)
+                analysis_to_docx(_clean_export(_docx_text), title_text, out_path)
             store_upload_existing("reports", out_path.name)
             st.success(f"Done — {out_path.name}")
             st.download_button(
