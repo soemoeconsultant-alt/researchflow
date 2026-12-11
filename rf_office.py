@@ -2397,8 +2397,9 @@ def _pv_source(r, L=L) -> str:
 
 
 def _pv_base_text(nq, ns, nsp, L=L) -> str:
-    return L(f"n = {nq} coded quote(s) · {ns} transcript(s) · {nsp} speaker(s)",
-             f"n = code တပ်ပြီး quote {nq} ခု · transcript {ns} ခု · speaker {nsp} ဦး")
+    # office31: a speaker number starts again in every transcript piece, so this is a count of LABELS, not people.
+    return L(f"n = {nq} coded quote(s) · {ns} transcript(s) · {nsp} speaker label(s) (a label is per transcript — not a count of people)",
+             f"n = code တပ်ပြီး quote {nq} ခု · transcript {ns} ခု · speaker အမှတ် {nsp} ခု (အမှတ်က transcript တစ်ခုချင်းအတွက်ပါ — လူအရေအတွက် မဟုတ်ပါ)")
 
 
 def _pv_table(head, body_rows, cls="") -> None:
@@ -4348,3 +4349,291 @@ _shell_css_pre26 = shell_css
 def shell_css(mode: str | None = None) -> str:
     """office26: the same shell CSS plus N1 (map mark, Info colours), N2 and N3. Pure."""
     return _shell_css_pre26(mode) + _SHELL26_CSS
+
+
+# ================= office31 =================================================================================
+# P · PAGE BODIES in the Office look ("no more old page bodies inside the Office frame"). CSS only, from this
+#     file only: everything a sub-step page draws inside the work frame (.st-key-rfo_canvas_b) — and the same
+#     pieces on the Dashboard / File pages — takes the vocabulary of the approved clone
+#     (ts-spaces/researchflow-clone/index.html): .sec-title section headings (title + hairline rule), .field
+#     inputs (1.5px line, 8px corners, 40px high, green focus ring), table.grid tables (green header row, banded
+#     rows, hairlines), .note boxes for messages, .panel headers for expanders, .kpi cards for numbers,
+#     .next-btn / .save-btn buttons, .sheet-tab tabs. One 16px spacing system (--r16-*), the existing --rfo-*
+#     colours, light and dark. No page structure, wording or widget is changed: what needs app.py is listed for
+#     the other developer in REPORT-office31.md.
+# Q · 3.3 Quotes grid: long (Myanmar) quotes were cut at the cell edge with no way to read the rest. The grid is
+#     drawn by app.py (st.data_editor, key "rfo_coded_quotes_editor"); it is wrapped here for THIS ONE KEY only
+#     (same way as the project box, office24 L2): rows are three lines high so text wraps inside the cell, and
+#     an expander under the grid lists every quote in full. Columns, values, editing and saving are untouched —
+#     the wrapper passes the caller's DataFrame through and returns the editor's own result.
+_B31 = ".stApp .st-key-rfo_canvas_b"
+_SHELL31_CSS = """
+/* ---- frame corners as in the clone ---- */
+.stApp .st-key-rfo_canvas{border-radius:12px!important}
+.stApp .st-key-rfo_side{border-radius:12px!important}
+/* ---- text ---- */
+§ [data-testid="stMarkdownContainer"] p,§ [data-testid="stMarkdownContainer"] li{line-height:1.65}
+§ [data-testid="stCaptionContainer"],§ [data-testid="stCaptionContainer"] p{color:var(--rfo-muted)!important;font-size:.84rem!important;line-height:1.55!important}
+/* ---- section headings = .sec-title (title, then a hairline to the right edge) ---- */
+§ h2,§ h3,§ h4,§ .rf-sec{display:flex!important;align-items:center!important;gap:9px!important;border:0!important;padding:0!important;margin:var(--r16-1,4px) 0 var(--r16-2,8px)!important;color:var(--rfo-head)!important;font-weight:700!important;line-height:1.4!important}
+§ h2{font-size:1.06rem!important}
+§ h3,§ .rf-sec{font-size:.97rem!important}
+§ h4{font-size:.9rem!important}
+§ h2::after,§ h3::after,§ h4::after,§ .rf-sec::after{content:"";flex:1 1 auto;min-width:1.5rem;height:1px;background:var(--rfo-line)}
+§ h2::before,§ h3::before,§ h4::before,§ .rf-sec::before{content:none!important;display:none!important}
+§ h2>span,§ h3>span,§ h4>span{flex:0 1 auto;min-width:0}
+§ [data-testid="stHeading"]{margin-top:var(--r16-2,8px)!important}
+§ hr{border:0!important;border-top:1px solid var(--rfo-grid)!important;margin:var(--r16-m,16px) 0!important;background:transparent!important}
+/* ---- fields = .field ---- */
+§ [data-testid="stWidgetLabel"] p,§ [data-testid="stWidgetLabel"] label{font-size:.82rem!important;font-weight:700!important;color:var(--rfo-tab-text)!important}
+§ [data-baseweb="input"],§ [data-baseweb="textarea"],§ [data-baseweb="select"]>div,§ [data-testid="stNumberInputContainer"],§ [data-testid="stDateInput"]>div>div{border:1.5px solid var(--rfo-line)!important;border-radius:8px!important;background:var(--rfo-surface)!important;box-shadow:none!important}
+§ [data-baseweb="input"] [data-baseweb="base-input"],§ [data-baseweb="textarea"] [data-baseweb="base-input"],§ [data-testid="stNumberInputContainer"] [data-baseweb="input"]{border:0!important;border-radius:7px!important;background:transparent!important;box-shadow:none!important}
+§ [data-baseweb="input"],§ [data-baseweb="select"]>div,§ [data-testid="stNumberInputContainer"]{min-height:40px!important}
+§ [data-baseweb="input"] input,§ [data-baseweb="textarea"] textarea{color:var(--rfo-text)!important;padding:9px 11px!important}
+§ [data-baseweb="input"]:focus-within,§ [data-baseweb="textarea"]:focus-within,§ [data-baseweb="select"]>div:focus-within,§ [data-testid="stNumberInputContainer"]:focus-within{border-color:var(--rfo-green3)!important;box-shadow:0 0 0 3px rgba(25,135,84,.15)!important}
+§ [data-testid="stNumberInputContainer"] button{border-radius:0!important;border:0!important;background:transparent!important;min-height:0!important}
+§ [data-testid="stForm"]{border:0!important;padding:0!important;background:transparent!important;border-radius:0!important}
+§ [data-testid="stFileUploaderDropzone"]{border:1.5px dashed var(--rfo-green3)!important;border-radius:8px!important;background:var(--rfo-pane)!important;padding:var(--r16-m,16px)!important}
+§ [data-testid="stFileUploaderDropzone"] button{border-radius:8px!important}
+§ [data-testid="stCheckbox"] label p,§ [data-testid="stRadio"] label p{font-size:.9rem!important;font-weight:400!important;color:var(--rfo-text)!important}
+§ [data-testid="stRadio"] [role="radiogroup"]{gap:var(--r16-2,8px) var(--r16-m,16px)!important}
+§ [data-testid="stProgress"] [role="progressbar"]>div{height:10px!important;border-radius:99px!important;background:var(--rfo-tab-idle)!important}
+§ [data-testid="stProgress"] [role="progressbar"]>div>div{background:linear-gradient(90deg,var(--rfo-green2),var(--rfo-green3))!important;border-radius:99px!important}
+/* ---- buttons = .save-btn (plain) and .next-btn (main) ---- */
+§ button[data-testid="stBaseButton-secondary"],§ button[data-testid="stBaseButton-secondaryFormSubmit"],§ [data-testid="stDownloadButton"] button,§ [data-testid="stPopover"] button,§ [data-testid="stLinkButton"] a{border-radius:8px!important;border-width:1.5px!important;border-style:solid!important;min-height:38px!important;padding:.3rem 1rem!important;box-shadow:none!important}
+§ button[data-testid="stBaseButton-secondary"] p,§ button[data-testid="stBaseButton-secondaryFormSubmit"] p,§ [data-testid="stDownloadButton"] button p,§ [data-testid="stPopover"] button p{font-weight:700!important;font-size:.88rem!important}
+§ button[data-testid="stBaseButton-primary"],§ button[data-testid="stBaseButton-primaryFormSubmit"]{background:linear-gradient(90deg,var(--rfo-green),var(--rfo-green2))!important;border:0!important;border-radius:8px!important;min-height:40px!important;padding:.35rem 1.2rem!important;box-shadow:0 3px 10px rgba(15,81,50,.22)!important}
+§ button[data-testid="stBaseButton-primary"]:hover,§ button[data-testid="stBaseButton-primaryFormSubmit"]:hover{background:var(--rfo-green)!important}
+§ button[data-testid="stBaseButton-primary"] p,§ button[data-testid="stBaseButton-primaryFormSubmit"] p{color:var(--rfo-on-green)!important;font-weight:700!important;font-size:.92rem!important}
+§ button:disabled{opacity:.55!important;box-shadow:none!important}
+/* ---- messages = .note ---- */
+¶ [data-testid="stAlert"]{border-radius:9px!important}
+¶ [data-testid="stAlertContainer"]{border-radius:9px!important;border:1px solid var(--rfo-line)!important;padding:10px 13px!important;font-size:.86rem!important;background:var(--rfo-pane)!important;color:var(--rfo-text)!important;box-shadow:none!important}
+¶ [data-testid="stAlertContainer"] p{font-size:.86rem!important;line-height:1.55!important;color:inherit!important}
+¶ [data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]){background:var(--rfo-gold-soft)!important;border-color:var(--rfo-gold-line)!important;color:var(--rfo-gold-ink)!important}
+¶ [data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"]){background:var(--rfo-sel)!important;border-color:var(--rfo-n31-line,#bcd8c8)!important;color:var(--rfo-n31-ink,#0f5132)!important}
+¶ [data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]){background:var(--rfo-sel)!important;border-color:var(--rfo-green3)!important;color:var(--rfo-n31-ink,#0f5132)!important}
+¶ [data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]){background:var(--rfo-tag-d-bg)!important;border-color:var(--rfo-red)!important;color:var(--rfo-tag-d-fg)!important}
+/* ---- expanders = .panel with a .panel-h header ---- */
+¶ [data-testid="stExpander"] details{border:1px solid var(--rfo-line)!important;border-radius:10px!important;background:var(--rfo-surface)!important;overflow:hidden;box-shadow:0 1px 3px rgba(20,50,35,.05)}
+¶ [data-testid="stExpander"] summary{background:var(--rfo-panel-h,linear-gradient(90deg,#e6f2eb,#f7faf8))!important;border:0!important;border-left:0!important;border-radius:0!important;padding:.55rem var(--r16-m,16px)!important;font-weight:700!important;color:var(--rfo-head)!important;min-height:0!important}
+¶ [data-testid="stExpander"] summary p{font-weight:700!important;font-size:.92rem!important;color:var(--rfo-head)!important}
+¶ [data-testid="stExpander"] details[open]>summary{border-bottom:1px solid var(--rfo-grid)!important}
+¶ [data-testid="stExpander"] summary:hover{background:var(--rfo-sel)!important}
+¶ [data-testid="stExpander"] [data-testid="stExpanderDetails"]{padding:var(--r16-m,16px)!important}
+/* ---- numbers = .kpi ---- */
+¶ [data-testid="stMetric"]{background:var(--rfo-surface)!important;border:1px solid var(--rfo-line)!important;border-top:1px solid var(--rfo-line)!important;border-radius:12px!important;padding:12px 16px!important;box-shadow:0 1px 3px rgba(20,50,35,.06)}
+¶ [data-testid="stMetricLabel"] p{font-size:.82rem!important;color:var(--rfo-muted)!important;font-weight:400!important}
+¶ [data-testid="stMetricValue"]{font-size:1.55rem!important;font-weight:700!important;line-height:1.2!important;color:var(--rfo-text)!important}
+§ .rf-stat,§ [class*="st-key-rf_card"]{background:var(--rfo-surface)!important;border:1px solid var(--rfo-line)!important;border-top:1px solid var(--rfo-line)!important;border-radius:12px!important;box-shadow:0 1px 3px rgba(20,50,35,.06)!important;padding:12px 16px!important}
+§ .rf-stat-value{font-size:1.55rem!important;font-weight:700!important;line-height:1.2!important;color:var(--rfo-text)!important}
+§ .rf-stat-label{font-size:.82rem!important;color:var(--rfo-muted)!important}
+/* ---- tables = table.grid ---- */
+¶ [data-testid="stTable"],¶ [data-testid="stMarkdownContainer"]:has(>table),¶ .rfo-grid-wrap{border:1px solid var(--rfo-line);border-radius:8px;overflow:hidden}
+¶ [data-testid="stTable"] table,¶ table.rf-table,¶ [data-testid="stMarkdownContainer"] table{border:0!important;border-collapse:collapse!important;width:100%;margin:0!important;font-size:.88rem}
+¶ [data-testid="stTable"] th,¶ table.rf-table th,¶ [data-testid="stMarkdownContainer"] table th{background:var(--rfo-green)!important;color:var(--rfo-on-green)!important;border:0!important;border-right:1px solid rgba(255,255,255,.25)!important;padding:9px 12px!important;font-size:.84rem!important;font-weight:700!important;text-align:left!important;line-height:1.35!important}
+¶ [data-testid="stTable"] td,¶ table.rf-table td,¶ [data-testid="stMarkdownContainer"] table td{border:0!important;border-top:1px solid var(--rfo-grid)!important;border-right:1px solid var(--rfo-grid)!important;padding:8px 12px!important;vertical-align:top!important;background:var(--rfo-surface);color:var(--rfo-text)}
+¶ [data-testid="stTable"] th:last-child,¶ [data-testid="stTable"] td:last-child,¶ [data-testid="stMarkdownContainer"] table th:last-child,¶ [data-testid="stMarkdownContainer"] table td:last-child{border-right:0!important}
+¶ [data-testid="stTable"] tbody tr:nth-child(even) td,¶ [data-testid="stMarkdownContainer"] table tbody tr:nth-child(even) td{background:var(--rfo-band)!important}
+¶ [data-testid="stDataFrame"],¶ [data-testid="stDataEditor"]{border:1px solid var(--rfo-line)!important;border-top:1px solid var(--rfo-line)!important;border-radius:8px!important;overflow:hidden!important;--gdg-bg-header:var(--rfo-green);--gdg-bg-header-has-focus:var(--rfo-green2);--gdg-bg-header-hovered:var(--rfo-green2);--gdg-text-header:var(--rfo-on-green);--gdg-text-group-header:var(--rfo-on-green);--gdg-bg-icon-header:var(--rfo-on-green);--gdg-fg-icon-header:var(--rfo-green);--gdg-border-color:var(--rfo-grid);--gdg-horizontal-border-color:var(--rfo-grid);--gdg-accent-color:var(--rfo-green3);--gdg-accent-light:var(--rfo-sel);--gdg-bg-cell:var(--rfo-surface);--gdg-bg-cell-medium:var(--rfo-band);--gdg-text-dark:var(--rfo-text);--gdg-header-font-style:700 13px}
+/* ---- quoted lines of a saved analysis ---- */
+§ [data-testid="stMarkdownContainer"] blockquote{border-left:3px solid var(--rfo-gold)!important;background:var(--rfo-band)!important;margin:var(--r16-1,4px) 0 var(--r16-2,8px)!important;padding:8px 12px!important;border-radius:0 8px 8px 0!important;color:var(--rfo-text)!important}
+§ [data-testid="stMarkdownContainer"] blockquote,§ [data-testid="stMarkdownContainer"] blockquote p{color:var(--rfo-text)!important;font-size:.9rem!important;opacity:1!important}
+/* ---- st.tabs = .sheet-tab ---- */
+§ [data-testid="stTabs"] [data-baseweb="tab-list"]{background:transparent!important;border:0!important;border-bottom:1px solid var(--rfo-line)!important;gap:3px!important;padding:0 var(--r16-2,8px)!important}
+§ [data-testid="stTabs"] [data-baseweb="tab"]{background:var(--rfo-tab-idle)!important;border:1px solid var(--rfo-line)!important;border-bottom:0!important;border-radius:8px 8px 0 0!important;padding:6px 16px!important;height:auto!important;color:var(--rfo-tab-text)!important;box-shadow:none!important}
+§ [data-testid="stTabs"] [data-baseweb="tab"] p{font-size:.84rem!important;font-weight:600!important;color:inherit!important}
+§ [data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"]{background:var(--rfo-surface)!important;color:var(--rfo-fx-ink,var(--rfo-green))!important;box-shadow:inset 0 3px 0 var(--rfo-green3)!important;border-top-color:var(--rfo-line)!important}
+§ [data-testid="stTabs"] [data-baseweb="tab-panel"]{background:transparent!important;border:0!important;padding:var(--r16-m,16px) 0 0!important}
+/* ---- Dashboard / File pages: the boxes under the Continue button ---- */
+.stApp [data-testid="stMain"] [data-testid="stMainBlockContainer"]:not(:has(.st-key-rfo_work)) [data-testid="stExpander"]{margin-top:0!important}
+""".replace("§", _B31).replace("¶", _M)
+_SHELL31_DARK = (":root{--rfo-n31-line:#3d6a57;--rfo-n31-ink:#c9efd9}"
+                 + _B31 + ' button[data-testid="stBaseButton-primary"]{box-shadow:none!important}')
+_SHELL31_LIGHT = (_B31 + ' button[data-testid="stBaseButton-secondary"]:not(:disabled),' + _B31 + ' button[data-testid="stBaseButton-secondaryFormSubmit"]:not(:disabled),'
+                  + _B31 + ' [data-testid="stDownloadButton"] button:not(:disabled){background:var(--rfo-surface)!important;border-color:var(--rfo-green2)!important;color:var(--rfo-green)!important}'
+                  + _B31 + ' button[data-testid="stBaseButton-secondary"]:not(:disabled):hover,' + _B31 + ' [data-testid="stDownloadButton"] button:not(:disabled):hover{background:var(--rfo-sel)!important}'
+                  + _B31 + ' button[data-testid="stBaseButton-secondary"]:not(:disabled) p,' + _B31 + ' button[data-testid="stBaseButton-secondaryFormSubmit"]:not(:disabled) p,'
+                  + _B31 + ' [data-testid="stDownloadButton"] button:not(:disabled) p{color:var(--rfo-green)!important}')
+_shell_css_pre31 = shell_css
+
+
+def shell_css(mode: str | None = None) -> str:
+    """office31: the same shell CSS plus the page-body layer (P). Pure."""
+    dark = str(mode or "").lower() == "dark"
+    return _shell_css_pre31(mode) + _SHELL31_CSS + (_SHELL31_DARK if dark else _SHELL31_LIGHT)
+
+
+_WRAP_GRID_KEYS = ("rfo_coded_quotes_editor",)
+_WRAP_ROW_H = 76          # three lines of text in a cell
+_WRAP_ROWS_ONLY_KEYS = ("rfp_tag_editor",)   # 3.3 Tags: taller rows only (it has its own full-quote list)
+_WRAP_ROW_H2 = 76         # same three-line rows
+_WRAP_TEXT_COLS = ("Quote", "quote")
+
+
+def wrap_grid_height(n_rows: int, row_h: int = _WRAP_ROW_H, cap: int = 640) -> int:
+    """Height of a grid whose rows are row_h high: header + rows + 3px, never above cap. Pure."""
+    return int(min(cap, 38 + row_h * max(1, int(n_rows)) + 3))
+
+
+def full_quote_rows(df) -> list:
+    """[(row number, quote, speaker, transcript)] for the list under the Quotes grid. Pure; never raises."""
+    out = []
+    try:
+        col = next((c for c in _WRAP_TEXT_COLS if c in df.columns), None)
+        if col is None:
+            return out
+        for i, (_ix, r) in enumerate(df.iterrows(), 1):
+            q = r.get(col)
+            if isinstance(q, str) and q.strip():
+                out.append((i, q.strip(), str(r.get("Speaker", "") or ""), str(r.get("Transcript", "") or "")))
+    except Exception:  # noqa: BLE001 — the list is a reading aid only
+        return []
+    return out
+
+
+def _full_quotes_html(rows) -> str:
+    body = "".join('<tr><td class="rfo-q31-n">%d</td><td class="rfo-q31-q">%s</td><td>%s</td><td>%s</td></tr>'
+                   % (n, _esc(q), _esc(sp), _esc(src)) for n, q, sp, src in rows)
+    return ('<div class="rfo-grid-wrap rfo-q31"><table class="rf-table"><thead><tr><th>#</th><th>%s</th><th>%s</th><th>%s</th></tr></thead>'
+            "<tbody>%s</tbody></table></div>" % (_esc(L("Quote (full text)", "Quote (စာအပြည့်အစုံ)")), _esc(L("Speaker", "Speaker")),
+                                                 _esc(L("Transcript", "Transcript")), body))
+
+
+def _data_editor31(data=None, *args, **kwargs):
+    """st.data_editor, plus wrapped rows and a full-text list for the 3.3 Quotes grid (Q). Anything else: unchanged."""
+    orig = getattr(st, "_rfo31_data_editor_orig")
+    if kwargs.get("key") not in _WRAP_GRID_KEYS + _WRAP_ROWS_ONLY_KEYS:
+        return orig(data, *args, **kwargs)
+    extra = dict(kwargs)
+    try:
+        n = len(data) if data is not None else 0
+        extra.setdefault("row_height", _WRAP_ROW_H if kwargs.get("key") in _WRAP_GRID_KEYS else _WRAP_ROW_H2)
+        extra["height"] = wrap_grid_height(n, extra["row_height"])
+    except Exception:  # noqa: BLE001
+        extra = dict(kwargs)
+    try:
+        out = orig(data, *args, **extra)
+    except TypeError:       # an older Streamlit without row_height: draw the grid exactly as the caller asked
+        out = orig(data, *args, **kwargs)
+    try:
+        rows = full_quote_rows(data) if kwargs.get("key") in _WRAP_GRID_KEYS else []
+        if rows:
+            with st.expander(L(f"Read the quotes in full ({len(rows)})", f"Quote တွေကို အပြည့်အစုံ ဖတ်ရန် ({len(rows)})"), expanded=False):
+                st.markdown(_full_quotes_html(rows), unsafe_allow_html=True)
+    except Exception:  # noqa: BLE001 — never lose the grid over the reading aid
+        pass
+    return out
+
+
+def install_wrap_grid() -> bool:
+    """Wrap st.data_editor once per process (original kept on the streamlit module, like install_project_box)."""
+    try:
+        if not callable(getattr(st, "_rfo31_data_editor_orig", None)):
+            st._rfo31_data_editor_orig = st.data_editor
+        st.data_editor = _data_editor31
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+install_wrap_grid()
+
+
+# R · Read-only result tables (st.dataframe) drawn as the clone's table.grid: green header row, banded rows,
+#     text that WRAPS (so Myanmar is never cut). Streamlit's own grid draws its header on a canvas — its colours
+#     cannot be set from CSS. Only a small, plain table goes this way: a DataFrame / list of dicts of at most
+#     RFO_GRID_TABLE_ROWS rows and RFO_GRID_TABLE_COLS columns, called without key / on_select / selection_mode /
+#     column_config / column_order / height. Everything else (big previews, editors, selectable grids) stays
+#     Streamlit's grid. Trade-off, stated plainly: such a table loses the grid's own column sort / search / CSV
+#     toolbar. Switch off with RFO_GRID_TABLES = False.
+RFO_GRID_TABLES = True
+RFO_GRID_TABLE_ROWS = 60
+RFO_GRID_TABLE_COLS = 10
+_GRID31_BLOCK = ("key", "on_select", "selection_mode", "column_config", "column_order", "height", "row_height")
+
+
+def _cell31(v) -> str:
+    try:
+        if v is None:
+            return ""
+        if isinstance(v, float):
+            if v != v:
+                return ""
+            return ("%d" % v) if v == int(v) else ("%.2f" % v)
+        if isinstance(v, bool):
+            return "✓" if v else ""
+        s = str(v)
+        return "" if s in ("nan", "NaT", "None", "<NA>") else s
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def grid_table_html(data, hide_index: bool = True):
+    """HTML of a small read-only table in the Office grid look, or None when it should stay a Streamlit grid. Pure."""
+    try:
+        import pandas as pd
+        if isinstance(data, list) and data and all(isinstance(r, dict) for r in data):
+            data = pd.DataFrame(data)
+        if not isinstance(data, pd.DataFrame):
+            return None
+        if getattr(data.columns, "nlevels", 1) != 1 or getattr(data.index, "nlevels", 1) != 1:
+            return None
+        n, m = data.shape
+        if n == 0 or m == 0 or n > RFO_GRID_TABLE_ROWS or m + (0 if hide_index else 1) > RFO_GRID_TABLE_COLS:
+            return None
+        num = [bool(pd.api.types.is_numeric_dtype(data[c]) and not pd.api.types.is_bool_dtype(data[c])) for c in data.columns]
+        head = ("" if hide_index else "<th>%s</th>" % _esc(_cell31(data.index.name))) + "".join(
+            '<th%s>%s</th>' % (' class="num"' if z else "", _esc(str(c))) for c, z in zip(data.columns, num))
+        body = []
+        for ix, row in zip(data.index, data.itertuples(index=False, name=None)):
+            tds = ("" if hide_index else '<td class="rfo-g31-ix">%s</td>' % _esc(_cell31(ix))) + "".join(
+                '<td%s>%s</td>' % (' class="num"' if z else "", _esc(_cell31(v))) for v, z in zip(row, num))
+            body.append("<tr>" + tds + "</tr>")
+        return ('<div class="rfo-grid-wrap rfo-g31"><table class="rf-table"><thead><tr>' + head + "</tr></thead><tbody>"
+                + "".join(body) + "</tbody></table></div>")
+    except Exception:  # noqa: BLE001 — any doubt: leave it to Streamlit's grid
+        return None
+
+
+def _dataframe31(data=None, *args, **kwargs):
+    """st.dataframe; a small plain read-only table is drawn as an Office grid table (R). Anything else: unchanged."""
+    orig = getattr(st, "_rfo31_dataframe_orig")
+    try:
+        if RFO_GRID_TABLES and not args and not any(k in kwargs for k in _GRID31_BLOCK):
+            html = grid_table_html(data, hide_index=bool(kwargs.get("hide_index", False)))
+            if html:
+                return st.markdown(html, unsafe_allow_html=True)
+    except Exception:  # noqa: BLE001
+        pass
+    return orig(data, *args, **kwargs)
+
+
+def install_grid_tables() -> bool:
+    try:
+        if not callable(getattr(st, "_rfo31_dataframe_orig", None)):
+            st._rfo31_dataframe_orig = st.dataframe
+        st.dataframe = _dataframe31
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+install_grid_tables()
+
+_SHELL31B_CSS = """
+¶ .rfo-g31,¶ .rfo-q31{margin:0 0 var(--r16-2,8px);overflow-x:auto}
+¶ .rfo-g31 table,¶ .rfo-q31 table{table-layout:auto!important}
+¶ .rfo-g31 td,¶ .rfo-q31 td{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;max-width:none!important;overflow-wrap:anywhere;word-break:normal;line-height:1.6!important}
+¶ .rfo-g31 th.num,¶ .rfo-g31 td.num{text-align:right!important;white-space:nowrap}
+¶ .rfo-g31 td.rfo-g31-ix,¶ .rfo-q31 td.rfo-q31-n{background:var(--rfo-chrome)!important;color:var(--rfo-muted);font-weight:600;white-space:nowrap;width:1%}
+¶ .rfo-q31 td.rfo-q31-q{width:64%}
+¶ .rfo-g31 tbody tr:nth-child(even) td:not(.rfo-g31-ix),¶ .rfo-q31 tbody tr:nth-child(even) td:not(.rfo-q31-n){background:var(--rfo-band)!important}
+¶ .rfo-g31 tbody tr:hover td:not(.rfo-g31-ix){background:var(--rfo-sel)!important}
+""".replace("¶", _M)
+_shell_css_pre31b = shell_css
+
+
+def shell_css(mode: str | None = None) -> str:
+    """office31: plus the grid-table rules (R). Pure."""
+    return _shell_css_pre31b(mode) + _SHELL31B_CSS
