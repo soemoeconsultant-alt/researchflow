@@ -103,7 +103,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office29"
+APP_VERSION = "4.18-office30"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -374,6 +374,23 @@ def _sanitize_transcript_name(name):
         stem = stem[:-4].rstrip(" .")
     stem = re.sub(r"\(\d+\)$", "", stem).strip(" .")
     return stem
+
+
+def _upload_name_prefill(current, prev_auto, file_name):
+    """The "Save as" value for an uploaded transcript (office30).
+
+    A keyed text_input ignores a changing value= after its first render,
+    so the caller writes this into session state instead. A newly chosen
+    file prefills from its name (extension stripped) only while the box
+    is empty or still holds the previous file's auto name — a name the
+    user typed is never overwritten, and re-runs with the same file
+    (auto == prev_auto) leave the box exactly as the user left it."""
+    auto = _sanitize_transcript_name(file_name)
+    if not auto or auto == prev_auto:
+        return current
+    if not str(current or "").strip() or current == prev_auto:
+        return auto
+    return current
 
 
 def _unique_transcript_name(stem):
@@ -1765,7 +1782,10 @@ def _ev_quote_match(quote, transcript_text):
     return ("near", cov) if cov >= 0.8 else ("none", cov)
 
 
-_EV_TURN_RE = re.compile(r"(?m)^(Speaker\s*\d+|Moderator|Respondent|Interviewer)\s*:", re.IGNORECASE)
+# office30: FGD turns start with a [MM:SS] timestamp (minutes may pass 59
+# in a merged file; [HH:MM:SS] accepted too) and labels may be wrapped
+# (**Speaker 1:** / [Speaker 1]:) — all still one speaker turn.
+_EV_TURN_RE = re.compile(r"(?m)^(?:\[\d{1,3}:\d{2}(?::\d{2})?\]\s*)?(?:\*\*|\[)?(Speaker\s*\d+|Moderator|Respondent|Interviewer|ဖြေသူ|မေးသူ)(?:\*\*|\])?\s*:", re.IGNORECASE)
 
 
 def _ev_speakers_with(transcript_text, quote):
@@ -1941,7 +1961,9 @@ def run_evidence_check(analysis_name):
 
 
 # --- Stage 4 QC helpers (v3.27) ---
-_QC_SPEAKER_RE = re.compile(r"^(Speaker\s*\d+|Moderator|Respondent|Interviewer)\s*:", re.IGNORECASE)
+# office30: same label styles as _EV_TURN_RE (optional [MM:SS] timestamp,
+# **…:** / […] wrappers) so timestamped FGD lines are not flagged.
+_QC_SPEAKER_RE = re.compile(r"^(?:\[\d{1,3}:\d{2}(?::\d{2})?\]\s*)?(?:\*\*|\[)?(Speaker\s*\d+|Moderator|Respondent|Interviewer|ဖြေသူ|မေးသူ)(?:\*\*|\])?\s*:", re.IGNORECASE)
 _QC_UNCLEAR_RE = re.compile(r"\[unclear\]", re.IGNORECASE)
 
 
@@ -9574,6 +9596,11 @@ if _pending_q:
 
 st.session_state["page"] = rfo.nav_guard(st.session_state["page"], set(_RF_ICONS))  # office8-A2
 page = st.session_state["page"]
+# office30: the 1.1 "AI filled" banner is for reviewing the fill on 1.1
+# only — leaving the page unsaved discards it (saving already clears it),
+# so it does not greet the user again on a later visit.
+if page != "Client Brief":
+    st.session_state.pop("brief_ai_fill_report", None)
 
 # Design copy: the top bar is drawn above (rf.render_topbar). The search text it
 # holds feeds the app's own search below, unchanged.
@@ -13897,8 +13924,15 @@ elif page == "Transcripts":
     with _up_tab_file:
         _up_file = st.file_uploader(T("Choose a transcript .txt file", "Transcript TXT ဖိုင် ရွေးပါ"),
                                     type=["txt"], key="up_tr_file")
+        if _up_file:
+            # office30: prefill "Save as" from the file name via session
+            # state (a keyed widget ignores a changing value=).
+            st.session_state["up_tr_file_name"] = _upload_name_prefill(
+                st.session_state.get("up_tr_file_name", ""),
+                st.session_state.get("up_tr_file_name_auto", ""),
+                _up_file.name)
+            st.session_state["up_tr_file_name_auto"] = _sanitize_transcript_name(_up_file.name)
         _up_file_name = st.text_input(T("Save as", "သိမ်းမယ့် နာမည်"),
-                                      value=_sanitize_transcript_name(_up_file.name[:-4]) if _up_file else "",
                                       placeholder="FGD1", key="up_tr_file_name")
         if st.button(T("Save transcript", "Transcript သိမ်းမယ်"), key="up_tr_file_save"):
             if _up_file is None:
