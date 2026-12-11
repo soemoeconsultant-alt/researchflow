@@ -15,7 +15,8 @@ Usage log format: a JSON list of records, one per AI call:
 - "cost_usd" (optional) counts money spent (Deepgram / AssemblyAI credit).
 
 Stdlib only. No AI calls. This module never writes a file on its own —
-the caller saves the log explicitly with save_usage().
+the caller saves the log explicitly (dumps_usage() text through the
+app's Drive-backed store_write_text, so it survives restart/redeploy).
 """
 
 import json
@@ -37,9 +38,22 @@ DEFAULT_LIMITS = {
         "label": "Gemini 3.5 Flash",
         "counts": "1 request per API call (transcribe chunk / analysis call).",
     },
+    "gemini-3.8-flash": {
+        "unit": "requests", "limit": 20,
+        "label": "Gemini 3.8 Flash",
+        "counts": "1 request per API call (transcribe chunk / analysis call).",
+    },
+    "gemini-3.6-flash": {
+        "unit": "requests", "limit": 20,
+        "label": "Gemini 3.6 Flash",
+        "counts": "1 request per API call (transcribe chunk / analysis call).",
+    },
+    # Legacy combined name: before office27, 3.8/3.6 calls were logged
+    # together as "gemini-3-flash". Kept so old log records still load
+    # and summarise; new calls record the real model name above.
     "gemini-3-flash": {
         "unit": "requests", "limit": 20,
-        "label": "Gemini 3 Flash (3.8 / 3.6 / 3)",
+        "label": "Gemini 3 Flash (old combined log)",
         "counts": "1 request per API call (transcribe chunk / analysis call).",
     },
     # Gemini 3.5 Flash-Lite / 3.1 Flash-Lite: 15 RPM, 500 requests/day.
@@ -106,6 +120,26 @@ def load_usage(log_path):
     if not isinstance(data, list):
         return []
     return [r for r in data if isinstance(r, dict) and "model" in r]
+
+
+def loads_usage(text):
+    """Parse usage-log JSON text. Returns [] on empty/broken input —
+    same tolerance as load_usage(), for callers that read the synced
+    notes copy as text."""
+    try:
+        data = json.loads(text or "")
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [r for r in data if isinstance(r, dict) and "model" in r]
+
+
+def dumps_usage(records):
+    """Serialise the usage log to JSON text, so the caller can save it
+    through the app's Drive-backed store (store_write_text) instead of
+    a plain local write that a restart/redeploy would lose."""
+    return json.dumps(list(records or []), ensure_ascii=False, indent=2)
 
 
 def save_usage(records, log_path):
@@ -325,9 +359,17 @@ APP_PY_NEED = (
     "folder (one file per project, JSON list — see module docstring).\n"
     "  - To record a call: after each Gemini/Groq/Deepgram/AssemblyAI "
     "call, do records = record_call(records, model, kind, project, "
-    "requests=..., audio_seconds=..., cost_usd=...) then "
-    "save_usage(records, log_path). The hook point is the engine call "
-    "site (rf_engines.py when it exists) — NOT implemented here.\n"
+    "requests=..., audio_seconds=..., cost_usd=...) then save through "
+    "the Drive-backed store so the log survives restart/redeploy: "
+    "store_write_text('notes', 'usage_log.json', dumps_usage(records)). "
+    "Do NOT save with a plain local write only (save_usage) — the local "
+    "copy is lost on redeploy and the counts under-report. Load reads "
+    "the synced notes/usage_log.json (Drive sync-down restores it). "
+    "Record the real model name (e.g. gemini-3.8-flash, "
+    "gemini-3.6-flash — 20/day each); old 'gemini-3-flash' combined "
+    "records still load and summarise. The hook point is the engine "
+    "call site — implemented in app.py _record_usage() (office23, "
+    "Drive-backed since office27).\n"
     "  - Limits: pass limits={...} to override a default (e.g. a higher "
     "paid limit or the real remaining Deepgram/AssemblyAI credit).\n"
     "  - This module never writes a file on its own."

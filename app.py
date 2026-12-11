@@ -103,7 +103,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office26"
+APP_VERSION = "4.18-office27"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -3422,14 +3422,17 @@ GEMINI_TIMEOUT_S = 180  # office11: longest wait for ONE model's answer in ask_g
 
 def _record_usage(model, kind, requests=1, audio_seconds=0.0, audio_path=None):
     """office23: Usage hook (item 24) — log one answered AI call to
-    notes/usage_log.json (NOTES_DIR, this project's notes folder) so the
-    Usage page can show used/left today. Only successful generate_content
-    answers are logged (failed/429 attempts are not — "used" is a lower
-    bound of answered requests). Model names are normalised to the
-    DEFAULT_LIMITS keys in rf_usage: "gemini-3.8-flash"/"gemini-3.6-flash"
-    are the "gemini-3-flash" family (20/day, AI Studio Free tier), so
-    they are logged as "gemini-3-flash" and the Usage page counts them.
-    Never raises: any fault here must not break the AI call itself."""
+    notes/usage_log.json so the Usage page can show used/left today.
+    Only successful generate_content answers are logged (failed/429
+    attempts are not — "used" is a lower bound of answered requests).
+    office27: the log is saved through store_write_text (local atomic
+    write + Drive upload + retry queue), the same path as every other
+    notes file, so it survives restart/redeploy; the load reads the
+    local notes copy that sync_from_drive() restores from Drive. The
+    real model name is recorded (gemini-3.8-flash / gemini-3.6-flash
+    are separate 20/day allowances — no longer folded into the old
+    combined "gemini-3-flash"). Never raises: any fault here must not
+    break the AI call itself."""
     try:
         if rfu is None:
             return
@@ -3438,15 +3441,13 @@ def _record_usage(model, kind, requests=1, audio_seconds=0.0, audio_path=None):
                 audio_seconds = audio_duration(audio_path) or 0.0
             except Exception:
                 audio_seconds = 0.0
-        _m = {"gemini-3.8-flash": "gemini-3-flash",
-              "gemini-3.6-flash": "gemini-3-flash"}.get(model, model)
         _log = NOTES_DIR / "usage_log.json"
         _recs = rfu.load_usage(str(_log))
-        _recs = rfu.record_call(_recs, model=_m, kind=kind,
+        _recs = rfu.record_call(_recs, model=model, kind=kind,
                                 project=current_project(),
                                 requests=requests,
                                 audio_seconds=audio_seconds)
-        rfu.save_usage(_recs, str(_log))
+        store_write_text("notes", "usage_log.json", rfu.dumps_usage(_recs))
     except Exception:
         pass
 
