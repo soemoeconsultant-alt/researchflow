@@ -26,7 +26,8 @@ Inputs are the shapes already in the app:
    participant_id, confidence
  respondents rows: participant_id, department, position, fgd
  personas: [{name, members:[participant_id], motive?, ...}]
- codebook: {"codes":[{id,dimension,name_en,...}]} (other shapes
+ codebook: {"codes":[{id,dimension,name_en,...}]} or the real
+   bare-list shape [{id,label,dg_section,objectives}] (other shapes
    tolerated — see resolve_evp_cards)
  audit_result: rf_audit output {base:{mapped_x,total_n,base_text},
    counts, checks, rating_stats}
@@ -255,41 +256,112 @@ def _codebook_codes(codebook):
     return out
 
 
+def _code_id(c):
+    return _txt(c.get("id") or c.get("code")) if isinstance(c, dict) else ""
+
+
+def _code_label(c):
+    """Display label from any codebook shape. The real codebook uses
+    `label` (bare list {id,label,dg_section,objectives}); older
+    shapes use name_en / name / title."""
+    if not isinstance(c, dict):
+        return ""
+    return _txt(c.get("label") or c.get("name_en") or c.get("name")
+                or c.get("title"))
+
+
+def _norm_code_id(cid):
+    return re.sub(r"[^a-z0-9]+", "_", _txt(cid).lower()).strip("_")
+
+
+def _code_objectives(c):
+    """Objective ids from `objectives` (list or scalar) / `objective`."""
+    if not isinstance(c, dict):
+        return []
+    raw = c.get("objectives")
+    if raw is None:
+        raw = c.get("objective") or c.get("objective_id")
+    if isinstance(raw, (list, tuple)):
+        vals = [_txt(v.get("id") if isinstance(v, dict) else v)
+                for v in raw]
+    elif raw is None:
+        vals = []
+    else:
+        vals = [_txt(v) for v in re.split(r"[,;]", str(raw))]
+    return [v for v in vals if v]
+
+
+_EVP_LABEL_RE = re.compile(
+    r"\bevp\b|employer (?:value proposition|promise)"
+    r"|employee value proposition", re.I)
+
+
+def _is_evp_code(c):
+    """True when a code is an EVP code in ANY known shape: id token
+    EVP with any separator (EVP-*, EVP_*, EVP.*, EVP *), or an EVP
+    keyword in label / dimension / family. A bare `value:` label
+    also counts (values card) — in this builder values are the
+    experience side of the employer promise."""
+    cid = _norm_code_id(_code_id(c))
+    if cid == "evp" or cid.startswith("evp_") or cid.endswith("_evp") \
+            or "_evp_" in cid:
+        return True
+    label = _code_label(c)
+    if _EVP_LABEL_RE.search(label):
+        return True
+    if label.lower().startswith(("value:", "values:")):
+        return True
+    for field in ("dimension", "family", "category", "section"):
+        if _EVP_LABEL_RE.search(_txt(c.get(field))):
+            return True
+    return False
+
+
+def _evp_side(c):
+    """'Promise' (card A) or 'Value' (card B, experience side).
+    Explicit value/behaviour/experience wording wins; everything
+    else EVP is a promise offer — never dropped silently."""
+    hay = " ".join([_norm_code_id(_code_id(c)), _code_label(c).lower(),
+                    _txt(c.get("dimension")).lower(),
+                    _txt(c.get("family")).lower()])
+    if ("value" in hay or "behavio" in hay
+            or "experience" in hay or "lived" in hay):
+        return "Value"
+    return "Promise"
+
+
 def resolve_evp_cards(config, codebook):
     """EVP Card A (promises) / Card B (values) — blocker 5 fix.
 
     rf_audit.resolve_evp_cards only matched codebook={'codes':[...]}
-    with dimension exactly 'motivations'/'behaviors'. In the app the
-    codebook can arrive as a bare list, dimension display names
-    ('Core Motivations'), 'behaviour' spelling, or codes whose EVP
-    marker is only in the name ('EVP: ...') — all of which made it
-    report "EVP not configured" while EVP codes existed. This
-    resolver tolerates every shape; returns (card_a, card_b, reason)
-    where reason explains the source for the UI/report footnote."""
+    with dimension exactly 'motivations'/'behaviors'. Real shapes
+    that made it report "EVP not configured" while EVP codes
+    existed: bare-list codebook {id,label,dg_section,objectives}
+    with EVP-* hyphen ids and no dimension; dimension display names
+    ('Core Motivations'); 'behaviour' spelling; EVP marker only in
+    the label ('EVP: ...'). This resolver tolerates every shape —
+    id token EVP with any separator, or EVP keywords in label /
+    dimension / family (see _is_evp_code) — and returns
+    (card_a, card_b, reason), reason explaining the source (or the
+    honest absence) for the UI/report footnote."""
     cfg = config or {}
     a = [_txt(c) for c in (cfg.get("evp_card_a") or []) if _txt(c)]
     b = [_txt(c) for c in (cfg.get("evp_card_b") or []) if _txt(c)]
     if a or b:
         return a, b, "project config"
-    evp = []
-    for c in _codebook_codes(codebook):
-        cid = _txt(c.get("id") or c.get("code"))
-        name = _txt(c.get("name_en") or c.get("name"))
-        if cid.lower().startswith("evp_") or name.lower().startswith("evp"):
-            evp.append((cid, name, _txt(c.get("dimension")).lower()))
+    evp = [c for c in _codebook_codes(codebook)
+           if _code_id(c) and _is_evp_code(c)]
     if not evp:
-        return [], [], "no EVP codes in config or codebook"
-    for cid, name, dim in evp:
-        low_name = name.lower()
-        if "value" in low_name or "behavio" in dim:
-            b.append(cid)
-        elif "motivation" in dim or low_name.startswith("evp:"):
-            a.append(cid)
-        else:
-            a.append(cid)   # EVP code, unknown split: promise side,
-                            # never dropped silently
-    return a, b, "codebook EVP codes (%d)" % len(evp)
-
+        return [], [], ("no EVP codes in config or codebook "
+                        "(checked id EVP-*/EVP_* and label keywords)")
+    seen = set()
+    for c in evp:
+        cid = _code_id(c)
+        if cid in seen:
+            continue
+        seen.add(cid)
+        (b if _evp_side(c) == "Value" else a).append(cid)
+    return a, b, "codebook EVP codes (%d)" % len(seen)
 
 # ------------------------------------------------------------- quote core
 def _is_clean(q):
@@ -334,8 +406,8 @@ def _fmt_share(n, base):
 
 def _code_name(codebook, code_id):
     for c in _codebook_codes(codebook):
-        if _txt(c.get("id") or c.get("code")) == code_id:
-            return _txt(c.get("name_en") or c.get("name")) or code_id
+        if _code_id(c) == code_id:
+            return _code_label(c) or code_id
     return code_id
 
 
@@ -375,9 +447,11 @@ def topic_frequency(quotes, codebook, base):
             if pid and pid != UNMAPPED:
                 row["people"].add(pid)
                 flag = _txt(q.get("evp")).lower()
-                if flag == "match":
+                sentiment = _txt(q.get("sentiment")).lower()
+                if flag == "match" or sentiment.startswith("pos"):
                     row["positive"].add(pid)
-                elif flag == "gap" or code_dim.get(code) == "pain":
+                elif flag == "gap" or sentiment.startswith("neg") \
+                        or code_dim.get(code) == "pain":
                     row["negative"].add(pid)
             grp = _txt(q.get("fgd") or q.get("FGD"))
             if grp:
@@ -586,16 +660,41 @@ def build_persona_content(personas, quotes, codebook, respondents=None,
                                 _quote_source(sample)),
             "Groups: %s" % (", ".join(row["groups"]) or "—")))
     card_a, card_b, evp_reason = resolve_evp_cards(config, codebook)
-    evp_rows = [["EVP", "Side", "Evidence (people)"]]
+    meta_by_id = {_code_id(c): c for c in _codebook_codes(codebook)}
+    evp_rows = [["EVP", "Side", "Evidence (people)",
+                 "Experience (+ / − mentions)", "Objectives"]]
     for side, codes in (("Promise", card_a), ("Value", card_b)):
         for code in codes:
-            people = {_pid(q) for q in clean
-                      if code in {_txt(c) for c in q.get("codes") or []}
-                      and _pid(q) and _pid(q) != UNMAPPED}
-            evp_rows.append([_code_name(codebook, code), side,
-                             _fmt_share(len(people), mapped)
-                             + (" — GAP: no evidence" if not people
-                                else "")])
+            rows_q = [q for q in clean
+                      if code in {_txt(c) for c in q.get("codes") or []}]
+            people = {_pid(q) for q in rows_q
+                      if _pid(q) and _pid(q) != UNMAPPED}
+            # Promise vs experience: sentiment / evp flag on the
+            # coded quotes is the experience read; objectives come
+            # from the codebook row + the quotes themselves.
+            pos = sum(1 for q in rows_q
+                      if _txt(q.get("sentiment")).lower().startswith("pos")
+                      or _txt(q.get("evp")).lower() == "match")
+            neg = sum(1 for q in rows_q
+                      if _txt(q.get("sentiment")).lower().startswith("neg")
+                      or _txt(q.get("evp")).lower() == "gap")
+            mixed = sum(1 for q in rows_q
+                        if _txt(q.get("sentiment")).lower()
+                        .startswith("mix"))
+            coded = any(_txt(q.get("sentiment")) or _txt(q.get("evp"))
+                        for q in rows_q)
+            objectives = sorted(
+                set(_code_objectives(meta_by_id.get(code, {})))
+                | {o for q in rows_q
+                   for o in _code_objectives(q)})
+            evp_rows.append([
+                _code_name(codebook, code), side,
+                _fmt_share(len(people), mapped)
+                + (" — GAP: no evidence" if not people else ""),
+                (("%d / %d" % (pos, neg))
+                 + (" (+%d mixed)" % mixed if mixed else ""))
+                if coded else "sentiment not coded",
+                ", ".join(objectives) or "—"])
     grid, roles = role_persona_grid(personas, respondents)
     persona_names = [_txt(p.get("name")) or "Persona"
                      for p in personas or []]
@@ -693,9 +792,11 @@ def build_persona_content(personas, quotes, codebook, respondents=None,
             "rows": ev_rows}] if ev_rows else []),
         "personas": persona_slides,
         "evp_gap": ({"headline": "EVP gap — promised vs felt",
-                     "col_widths": [5.0, 2.0, 4.3],
+                     "col_widths": [3.6, 1.4, 2.4, 2.4, 1.5],
                      "rows": evp_rows,
-                     "footnote": "EVP source: %s. Base: %s."
+                     "footnote": "EVP source: %s. Base: %s. "
+                                 "Experience = sentiment of coded "
+                                 "mentions, not people."
                                  % (evp_reason,
                                     _fmt_share(mapped, total))}
                     if len(evp_rows) > 1 else {}),
@@ -772,7 +873,10 @@ def build_persona_docx(personas, quotes, codebook, output_path,
     if content.get("evp_gap"):
         doc.add_heading("EVP gap — promised vs felt", level=1)
         for row in content["evp_gap"]["rows"][1:]:
-            doc.add_paragraph("%s (%s): %s" % tuple(row))
+            # EVP / Side / Evidence / Experience / Objectives
+            doc.add_paragraph(
+                "%s (%s): %s · experience %s · objectives %s"
+                % tuple((list(row) + ["—"] * 5)[:5]))
     doc.add_heading("What the data cannot answer", level=1)
     for row in cannot_answer(objectives, quotes, codebook,
                              report["mapped"], audit_result):
@@ -981,10 +1085,10 @@ def _code_meta(codebook):
         cid = _txt(c.get("id") or c.get("code"))
         if cid:
             meta[cid] = {
-                "name": _txt(c.get("name_en") or c.get("name")) or cid,
+                "name": _code_label(c) or cid,
                 "family": _txt(c.get("family") or c.get("dimension")),
-                "objective": _txt(c.get("objective")
-                                  or c.get("objective_id")),
+                "objective": ", ".join(_code_objectives(c)),
+                "objectives": _code_objectives(c),
                 "dg": _txt(c.get("dg") or c.get("dg_section")
                            or c.get("guide_question")),
                 "section": _txt(c.get("section") or c.get("report_section"))}
@@ -1011,6 +1115,8 @@ def _sentiment(q, meta):
         return "positive"
     if s.startswith("neg"):
         return "negative"
+    if s.startswith("mix"):
+        return "mixed"
     flag = _txt(q.get("evp")).lower()
     if flag == "match":
         return "positive"
@@ -1298,12 +1404,19 @@ def _evp_analysis(quotes, codebook, config, groups):
             rows = [q for q in quotes if code in q["codes"]]
             pos = [q for q in rows if q["sentiment"] == "positive"]
             neg = [q for q in rows if q["sentiment"] == "negative"]
+            mixed = [q for q in rows if q["sentiment"] == "mixed"]
+            objectives = sorted(
+                set(meta.get(code, {}).get("objectives") or [])
+                | {o for q in rows for o in q.get("objectives") or []})
             ex = _pick_quotes(pos or rows, 1)
             offers.append({
                 "code": code, "side": side,
                 "offer": meta.get(code, {}).get("name", code),
                 "mentions": len(rows), "believed": len(pos),
-                "gap": len(neg),
+                "gap": len(neg), "mixed": len(mixed),
+                "experience_positive": len(pos),
+                "experience_negative": len(neg),
+                "objectives": objectives,
                 "example": ('"%s" — %s' % (ex[0]["quote"],
                                            _quote_tag(ex[0])))
                            if ex else "",
@@ -1786,7 +1899,8 @@ def build_realshape_content(personas, quotes, codebook, respondents=None,
                     ref="evp_persona_grid",
                     footnote="Mentions by persona members' coded quotes.")
     else:
-        skipped.append("EVP × persona grid (needs personas + EVP offers)")
+        skipped.append("EVP × persona grid (needs personas + EVP "
+                       "offers — %s)" % evp["reason"])
     if persona_cards:
         table_slide("Part 2 — Recruitment",
                     "Recruitment message per persona",
@@ -1815,7 +1929,7 @@ def build_realshape_content(personas, quotes, codebook, respondents=None,
             footnote="Keep = believed more than gap; fix = gap at or "
                      "above believed; stop/decide = never mentioned.")
     else:
-        skipped.append("Gap map (no EVP offers configured)")
+        skipped.append("Gap map (no EVP offers — %s)" % evp["reason"])
     plan = _action_plan(clean, meta, evp, cfg)
     if recommendations:
         plan["next"] = list(recommendations) + plan["next"]
@@ -1830,7 +1944,8 @@ def build_realshape_content(personas, quotes, codebook, respondents=None,
     if evp["offers"]:
         frameworks_used += ["EVP offers × groups grid", "Gap map"]
     else:
-        skipped.append("Framework: EVP grid / gap map (no EVP data)")
+        skipped.append("Framework: EVP grid / gap map (%s)"
+                           % evp["reason"])
     if not any(s["mentions"] for s in journey):
         skipped.append("Framework: employee journey (no stage data)")
 
