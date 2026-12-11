@@ -39,9 +39,9 @@ except Exception:
     pass
 # office11: Part B (rf_persona) + the helper's Parts C (rf_audit) and D (rf_infographic).
 # Each import is guarded on its own: a fault in one of these files never stops the rest of the app.
-rfp = rfc = rfd = rfu = rft = rfteam = rfde = rfpr = rfcl = None
+rfp = rfc = rfd = rfu = rft = rfteam = rfde = rfpr = rfcl = rfch = None
 _rf_side_err = {}
-for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates", "rf_team", "rf_design_export", "rf_persona_report", "rf_cleanse"):
+for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates", "rf_team", "rf_design_export", "rf_persona_report", "rf_cleanse", "rf_charts_page"):
     try:
         _rf_side_mod = _rf_il.import_module(_rf_side)
         with open(_rf_side_mod.__file__, "rb") as _rf_side_f:
@@ -67,6 +67,8 @@ for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_tem
             rfpr = _rf_side_mod  # office33: persona deck/docx + clean exports (blockers 3-6)
         elif _rf_side == "rf_cleanse":
             rfcl = _rf_side_mod  # office35: transcript mistake checks (3.2)
+        elif _rf_side == "rf_charts_page":
+            rfch = _rf_side_mod  # office40: Charts from saved survey files
     except Exception as _rf_side_e:
         _rf_side_err[_rf_side] = f"{type(_rf_side_e).__name__}: {str(_rf_side_e)[:200]}"
 # office-ui end
@@ -109,7 +111,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office39"
+APP_VERSION = "4.18-office40"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -15333,6 +15335,13 @@ elif page == "Market Analysis":
 elif page == "Quantitative Analysis":
     st.title("Quantitative Analysis")
     st.caption("Survey data (Google Forms / SurveyMonkey / Kobo Collect export — CSV / XLSX) → counts, %, charts, cross-tab.")
+    # office40: Charts from saved survey files (Python counts, base N, (*) small base)
+    if rfch is not None:
+        try:
+            rfch.render_charts_section(st, NOTES_DIR, (load_fieldwork().get("survey_files") or []), T=T)
+        except Exception as _ch_e:
+            st.warning(f"⚠️ Charts unavailable: {_ch_e}")
+        st.divider()
     _quant_clean_files = sorted(NOTES_DIR.glob("*_cleaned_v*.csv"), key=lambda f: f.name)
     if _quant_clean_files:
         _quant_source_mode = st.radio(T("Data source", "ဒေတာရင်းမြစ်"),
