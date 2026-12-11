@@ -3614,7 +3614,7 @@ def _bs_project_list(G, limit=None) -> None:
     now = _bs_now().timestamp()
     for i, r in enumerate(rows):
         with st.container(key=f"rfo_bs_row_{i}"):
-            st.button(r["name"], key=f"rfo_bs_p_{i}", icon=":material/folder_open:" if r["current"] else ":material/folder:",
+            st.button(project_display(r["name"]), key=f"rfo_bs_p_{i}", icon=":material/folder_open:" if r["current"] else ":material/folder:",
                       on_click=_bs_open_project, args=(G, r["name"]))
             if r["current"] and r["total"]:
                 prog = ("<b>" + _esc(L("Open now", "ဖွင့်ထားသည်")) + "</b> · "
@@ -3630,7 +3630,7 @@ def _bs_project_list(G, limit=None) -> None:
 
 def _bs_info(G) -> None:
     cur = G["current_project"]() if callable(G.get("current_project")) else ""
-    st.markdown('<div class="rfo-bs-h1">' + _esc(L("Info", "အချက်အလက်")) + " — " + _esc(cur) + "</div>", unsafe_allow_html=True)
+    st.markdown('<div class="rfo-bs-h1">' + _esc(L("Info", "အချက်အလက်")) + " — " + _esc(project_display(cur)) + "</div>", unsafe_allow_html=True)
     try:
         subs = G["substep_status"]()
         summ = progress_summary(subs)
@@ -3726,11 +3726,11 @@ def render_backstage(G) -> None:
                 _bs_info(G)
             elif view == "timeline":
                 cur = G["current_project"]() if callable(G.get("current_project")) else ""
-                st.markdown('<div class="rfo-bs-h1">' + _esc(L("Timeline", "အချိန်ဇယား")) + " — " + _esc(cur) + "</div>", unsafe_allow_html=True)
+                st.markdown('<div class="rfo-bs-h1">' + _esc(L("Timeline", "အချိန်ဇယား")) + " — " + _esc(project_display(cur)) + "</div>", unsafe_allow_html=True)
                 office21_module("rf_timeline").render_timeline_page(st, G, L)
             elif view == "trash":
                 cur = G["current_project"]() if callable(G.get("current_project")) else ""
-                st.markdown('<div class="rfo-bs-h1">' + _esc(L("Trash", "Trash")) + " — " + _esc(cur) + "</div>", unsafe_allow_html=True)
+                st.markdown('<div class="rfo-bs-h1">' + _esc(L("Trash", "Trash")) + " — " + _esc(project_display(cur)) + "</div>", unsafe_allow_html=True)
                 office21_module("rf_trash").render_trash_page(st, G, L)
             elif view == "help":
                 ver = str(ss.get("_rfo_user_tip") or "")
@@ -3814,3 +3814,100 @@ _shell_css_pre21 = shell_css
 def shell_css(mode: str | None = None) -> str:
     """office21: the same shell CSS plus the language-label room (J2). Pure."""
     return _shell_css_pre21(mode) + _SHELL21_CSS
+
+
+# ================= office22 =================================================================================
+# K1 · project name for DISPLAY: a project's folder name can carry the owner's tag in front ("tag -- Name",
+#      per-user separation in app.py, ISOLATION_SEP). The title bar, the canvas crumb, the Dashboard heading and
+#      the File screen show only "Name". The stored name is never changed — every function still gets the full name.
+# K2 · canvas title of 3.2 / 3.3: app.py adds " — <page name>" when a stage-3 sub-step has several sheet tabs.
+#      3.2 and 3.3 both live on the page "Data Cleansing", so 3.3 read "3.3 Coding — Data Cleansing". The suffix
+#      is dropped for these two sub-steps only (3.1 / 3.4 keep theirs: there the sheet tabs ARE different pages).
+# K3 · address bar: the open sub-step id is written to "?rfo=" as soon as the formula line is drawn (top of the
+#      run) instead of only at the very end of the run (nav_seen), so on a slow page the address no longer shows
+#      the page before. nav_seen() still does the same write at the end (pages without a formula line, cleanup).
+_PROJECT_SEP = " -- "            # same text as app.py ISOLATION_SEP (display only)
+
+
+def project_display(name) -> str:
+    """Name to SHOW for a project folder name: the part after the owner's tag. Pure; never used for storage."""
+    name = str(name or "")
+    if _PROJECT_SEP in name:
+        tail = name.split(_PROJECT_SEP, 1)[1].strip()
+        return tail or L("No project yet", "Project မရှိသေး")
+    return name
+
+
+def canvas_title_clean(title) -> str:
+    """K2: "3.3 Coding — Data Cleansing" -> "3.3 Coding" (3.2 and 3.3 only). Pure."""
+    title = str(title or "")
+    if title[:4] in ("3.2 ", "3.3 ") and " — " in title:
+        return title.split(" — ", 1)[0]
+    return title
+
+
+def crumb_display(crumb) -> str:
+    """K1: the crumb ends with " · <project folder name>"; show the display name there. Pure."""
+    crumb = str(crumb or "")
+    if _PROJECT_SEP in crumb and " · " in crumb:
+        head, tail = crumb.rsplit(" · ", 1)
+        if _PROJECT_SEP in tail:
+            return head + " · " + project_display(tail)
+    return crumb
+
+
+_shell_title_pre22 = shell_title
+_frame_begin_pre22 = frame_begin
+_render_dashboard_pre22 = render_dashboard
+_shell_formula_pre22 = shell_formula
+
+
+def shell_title(project: str, *args, **kwargs) -> None:
+    """office22: the same title bar; the project is shown without the owner's tag (K1)."""
+    _shell_title_pre22(project_display(project), *args, **kwargs)
+
+
+def frame_begin(crumb: str = "", title: str = "", *args, **kwargs):
+    """office22: the same frame; crumb without the owner's tag (K1), 3.2 / 3.3 title without the page name (K2)."""
+    return _frame_begin_pre22(crumb_display(crumb), canvas_title_clean(title), *args, **kwargs)
+
+
+def render_dashboard(project: str, *args, **kwargs):
+    """office22: the same Dashboard; its heading shows the project without the owner's tag (K1)."""
+    return _render_dashboard_pre22(project_display(project), *args, **kwargs)
+
+
+def shell_formula(ref: str, text: str, right: str = "") -> None:
+    """office22: the same formula line; when `ref` is a sub-step id the address is marked now (K3)."""
+    _shell_formula_pre22(ref, text, right)
+    try:
+        if str(ref) in SUBSTEP_IDS and st.session_state.get("page") not in (None, "Dashboard"):
+            qp = st.query_params
+            if qp.get(_NAV_URL) != str(ref):
+                qp[_NAV_URL] = str(ref)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# K4 · dark mode only (seen locally in office22): three things could not be read on the dark surface —
+#      (a) the plain (secondary) buttons inside a page / the File screen kept Streamlit's dark label,
+#      (b) the date boxes (File > Timeline): placeholder, typed date and calendar icon,
+#      (c) the small green crumb above the canvas title. Colours come from the dark palette; light mode untouched.
+_SHELL22_DARK = """
+.stApp .st-key-rfo_canvas_b button[data-testid="stBaseButton-secondary"]:not(:disabled),.stApp .st-key-rfo_bs_main button[data-testid="stBaseButton-secondary"]:not(:disabled),.stApp .st-key-rfo_bs_main button[data-testid="stBaseButton-secondaryFormSubmit"]:not(:disabled){color:var(--rfo-text)!important;border-color:var(--rfo-line)!important;background:var(--rfo-chrome)!important}
+.stApp .st-key-rfo_canvas_b button[data-testid="stBaseButton-secondary"]:not(:disabled) p,.stApp .st-key-rfo_bs_main button[data-testid="stBaseButton-secondary"]:not(:disabled) p,.stApp .st-key-rfo_bs_main button[data-testid="stBaseButton-secondaryFormSubmit"]:not(:disabled) p{color:var(--rfo-text)!important}
+.stApp .st-key-rfo_canvas_b button[data-testid="stBaseButton-secondary"]:disabled p,.stApp .st-key-rfo_bs_main button[data-testid="stBaseButton-secondary"]:disabled p{color:var(--rfo-muted)!important}
+.stApp [data-testid="stDateInput"] input{color:var(--rfo-text)!important;-webkit-text-fill-color:var(--rfo-text)!important}
+.stApp [data-testid="stDateInput"] input::placeholder{color:var(--rfo-muted)!important;-webkit-text-fill-color:var(--rfo-muted)!important;opacity:1!important}
+.stApp [data-testid="stDateInputField"],.stApp [data-testid="stDateInputField"] *{color:var(--rfo-text)!important;-webkit-text-fill-color:var(--rfo-text)!important}
+.stApp [data-testid="stDateInputField"] [aria-valuetext="Empty"],.stApp [data-testid="stDateInputField"] [data-placeholder="true"]{color:var(--rfo-muted)!important;-webkit-text-fill-color:var(--rfo-muted)!important}
+.stApp [data-testid="stDateInput"] button{color:var(--rfo-muted)!important}
+.stApp [data-testid="stDateInput"] svg{fill:var(--rfo-muted)!important;color:var(--rfo-muted)!important}
+.rfo-canvas-h .rfo-crumb{color:var(--rfo-green3)!important}
+"""
+_shell_css_pre22 = shell_css
+
+
+def shell_css(mode: str | None = None) -> str:
+    """office22: the same shell CSS; in dark mode also the three readability rules (K4). Pure."""
+    return _shell_css_pre22(mode) + (_SHELL22_DARK if str(mode or "").lower() == "dark" else "")
