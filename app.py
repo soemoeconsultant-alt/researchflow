@@ -105,7 +105,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office31"
+APP_VERSION = "4.18-office32"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -4454,6 +4454,257 @@ def plan_based_prompt(plan_text, combined_text, count):
     else:
         base += "Transcript:\n" + combined_text
     return base
+
+
+# --- office32: analysis at real FGD scale (helper [ASK] 7628829437 items 1+2) ---
+# A real job is ~5 groups x ~10 pieces x ~88 turns (~4,400 turns, ~0.94M
+# Myanmar chars in the made-up scale test). Before office32 the multi path
+# put EVERY selected transcript into ONE Gemini call with no size guard, and
+# the prompt told the model to write "n=X of Y respondents" even though
+# speaker numbers restart per piece, so those counts were wrong across
+# pieces. Now: analysis runs group by group (one batch per group, split at
+# turn boundaries only if a group alone is oversized), then one combine call
+# merges the batch analyses (not the transcripts). The model is told NOT to
+# write people counts for multi-piece work; Python appends
+# "n = X of N mapped people" per finding from notes/speaker_map.json
+# (rf_persona shape: mappings[] with chunk_file/speaker/participant_id/
+# confidence), and writes nothing when there is no sure mapping.
+ANALYSIS_BATCH_MAX_CHARS = 200000   # ~one merged 2 h FGD group per call
+ANALYSIS_SINGLE_MAX_CHARS = 200000  # at/below this, one call as before
+
+NO_PEOPLE_COUNTS_RULE = (
+    "People-count rule (multi-piece analysis): speaker numbers restart in "
+    "every transcript piece, so the same label in two pieces can be two "
+    "different people. Do NOT write how many respondents/people said "
+    "anything: no n=X of Y, no n=X/Y, no respondent counts or percentages "
+    "of people. People counts are added afterwards by Python from the "
+    "speaker map. Quote attribution stays exactly as: "
+    '> "..." — Speaker N, <source file>\n'
+)
+
+COMBINE_ANALYSIS_TEMPLATE = (
+    "You are a senior market research analyst. Below are separate analyses, "
+    "one per focus group / batch, of the same project. Combine them into ONE "
+    "analysis. Use ONLY what the batch analyses say; do not invent findings, "
+    "numbers, or quotes. Keep verbatim quotes word for word with their "
+    "Speaker N + source file attribution. Where groups disagree, say so and "
+    "name the groups. Write in English. Medicine, brand, and disease names "
+    "in English. Findings in short paragraphs.\n\n"
+    + NO_PEOPLE_COUNTS_RULE + "\n" + OUTPUT_FORMAT + "\n"
+    "Structure your answer exactly like this:\n"
+    "## Key Findings\n"
+    "## Cross-Respondent Themes\n"
+    "(for each theme: the theme, one supporting quote, and any divergent view)\n"
+    "## Customer Needs\n"
+    "## Market Needs\n"
+    "## Pain Points\n"
+    "## Behaviour & Journey\n"
+    "## Brand & Market View\n"
+    "## Persona\n"
+    "## Key Quotes\n"
+    "(for each quote: > \"...\" — Speaker N, <source file>)\n"
+    "## Recommendations\n"
+    "(each with priority High, Medium or Low, and which finding it follows from)\n\n"
+)
+
+
+def _analysis_group_key(name):
+    """Group a transcript file belongs to, from its name only:
+    FGD1_full.txt / FGD1_part03.txt / FGD1 (3).txt -> FGD1."""
+    stem = str(name or "")
+    if stem.endswith(".txt"):
+        stem = stem[:-4]
+    stem = re.sub(r"\(\d+\)$", "", stem).strip()
+    stem = re.sub(r"(_full|_part\d+|_chunk\d+|_piece\d+)$", "", stem, flags=re.IGNORECASE)
+    return stem or str(name or "")
+
+
+def _split_text_at_turns(text, max_chars):
+    """Split transcript text into <=max_chars chunks at line boundaries
+    (speaker turns start lines), never mid-line unless one line alone is
+    longer than the limit."""
+    text = str(text or "")
+    if len(text) <= max_chars:
+        return [text]
+    chunks, cur = [], ""
+    for line in text.splitlines(keepends=True):
+        if cur and len(cur) + len(line) > max_chars:
+            chunks.append(cur)
+            cur = ""
+        while len(line) > max_chars:
+            chunks.append(line[:max_chars])
+            line = line[max_chars:]
+        cur += line
+    if cur:
+        chunks.append(cur)
+    return chunks or [text]
+
+
+def analysis_batches(items, max_chars=ANALYSIS_BATCH_MAX_CHARS):
+    """items: [(filename, text)] -> [{label, files, text, chars}].
+    Files of one group stay together; groups are packed into a batch only
+    while the batch stays within max_chars; an oversized group/file is
+    split at turn boundaries and labelled part i/n. Order is preserved."""
+    groups, order = {}, []
+    for name, text in items or []:
+        key = _analysis_group_key(name)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append((name, str(text or "")))
+    units = []  # (label, [files], text)
+    for key in order:
+        files = groups[key]
+        joined = "".join(f"\n\n=== {n} ===\n{t}" for n, t in files)
+        if len(joined) <= max_chars:
+            units.append((key, [n for n, _t in files], joined))
+        elif len(files) > 1:
+            cur, cur_files = "", []
+            for n, t in files:
+                piece = f"\n\n=== {n} ===\n{t}"
+                if cur and len(cur) + len(piece) > max_chars:
+                    units.append((key, cur_files, cur))
+                    cur, cur_files = "", []
+                if len(piece) > max_chars:
+                    parts = _split_text_at_turns(t, max_chars - len(n) - 12)
+                    for i, part in enumerate(parts, 1):
+                        units.append((f"{key} part {i}/{len(parts)}", [n],
+                                      f"\n\n=== {n} ===\n{part}"))
+                else:
+                    cur += piece
+                    cur_files.append(n)
+            if cur:
+                units.append((key, cur_files, cur))
+        else:
+            n, t = files[0]
+            parts = _split_text_at_turns(t, max_chars - len(n) - 12)
+            for i, part in enumerate(parts, 1):
+                units.append((f"{key} part {i}/{len(parts)}", [n],
+                              f"\n\n=== {n} ===\n{part}"))
+    batches = []
+    for label, files, text in units:
+        if (batches and len(batches[-1]["text"]) + len(text) <= max_chars
+                and " part " not in label and " part " not in batches[-1]["label"]):
+            batches[-1]["label"] += " + " + label
+            batches[-1]["files"] += files
+            batches[-1]["text"] += text
+        else:
+            batches.append({"label": label, "files": list(files), "text": text})
+    for b in batches:
+        b["chars"] = len(b["text"])
+    return batches
+
+
+def _strip_ai_people_counts(analysis_text):
+    """Remove model-written people counts (n=X of Y / n=X/Y) outside quote
+    lines. Python counts from the speaker map replace them; a count inside
+    a verbatim quote is evidence and is never touched."""
+    out = []
+    for line in str(analysis_text or "").splitlines():
+        if line.lstrip().startswith(">"):
+            out.append(line)
+            continue
+        line = re.sub(r"\(?\bn\s*=\s*\d+\s*(?:of|/)\s*\d+\)?", "", line, flags=re.IGNORECASE)
+        line = re.sub(r"\s{2,}", " ", line).rstrip(" ,;—-")
+        out.append(line)
+    return "\n".join(out)
+
+
+def _load_speaker_map_rows():
+    """Speaker-map rows (rf_persona shape) or [] — never raises, never
+    guesses. Reads through rf_persona when available, else the notes file."""
+    try:
+        if rfp is not None:
+            rows, _state = rfp.load_speaker_map(_rfp_store())
+            return rows or []
+    except Exception:
+        pass
+    try:
+        raw = json.loads((NOTES_DIR / "speaker_map.json").read_text(encoding="utf-8"))
+        rows = raw.get("mappings") if isinstance(raw, dict) else raw
+        return [r for r in (rows or []) if isinstance(r, dict)]
+    except Exception:
+        return []
+
+
+def python_people_counts_section(analysis_text, speaker_map_rows):
+    """'## People counts (Python)' section, or '' when unmapped.
+    N = distinct participant_ids mapped with confidence 'sure'. Per finding,
+    X = distinct sure participant_ids behind its quotes, resolved by
+    (source file, Speaker N) against the map. A finding whose quotes do not
+    resolve to a sure person gets no count line — nothing is guessed."""
+    rows = [r for r in (speaker_map_rows or []) if isinstance(r, dict)]
+    sure = [r for r in rows
+            if str(r.get("participant_id") or "").strip()
+            and str(r.get("confidence") or "").strip().lower() == "sure"
+            and str(r.get("role") or "respondent").strip().lower() == "respondent"]
+    total = len({str(r["participant_id"]).strip() for r in sure})
+    if not total:
+        return ""
+
+    def _stem(name):
+        n = str(name or "").strip()
+        return n[:-4] if n.endswith(".txt") else n
+
+    def _resolve(source, speaker_num):
+        src = _stem(source)
+        label = f"Speaker {speaker_num}" if str(speaker_num or "").strip() else ""
+        exact, group_level = set(), set()
+        for r in sure:
+            if str(r.get("speaker") or "").strip().lower() != label.lower():
+                continue
+            chunk = _stem(r.get("chunk_file"))
+            if not chunk or not src:
+                continue
+            if chunk == src or src.startswith(chunk):
+                exact.add(str(r["participant_id"]).strip())
+            elif chunk.startswith(_analysis_group_key(src)):
+                group_level.add(str(r["participant_id"]).strip())
+        if exact:
+            return exact
+        # Quote cited against a merged/group file: the label resolves only
+        # when ONE sure person carries it across the group's pieces. If
+        # different pieces map the same label to different people, it is
+        # ambiguous and counts for nobody — never guessed.
+        return group_level if len(group_level) == 1 else set()
+
+    lines = []
+    for f in _ev_parse_findings(analysis_text or ""):
+        if f.get("no_evidence") or not f.get("quotes"):
+            continue
+        people = set()
+        for q in f["quotes"]:
+            people |= _resolve(q.get("source"), q.get("speaker"))
+        if people:
+            head = (f.get("text") or f.get("section") or "Finding").strip()
+            head = re.sub(r"^-\s*", "", head)[:120]
+            lines.append(f"- [{f.get('section') or 'Analysis'}] {head} — n = {len(people)} of {total} mapped people")
+    if not lines:
+        return ""
+    return ("\n\n## People counts (Python)\n"
+            "Counted by Python from the speaker map (sure mappings only); "
+            "the AI did not write these numbers.\n" + "\n".join(lines) + "\n")
+
+
+def _plan_transcript_input(items, max_chars=ANALYSIS_BATCH_MAX_CHARS):
+    """Transcript input for the Analysis Planner. A plan is not findings, so
+    at real scale each file contributes a labelled excerpt (start + end)
+    instead of one oversized call; the prompt says excerpts were used."""
+    total = sum(len(t) for _n, t in items or [])
+    if total <= max_chars:
+        return "".join(f"\n\n=== {n} ===\n{t}" for n, t in items), False
+    per = max(2000, max_chars // max(1, len(items)))
+    parts = []
+    for n, t in items:
+        t = str(t or "")
+        if len(t) <= per:
+            parts.append(f"\n\n=== {n} ===\n{t}")
+        else:
+            half = per // 2
+            parts.append(f"\n\n=== {n} (excerpt: start + end of {len(t)} chars) ===\n"
+                         + t[:half] + "\n[... middle omitted for planning only ...]\n" + t[-half:])
+    return "".join(parts), True
+
 
 
 # --- PPTX report (Phase 3) ---
@@ -14565,12 +14816,16 @@ elif page == "Market Analysis":
             elif not plan_transcripts:
                 st.warning(T("Pick at least 1 transcript for the plan.", "Plan အတွက် transcript အနည်းဆုံး ၁ ခု ရွေးပါ။"))
             else:
-                combined_plan = ""
-                for name in plan_transcripts:
-                    combined_plan += f"\n\n=== {name} ===\n"
-                    combined_plan += file_map[name].read_text(encoding="utf-8")
+                # office32: plan input is size-guarded (labelled excerpts at
+                # real scale) instead of one oversized call.
+                combined_plan, _plan_excerpted = _plan_transcript_input(
+                    [(name, file_map[name].read_text(encoding="utf-8")) for name in plan_transcripts])
+                if _plan_excerpted:
+                    st.caption(T("Many transcripts: the plan uses a labelled start+end excerpt of each file (planning only — analysis still reads every word).",
+                                 "Transcript များတယ်: plan အတွက် ဖိုင်တစ်ခုချင်းစီရဲ့ အစ+အဆုံး excerpt သုံးတယ် (plan အတွက်ပဲ — analysis က စကားလုံးတိုင်း ဖတ်တယ်)။"))
                 plan_prompt = (
                     PROMPT_LIBRARY["planning"]["template"]
+                    + ("\nNOTE: transcript excerpts (start + end of each file) are provided for planning only; the full analysis reads every word.\n" if _plan_excerpted else "")
                     + "\n\nClient Brief / Objective:\n" + brief_text + "\n\nDiscussion Guide:\n" + dg_text + "\n\nQuestionnaire:\n" + questionnaire_text + "\n\nData collection tool: " + collection_tool + "\n\nTranscripts:\n" + combined_plan
                 )
                 with st.spinner(T("Planning... (many transcripts can take a few minutes)", "Planning... (transcript များရင် မိနစ်အနည်းငယ် ကြာနိုင်တယ်)")):
@@ -14627,31 +14882,88 @@ elif page == "Market Analysis":
                     st.error(f"Failed: {model}")
         else:
             selected_multi = st.multiselect(
-                T("Pick transcripts (about 6 at most — more takes longer)", "Transcript တွေ ရွေးပါ (အများဆုံး 6 ခု လောက်ရွေး — များလွန်းရင် ကြာမယ်)"),
+                T("Pick transcripts (whole groups are fine — analysis runs group by group)", "Transcript တွေ ရွေးပါ (group အကုန်ရွေးလို့ရတယ် — analysis က group တစ်ခုချင်းစီ လုပ်မယ်)"),
                 names,
             )
+            # office32: show the real size + call count before spending quota.
+            _multi_items = [(name, file_map[name].read_text(encoding="utf-8")) for name in selected_multi]
+            _multi_batches = analysis_batches(_multi_items) if _multi_items else []
+            _multi_chars = sum(len(t) for _n, t in _multi_items)
+            if selected_multi:
+                _calls = len(_multi_batches) + (1 if len(_multi_batches) > 1 else 0)
+                st.caption(T(
+                    f"{len(selected_multi)} file(s), {_multi_chars:,} characters → {len(_multi_batches)} batch(es) "
+                    f"({', '.join(b['label'] for b in _multi_batches)}) = {_calls} AI call(s). "
+                    "People counts are counted by Python from the speaker map, never written by the AI.",
+                    f"ဖိုင် {len(selected_multi)} ခု၊ စာလုံး {_multi_chars:,} → batch {len(_multi_batches)} ခု "
+                    f"({', '.join(b['label'] for b in _multi_batches)}) = AI call {_calls} ခု။ "
+                    "လူအရေအတွက်ကို speaker map ကနေ Python နဲ့ ရေတွက်တယ်၊ AI က မရေးဘူး။"))
             if selected_multi and st.button("Analyze multi", disabled=_batch_blocked):
-                combined = ""
-                for name in selected_multi:
-                    combined += f"\n\n=== {name} ===\n"
-                    combined += file_map[name].read_text(encoding="utf-8")
-                if use_plan and st.session_state.get("current_plan"):
-                    prompt = plan_based_prompt(st.session_state["current_plan"], combined, len(selected_multi))
-                else:
-                    prompt = (
-                        PROMPT_LIBRARY["qualitative"]["variants"]["Multi-interview"].format(count=len(selected_multi))
-                        + "\n\nTranscripts:\n" + combined
-                    )
-                with st.spinner(T("Analyzing... (many transcripts can take a few minutes)", "Analyzing... (transcript များရင် မိနစ်အနည်းငယ် ကြာနိုင်တယ်)")):
-                    result, model = ask_gemini(prompt)
-                if result:
-                    st.success(f"Done — model: {model}")
+                _batch_results, _batch_models, _failed = [], [], None
+                for _bi, _batch in enumerate(_multi_batches, 1):
+                    if use_plan and st.session_state.get("current_plan"):
+                        _bprompt = plan_based_prompt(st.session_state["current_plan"], _batch["text"], len(_batch["files"]))
+                    else:
+                        _bprompt = (
+                            PROMPT_LIBRARY["qualitative"]["variants"]["Multi-interview"].format(count=len(_batch["files"]))
+                            + "\n\nTranscripts:\n" + _batch["text"]
+                        )
+                    _bprompt += "\n\n" + NO_PEOPLE_COUNTS_RULE
+                    with st.spinner(T(f"Analyzing batch {_bi}/{len(_multi_batches)}: {_batch['label']}...",
+                                      f"Batch {_bi}/{len(_multi_batches)} analyse လုပ်နေတယ်: {_batch['label']}...")):
+                        _bres, _bmodel = ask_gemini(_bprompt)
+                    if not _bres:
+                        _failed = (_batch["label"], _bmodel)
+                        break
+                    _bres = _strip_ai_people_counts(_bres)
+                    _batch_results.append((_batch, _bres))
+                    _batch_models.append(_bmodel)
+                    if len(_multi_batches) > 1:
+                        # each group analysis is saved on its own: a later
+                        # failure never loses finished groups.
+                        store_write_text("analysis", next_analysis_output_name(
+                            f"multi_{_batch['label'].replace(' ', '_')}_group"), _bres)
+                if _failed:
+                    st.error(T(f"Failed on batch '{_failed[0]}': {_failed[1]} — {len(_batch_results)} finished batch(es) were saved under Saved analyses; fix the cause and run again.",
+                               f"Batch '{_failed[0]}' မှာ မအောင်မြင်ဘူး: {_failed[1]} — ပြီးတဲ့ batch {len(_batch_results)} ခု Saved analyses မှာ သိမ်းထားတယ်; အကြောင်းရင်း ပြင်ပြီး ပြန်လုပ်ပါ။"))
+                elif len(_batch_results) == 1:
+                    result = _batch_results[0][1]
+                    result += python_people_counts_section(result, _load_speaker_map_rows())
+                    st.success(f"Done — model: {_batch_models[0]}")
                     short_ids = short_ids_for(selected_multi)
                     analysis_file = store_write_text("analysis", next_analysis_output_name(f"multi_{'-'.join(short_ids)}"), result)
                     st.session_state["last_analysis"] = analysis_file.name
                     st.caption(T(f"Saved: {analysis_file.name} — reopen it under Saved analyses below.", f"Saved: {analysis_file.name} — အောက်က Saved analyses မှာ ပြန်ဖွင့်လို့ရတယ်။"))
-                else:
-                    st.error(f"Failed: {model}")
+                elif _batch_results:
+                    _combine_input = "".join(
+                        f"\n\n=== Batch analysis: {_b['label']} ({', '.join(_b['files'])}) ===\n{_r}"
+                        for _b, _r in _batch_results)
+                    if use_plan and st.session_state.get("current_plan"):
+                        _cprompt = (PLAN_APPLY_TEMPLATE.format(plan=st.session_state["current_plan"])
+                                    + "\n" + NO_PEOPLE_COUNTS_RULE
+                                    + "\nCombine these per-group analyses into one, following the plan sections exactly. "
+                                      "Use ONLY what they say; keep quotes verbatim with attribution; name disagreement between groups.\n"
+                                    + _combine_input)
+                    else:
+                        _cprompt = COMBINE_ANALYSIS_TEMPLATE + "\nBatch analyses:\n" + _combine_input
+                    with st.spinner(T("Combining group analyses...", "Group analysis တွေ ပေါင်းနေတယ်...")):
+                        result, model = ask_gemini(_cprompt)
+                    if result:
+                        result = _strip_ai_people_counts(result)
+                        result += python_people_counts_section(result, _load_speaker_map_rows())
+                        st.success(f"Done — {len(_batch_results)} group batch(es) + combine, model: {model}")
+                    else:
+                        # combine failed: keep every group analysis, clearly
+                        # labelled, instead of losing the work.
+                        result = ("## Group analyses (combine step failed — read per group)\n"
+                                  + _combine_input)
+                        result += python_people_counts_section(result, _load_speaker_map_rows())
+                        st.warning(T(f"Combine call failed ({model}); the {len(_batch_results)} group analyses were saved together instead.",
+                                     f"Combine call မအောင်မြင်ဘူး ({model}); group analysis {len(_batch_results)} ခုကို အတူတူ သိမ်းထားတယ်။"))
+                    short_ids = short_ids_for(selected_multi)
+                    analysis_file = store_write_text("analysis", next_analysis_output_name(f"multi_{'-'.join(short_ids)}"), result)
+                    st.session_state["last_analysis"] = analysis_file.name
+                    st.caption(T(f"Saved: {analysis_file.name} — reopen it under Saved analyses below.", f"Saved: {analysis_file.name} — အောက်က Saved analyses မှာ ပြန်ဖွင့်လို့ရတယ်။"))
 
         st.divider()
         st.subheader(T("Saved analyses", "သိမ်းထားတဲ့ analysis များ"))
