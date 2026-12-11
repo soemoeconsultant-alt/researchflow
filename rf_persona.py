@@ -20,6 +20,7 @@
 # Streamlit is imported only inside the render_* functions, so the pure
 # part can be tested (and read by Parts C/D) without it.
 
+import functools
 import hashlib
 import json
 import os
@@ -798,8 +799,15 @@ def piece_speakers(turns):
 _ZW_RE = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
 
 
+@functools.lru_cache(maxsize=50000)
+def _qnorm_str(s):
+    return re.sub(r"\s+", "", _ZW_RE.sub("", unicodedata.normalize("NFC", " ".join(s.split()).strip())))
+
+
 def _qnorm(v):
-    return re.sub(r"\s+", "", _ZW_RE.sub("", unicodedata.normalize("NFC", _txt(v))))
+    # scale test (50 pieces / 4,300 turns / 300 quotes): the same turn text was normalised again for
+    # every quote; the result is now remembered, so a full stamp no longer grows with quotes x turns.
+    return _qnorm_str(str(v if v is not None else ""))
 
 
 def _clip(text, n=140):
@@ -1207,6 +1215,28 @@ def _grid_h(n_rows, cap=520, extra=0):
     return min(cap, 40 + 35 * max(1, n_rows) + extra)
 
 
+def _piece_w(names, lo=120, hi=236):
+    """office36: pixel width of a Piece / file-name column — as wide as the longest name needs, within limits."""
+    try:
+        n = max([len(str(x)) for x in (names or []) if x] or [0])
+    except Exception:  # noqa: BLE001
+        n = 0
+    return int(max(lo, min(hi, 22 + round(6.4 * n))))
+
+
+_GRID_W = 930   # px a grid has inside the work frame at a ~1280px page (Boss's Chrome at 150%)
+
+
+def _rest_w(fixed, lo=160, total=None):
+    """office36: pixel width for the one long-text column of a grid = what the fixed short columns leave."""
+    return int(max(lo, (total or _GRID_W) - int(fixed)))
+
+
+def _head_w(label, lo=70, hi=190):
+    """office36: pixel width a column needs to show its heading (editable columns carry an icon)."""
+    return int(max(lo, min(hi, 44 + round(6.6 * len(str(label or ""))))))
+
+
 def _lines(text):
     return [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
 
@@ -1287,19 +1317,19 @@ def render_setup(store, L, codebook=None):
     g_ids = [g["id"] for g in cfg["groups"]]
     g_opts = list(dict.fromkeys(g_ids + [r["fgd"] for r in resp if r["fgd"]]))
     d_opts = list(dict.fromkeys(cfg["departments"] + [r["department"] for r in resp if r["department"]]))
-    cc = {"Participant ID": st.column_config.TextColumn(L("ID", "ID"), required=True, width=70,
+    cc = {"Participant ID": st.column_config.TextColumn(L("ID", "ID"), required=True, width=72,
                                                         help=L("Participant ID — a short code such as P01. Reports use this, never the name.", "Participant ID — P01 လို ကုဒ်တို။ Report တွေမှာ နာမည်မဟုတ်ဘဲ ဒါကိုပဲ သုံးတယ်။")),
-          "Name (internal)": st.column_config.TextColumn(L("Name (internal)", "နာမည် (အတွင်းသုံး)"), width=130),
-          "Position": st.column_config.TextColumn(L("Position", "ရာထူး"), width=100),
-          "Age": st.column_config.NumberColumn(L("Age", "အသက်"), min_value=0, max_value=120, step=1, width=58),
-          "Years of service": st.column_config.NumberColumn(L("Years", "လုပ်သက်"), min_value=0.0, step=0.5, width=62,
+          "Name (internal)": st.column_config.TextColumn(L("Name (internal)", "နာမည် (အတွင်းသုံး)"), width=110),
+          "Position": st.column_config.TextColumn(L("Position", "ရာထူး"), width=122),
+          "Age": st.column_config.NumberColumn(L("Age", "အသက်"), min_value=0, max_value=120, step=1, width=52),
+          "Years of service": st.column_config.NumberColumn(L("Years", "လုပ်သက်"), min_value=0.0, step=0.5, width=58,
                                                             help=L("Years of service", "လုပ်သက် (နှစ်)")),
-          "Source file": st.column_config.TextColumn(L("Source file", "မူရင်းဖိုင်"), width=105),
-          "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"), width=100)}
-    cc["Group"] = (st.column_config.SelectboxColumn(L("Group", "အဖွဲ့"), options=g_opts, width=85) if g_opts
-                   else st.column_config.TextColumn(L("Group", "အဖွဲ့"), width=85))
-    cc["Department"] = (st.column_config.SelectboxColumn(L("Department", "ဌာန"), options=d_opts, width=120) if d_opts
-                        else st.column_config.TextColumn(L("Department", "ဌာန"), width=120))
+          "Source file": st.column_config.TextColumn(L("Source file", "မူရင်းဖိုင်"), width=_rest_w(34 + 72 + 110 + 122 + 52 + 58 + 112 + 64 + 112, 105)),
+          "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"), width=112)}
+    cc["Group"] = (st.column_config.SelectboxColumn(L("Group", "အဖွဲ့"), options=g_opts, width=64) if g_opts
+                   else st.column_config.TextColumn(L("Group", "အဖွဲ့"), width=64))
+    cc["Department"] = (st.column_config.SelectboxColumn(L("Department", "ဌာန"), options=d_opts, width=104) if d_opts
+                        else st.column_config.TextColumn(L("Department", "ဌာန"), width=104))
     with st.form("rfp_resp_form", border=False, enter_to_submit=False):
         ed = st.data_editor(df, key="rfp_resp_editor", use_container_width=True, hide_index=True, num_rows="dynamic",
                             height=_grid_h(max(3, len(recs)), extra=37), column_config=cc)
@@ -1379,21 +1409,22 @@ def render_speakers(store, L, pieces, read_piece, quotes=None, save_quotes=None,
     d_opts = list(dict.fromkeys(cfg["departments"] + [m["department"] for m in sm if m["department"]]))
     id_opts = list(dict.fromkeys(ids + [x for r in recs for x in [r["Participant ID"]] if x]))
     # office13: widths chosen so every column shows at ~1280px page width (no sideways scrolling)
-    cc = {"Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=84),
-          "First words": st.column_config.TextColumn(L("First words", "ပထမဆုံး စကား"), width=180,
+    cc = {"Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=78),
+          "First words": st.column_config.TextColumn(L("First words", "ပထမဆုံး စကား"), width=_rest_w(78 + 52 + 96 + 104 + 86 + 82 + 62 + 74 + 84, 180),   # office36: what the short columns leave
+                                                    
                                                      help=L("The speaker's first words in this piece. Open 'Read one speaker's turns' below for all of them.", "ဒီအပိုင်းထဲက သူ့ပထမဆုံး စကား။ အားလုံးဖတ်ချင်ရင် အောက်က 'Speaker တစ်ယောက်ရဲ့ စကားတွေ ဖတ်မယ်' ကို ဖွင့်ပါ။")),
           "Turns": st.column_config.NumberColumn(L("Turns", "အကြိမ်"), width=52),
-          "First time": st.column_config.TextColumn(L("From", "စချိန်"), width=58, help=L("Time of this speaker's first turn in the piece", "ဒီအပိုင်းထဲ သူ စပြောတဲ့အချိန်")),
-          "Role": st.column_config.SelectboxColumn(L("Role", "အခန်းကဏ္ဍ"), options=list(ROLES), required=True, width=92),
+          "First time": st.column_config.TextColumn(L("From", "စချိန်"), width=52, help=L("Time of this speaker's first turn in the piece", "ဒီအပိုင်းထဲ သူ စပြောတဲ့အချိန်")),
+          "Role": st.column_config.SelectboxColumn(L("Role", "အခန်းကဏ္ဍ"), options=list(ROLES), required=True, width=96),
           "Department": (st.column_config.SelectboxColumn(L("Department", "ဌာန"), options=d_opts, width=112) if d_opts
                          else st.column_config.TextColumn(L("Department", "ဌာန"), width=112)),
-          "Participant ID": st.column_config.SelectboxColumn(L("ID (if sure)", "ID (သေချာမှ)"), options=id_opts, width=88,
+          "Participant ID": st.column_config.SelectboxColumn(L("ID (if sure)", "ID (သေချာမှ)"), options=id_opts, width=86,
                                                              help=L("Participant ID — pick it only when you are sure who this is and can name the evidence.", "Participant ID — ဘယ်သူလဲ သေချာပြီး သက်သေပြနိုင်မှ ရွေးပါ။")),
-          "Evidence": st.column_config.SelectboxColumn(L("Evidence", "သက်သေ"), options=list(EVIDENCE_TYPES), width=88),
-          "Confidence": st.column_config.SelectboxColumn(L("Sure?", "သေချာလား"), options=list(CONFIDENCE_VALUES), required=True, width=70,
+          "Evidence": st.column_config.SelectboxColumn(L("Evidence", "သက်သေ"), options=list(EVIDENCE_TYPES), width=82),
+          "Confidence": st.column_config.SelectboxColumn(L("Sure?", "သေချာလား"), options=list(CONFIDENCE_VALUES), required=True, width=62,
                                                          help=L("Confidence: sure / check", "သေချာမှု: sure / check")),
-          "Time of evidence": st.column_config.TextColumn(L("Ev. time", "သက်သေချိန်"), width=72, help=L("Time of the evidence in the piece (empty = first turn)", "သက်သေရှိတဲ့ အချိန် (အလွတ် = စပြောချိန်)")),
-          "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"), width=70)}
+          "Time of evidence": st.column_config.TextColumn(L("Ev. time", "သက်သေချိန်"), width=74, help=L("Time of the evidence in the piece (empty = first turn)", "သက်သေရှိတဲ့ အချိန် (အလွတ် = စပြောချိန်)")),
+          "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"), width=84)}
     with st.form("rfp_sm_form", border=False, enter_to_submit=False):
         ed = st.data_editor(df, key="rfp_sm_editor_%s" % hashlib.md5(piece.encode("utf-8")).hexdigest()[:8],
                             use_container_width=True, hide_index=True, num_rows="fixed",
@@ -1457,7 +1488,7 @@ def render_speakers(store, L, pieces, read_piece, quotes=None, save_quotes=None,
             rows = [{"Time": t["time"], "Text": t["text"]} for t in turns if t["speaker"] == who]
             st.caption(L("%d turn(s) in this piece." % len(rows), "ဒီအပိုင်းထဲ %d ကြိမ် ပြောတယ်။" % len(rows)))
             st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True, height=_grid_h(len(rows), 360),
-                         column_config={"Time": st.column_config.TextColumn(L("Time", "အချိန်"), width=70)})
+                         column_config={"Time": st.column_config.TextColumn(L("Time", "အချိန်"), width=58)})
     _page_end(st)
 
 
@@ -1529,21 +1560,22 @@ def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_
                                 # office13: only the columns needed for the work, in widths that fit a ~1280px page;
                                 # the full quote, codes, dimension, transcript and "piece from" are in the table below.
                                 column_order=["Check", "Quote", "Speaker", "Piece", "Time", "Department", "Participant", "EVP", "Unclear"],
-                                column_config={"Check": st.column_config.TextColumn(L("Check", "စစ်ချက်"), width=92,
+                                column_config={"Check": st.column_config.TextColumn(L("Check", "စစ်ချက်"), width=78,
                                                                                     help=L("✓ ready = has a piece and a time · ⚠ = what is still missing", "✓ ရပြီ = အပိုင်းနဲ့ အချိန် ပါပြီ · ⚠ = လိုသေးတာ")),
-                                               "Quote": st.column_config.TextColumn(L("Quote", "Quote"), width=220,
+                                               "Quote": st.column_config.TextColumn(L("Quote", "Quote"), width=_rest_w(78 + 76 + _piece_w(p_opts, hi=204) + 62 + 96 + 68 + 62 + 74, 200),   # office36: the rest
+                                                                                   
                                                                                     help=L("Start of the quote — the full text is in 'Full quotes and details' below", "Quote အစ — စာသားအပြည့်က အောက်က 'Quote အပြည့်နဲ့ အသေးစိတ်' မှာ")),
-                                               "Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=80),
-                                               "Piece": st.column_config.SelectboxColumn(L("Piece", "အပိုင်း"), options=p_opts, width=210,
+                                               "Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=76),
+                                               "Piece": st.column_config.SelectboxColumn(L("Piece", "အပိုင်း"), options=p_opts, width=_piece_w(p_opts, hi=204),
                                                                                          help=L("The transcript piece this quote is in", "ဒီ quote ပါတဲ့ transcript အပိုင်း")),
-                                               "Time": st.column_config.TextColumn(L("Time", "အချိန်"), width=74,
+                                               "Time": st.column_config.TextColumn(L("Time", "အချိန်"), width=62,
                                                                                    help=L("As written in the transcript, e.g. 00:10", "Transcript ထဲက အတိုင်း၊ ဥပမာ 00:10")),
-                                               "Department": st.column_config.TextColumn(L("Dept.", "ဌာန"), width=98,
+                                               "Department": st.column_config.TextColumn(L("Dept.", "ဌာန"), width=96,
                                                                                          help=L("Department — from the Speakers tab", "ဌာန — Speakers tab ကလာတယ်")),
-                                               "Participant": st.column_config.TextColumn(L("Person", "လူ"), width=72,
+                                               "Participant": st.column_config.TextColumn(L("Person", "လူ"), width=68,
                                                                                           help=L("Participant ID — from the Speakers tab", "Participant ID — Speakers tab ကလာတယ်")),
-                                               "EVP": st.column_config.SelectboxColumn(L("EVP", "EVP"), options=list(EVP_VALUES), width=66),
-                                               "Unclear": st.column_config.CheckboxColumn(L("Unclear", "မရှင်း"), width=86,
+                                               "EVP": st.column_config.SelectboxColumn(L("EVP", "EVP"), options=list(EVP_VALUES), width=62),
+                                               "Unclear": st.column_config.CheckboxColumn(L("Unclear", "မရှင်း"), width=74,
                                                                                           help=L("Tick when the words are [unclear] in the recording", "အသံမရှင်းရင် အမှန်ခြစ်ပါ"))})
             n_nopiece = sum(1 for q in view if not q["chunk_resolved"])
             n_notime = sum(1 for q in view if q["chunk_resolved"] and not (q.get("timestamp") or q.get("time_found")))
@@ -1620,15 +1652,19 @@ def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_
     for c in [i["id"] for i in cfg["rating_items"]] + ["Piece", "Time", "Note"]:
         df[c] = df[c].astype("object")
     # office13: fixed widths so all columns show at ~1280px page width; long rating headings keep their full text in the "?" help
-    _rw = max(70, min(150, (850 - 72 - 104 - 66 - 130 - 66 - 84) // max(1, len(cfg["rating_items"]))))
-    cc = {i["id"]: st.column_config.SelectboxColumn(labels[i["id"]], options=opts, width=_rw, help=labels[i["id"]]) for i in cfg["rating_items"]}
-    cc["Participant ID"] = st.column_config.TextColumn(L("Person", "လူ"), width=72, help=L("Participant ID", "Participant ID"))
-    cc["Department"] = st.column_config.TextColumn(L("Dept.", "ဌာန"), width=104, help=L("Department", "ဌာန"))
-    cc["Piece"] = (st.column_config.SelectboxColumn(L("Piece", "အပိုင်း"), options=list(dict.fromkeys(pieces + [x["Piece"] for x in recs if x["Piece"]])), width=130)
-                   if pieces else st.column_config.TextColumn(L("Piece", "အပိုင်း"), width=130))
-    cc["Time"] = st.column_config.TextColumn(L("Time", "အချိန်"), width=66)
-    cc["Note"] = st.column_config.TextColumn(L("Note", "မှတ်စု"), width=84)
-    cc["Mapped"] = st.column_config.CheckboxColumn(L("Mapped", "တွဲပြီး"), width=66, help=L("Ticked when this person is mapped to a speaker with confidence 'sure'", "ဒီလူကို speaker တစ်ယောက်နဲ့ 'sure' နဲ့ တွဲထားရင် အမှန်ခြစ်"))
+    # office36: each rating column is as wide as its own heading needs (within limits), Piece takes the rest
+    _rb = max(84, min(190, (_GRID_W - 66 - 92 - 62 - 130 - 56 - 70) // max(1, len(cfg["rating_items"]))))
+    _short = {k: (re.sub(r"\s*[(（][^()（）]*[)）]\s*$", "", v) or v) for k, v in labels.items()}   # the scale is in the caption below; full heading in the "?" help
+    _rws = {i["id"]: _head_w(_short[i["id"]], 84, _rb) for i in cfg["rating_items"]}
+    cc = {i["id"]: st.column_config.SelectboxColumn(_short[i["id"]], options=opts, width=_rws[i["id"]], help=labels[i["id"]]) for i in cfg["rating_items"]}
+    _pw = _rest_w(66 + 92 + 62 + 56 + 70 + sum(_rws.values()), 130)
+    cc["Participant ID"] = st.column_config.TextColumn(L("Person", "လူ"), width=66, help=L("Participant ID", "Participant ID"))
+    cc["Department"] = st.column_config.TextColumn(L("Dept.", "ဌာန"), width=92, help=L("Department", "ဌာန"))
+    cc["Piece"] = (st.column_config.SelectboxColumn(L("Piece", "အပိုင်း"), options=list(dict.fromkeys(pieces + [x["Piece"] for x in recs if x["Piece"]])), width=_pw)
+                   if pieces else st.column_config.TextColumn(L("Piece", "အပိုင်း"), width=_pw))
+    cc["Time"] = st.column_config.TextColumn(L("Time", "အချိန်"), width=56)
+    cc["Note"] = st.column_config.TextColumn(L("Note", "မှတ်စု"), width=70)
+    cc["Mapped"] = st.column_config.CheckboxColumn(L("Mapped", "တွဲပြီး"), width=62, help=L("Ticked when this person is mapped to a speaker with confidence 'sure'", "ဒီလူကို speaker တစ်ယောက်နဲ့ 'sure' နဲ့ တွဲထားရင် အမှန်ခြစ်"))
     with st.form("rfp_rat_form", border=False, enter_to_submit=False):
         red = st.data_editor(df, key="rfp_rat_editor", use_container_width=True, hide_index=True, num_rows="fixed",
                              disabled=["Participant ID", "Department", "Mapped"], height=_grid_h(len(recs), 480), column_config=cc)
@@ -1729,12 +1765,12 @@ def render_matrix(store, L, quotes, codebook=None, rfc=None, pieces=None, read_p
         with st.form("rfp_rev_form", border=False, enter_to_submit=False):
             red = st.data_editor(rdf, key="rfp_rev_editor", use_container_width=True, hide_index=True, num_rows="fixed",
                                  disabled=["Piece", "Time", "Speaker", "What to check"], height=_grid_h(len(review), 360),
-                                 column_config={"Piece": st.column_config.TextColumn(L("Piece", "အပိုင်း"), width=140),
-                                                "Time": st.column_config.TextColumn(L("Time", "အချိန်"), width=66),
-                                                "Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=84),
-                                                "What to check": st.column_config.TextColumn(L("What to check", "စစ်ရမယ့်အချက်"), width=350),
-                                                "Status": st.column_config.SelectboxColumn(L("Status", "အခြေအနေ"), options=["open", "done"], required=True, width=80),
-                                                "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"), width=130)})
+                                 column_config={"Piece": st.column_config.TextColumn(L("Piece", "အပိုင်း"), width=_piece_w([it["chunk_file"] for it in review], hi=226)),
+                                                "Time": st.column_config.TextColumn(L("Time", "အချိန်"), width=56),
+                                                "Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=78),
+                                                "What to check": st.column_config.TextColumn(L("What to check", "စစ်ရမယ့်အချက်"), width=_rest_w(_piece_w([it["chunk_file"] for it in review], hi=226) + 56 + 78 + 76 + 120, 240)),   # office36: the rest
+                                                "Status": st.column_config.SelectboxColumn(L("Status", "အခြေအနေ"), options=["open", "done"], required=True, width=76),
+                                                "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"), width=120)})
             go_rev_save = st.form_submit_button(L("Save review list", "ပြန်စစ်ရန်စာရင်း သိမ်းမယ်"), disabled=bad_rev)
         if go_rev_save:
             new = [dict(it, status=_cell(e.get("Status")) or it["status"], note=_cell(e.get("Note")))

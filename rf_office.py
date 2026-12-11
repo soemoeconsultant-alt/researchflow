@@ -4637,3 +4637,248 @@ _shell_css_pre31b = shell_css
 def shell_css(mode: str | None = None) -> str:
     """office31: plus the grid-table rules (R). Pure."""
     return _shell_css_pre31b(mode) + _SHELL31B_CSS
+
+
+# ───────────────────────── office36 · column widths ─────────────────────────
+# Boss, 2026-12-12: "some table columns are narrower or wider than they need to be". From this file only:
+# W1 · read-only grid tables (R): every column is sized from what it holds — numbers, times, dates, statuses and
+#      other short fields are as narrow as their text and never wrap; file names break only after _ - . ( ) so a
+#      name is never cut mid-word; the long-text column(s) take the rest of the width and wrap.
+# W2 · 3.3 Quotes editor (app.py's grid, key rfo_coded_quotes_editor): pixel widths per column so the work
+#      columns (Quote · Speaker · Code 1–3 · Rating · Note) fit a ~1280px page; the two locked reference columns
+#      (Finding, Transcript) follow to the right. Only width / order of DISPLAY change — data, editing and saving
+#      are app.py's and untouched.
+# W3 · "Read the quotes in full": # and Speaker narrow, Transcript one readable column, Quote takes the rest;
+#      Finding added so the full line can be read in one place.
+# W4 · dark mode: bottom sheet-tab labels readable; W5 · page body keeps clear of the fixed bottom bars.
+_FIT36_LONG = 26          # a text column whose longest cell is above this many characters may wrap
+_FIT36_FILE_RE = re.compile(r"^[\w\-.()\[\]+ ]{6,}\.[A-Za-z0-9]{2,5}$")
+
+
+def _wbr36(s: str) -> str:
+    """Escaped text with a break opportunity after _ - . ( ) — for file names. Pure."""
+    return re.sub(r"([_\-.()])(?=[^\s<])", r"\1<wbr>", _esc(s))
+
+
+def fit_classes(headers, rows) -> list:
+    """Column classes for a read-only table: 'num' | 'short' | 'file' | 'long' — one long/file column at least takes
+    the rest of the width ('rest'). headers: list of str; rows: list of lists of display strings. Pure."""
+    out = []
+    try:
+        n = len(headers)
+        mx = [max([len(str(headers[i]))] + [len(str(r[i])) for r in rows]) for i in range(n)]
+        for i in range(n):
+            cells = [str(r[i]) for r in rows if str(r[i]).strip()]
+            if cells and all(_FIT36_FILE_RE.match(c) for c in cells):
+                out.append("file")
+            elif cells and all(re.fullmatch(r"[-+−–]?[\d,.\s]+%?|[-–—]", c) for c in cells):
+                out.append("num")
+            elif max([len(c) for c in cells] or [0]) <= _FIT36_LONG:
+                out.append("short")
+            else:
+                out.append("long")
+        if n and not any(c == "long" for c in out):
+            cand = [i for i in range(n) if out[i] == "file"] or [i for i in range(n) if out[i] == "short"] or list(range(n))
+            k = max(cand, key=lambda i: mx[i])
+            out[k] = out[k] + " rest"
+    except Exception:  # noqa: BLE001
+        return ["long"] * len(headers)
+    return out
+
+
+def grid_table_html(data, hide_index: bool = True):  # noqa: F811 — office36 version (W1)
+    """HTML of a small read-only table in the Office grid look, columns fitted to their content, or None when it
+    should stay a Streamlit grid. Pure."""
+    try:
+        import pandas as pd
+        if isinstance(data, list) and data and all(isinstance(r, dict) for r in data):
+            data = pd.DataFrame(data)
+        if not isinstance(data, pd.DataFrame):
+            return None
+        if getattr(data.columns, "nlevels", 1) != 1 or getattr(data.index, "nlevels", 1) != 1:
+            return None
+        n, m = data.shape
+        if n == 0 or m == 0 or n > RFO_GRID_TABLE_ROWS or m + (0 if hide_index else 1) > RFO_GRID_TABLE_COLS:
+            return None
+        isnum = [bool(pd.api.types.is_numeric_dtype(data[c]) and not pd.api.types.is_bool_dtype(data[c])) for c in data.columns]
+        heads = [str(c) for c in data.columns]
+        rows = [[_cell31(v) for v in row] for row in data.itertuples(index=False, name=None)]
+        cls = fit_classes(heads, rows)
+        cls = [("num" + (" rest" if "rest" in c else "")) if z else c for c, z in zip(cls, isnum)]
+        if not any(("long" in c) or ("rest" in c) for c in cls):
+            cls[0] = cls[0] + " rest"
+        head = ("" if hide_index else '<th class="short">%s</th>' % _esc(_cell31(data.index.name))) + "".join(
+            '<th class="%s">%s</th>' % (c, _esc(h)) for h, c in zip(heads, cls))
+        body = []
+        for ix, row in zip(data.index, rows):
+            tds = ("" if hide_index else '<td class="rfo-g31-ix">%s</td>' % _esc(_cell31(ix))) + "".join(
+                '<td class="%s">%s</td>' % (c, _wbr36(v) if c.startswith("file") else _esc(v)) for v, c in zip(row, cls))
+            body.append("<tr>" + tds + "</tr>")
+        return ('<div class="rfo-grid-wrap rfo-g31 rfo-fit36"><table class="rf-table"><thead><tr>' + head + "</tr></thead><tbody>"
+                + "".join(body) + "</tbody></table></div>")
+    except Exception:  # noqa: BLE001 — any doubt: leave it to Streamlit's grid
+        return None
+
+
+# W2 — display widths (px) of the 3.3 Quotes editor at a ~936px work area; reference columns go last.
+QUOTES_GRID_ORDER = ("Quote", "Speaker", "Code 1", "Code 2", "Code 3", "Rating", "Note", "Finding", "Transcript")
+QUOTES_GRID_WIDTHS = {"Quote": 300, "Speaker": 78, "Code 1": 132, "Code 2": 118, "Code 3": 118, "Rating": 96,
+                      "Note": 90, "Finding": 220, "Transcript": 230}
+
+
+def quotes_grid_layout(columns, column_config=None):
+    """(column_order, column_config) for the Quotes editor: the caller's config objects with a pixel width added,
+    unknown columns left as they are and kept in place after the known ones. Pure apart from st.column_config."""
+    cols = [str(c) for c in columns]
+    order = [c for c in QUOTES_GRID_ORDER if c in cols] + [c for c in cols if c not in QUOTES_GRID_ORDER]
+    cfg = dict(column_config or {})
+    for c, w in QUOTES_GRID_WIDTHS.items():
+        if c not in cols:
+            continue
+        cur = cfg.get(c)
+        if isinstance(cur, dict):
+            cur = dict(cur)
+            cur["width"] = int(w)
+            cfg[c] = cur
+        elif cur is None or isinstance(cur, str):
+            cfg[c] = st.column_config.Column(cur if isinstance(cur, str) else None, width=int(w))
+    return order, cfg
+
+
+def full_quote_rows(df) -> list:  # noqa: F811 — office36: plus the finding (W3)
+    """[(row number, quote, speaker, transcript, finding)] for the list under the Quotes grid. Pure; never raises."""
+    out = []
+    try:
+        col = next((c for c in _WRAP_TEXT_COLS if c in df.columns), None)
+        if col is None:
+            return out
+        for i, (_ix, r) in enumerate(df.iterrows(), 1):
+            q = r.get(col)
+            if isinstance(q, str) and q.strip():
+                out.append((i, q.strip(), str(r.get("Speaker", "") or ""), str(r.get("Transcript", "") or ""),
+                            str(r.get("Finding", "") or "")))
+    except Exception:  # noqa: BLE001 — the list is a reading aid only
+        return []
+    return out
+
+
+def _full_quotes_html(rows) -> str:  # noqa: F811 — office36 (W3)
+    has_f = any(len(r) > 4 and r[4] for r in rows)
+    body = "".join('<tr><td class="rfo-q31-n">%d</td><td class="rfo-q31-q">%s</td><td class="short">%s</td><td class="file">%s</td>%s</tr>'
+                   % (r[0], _esc(r[1]), _esc(r[2]), _wbr36(r[3]), ('<td class="fnd">%s</td>' % _esc(r[4])) if has_f else "")
+                   for r in rows)
+    return ('<div class="rfo-grid-wrap rfo-q31 rfo-fit36"><table class="rf-table"><thead><tr><th class="short">#</th><th>%s</th>'
+            '<th class="short">%s</th><th>%s</th>%s</tr></thead><tbody>%s</tbody></table></div>'
+            % (_esc(L("Quote (full text)", "Quote (စာအပြည့်အစုံ)")), _esc(L("Speaker", "Speaker")),
+               _esc(L("Transcript", "Transcript")), ("<th>%s</th>" % _esc(L("Finding", "တွေ့ရှိချက်"))) if has_f else "", body))
+
+
+# W6 — app.py editors that come with no widths at all (every column the same width, whatever it holds): display
+#      widths by editor key (exact key, or a key prefix ending in "*"). Width only — no order, no data, no options.
+EDITOR_WIDTHS = {
+    "design_personas": {"Name": 200, "Description": 400, "Value framing": 296},
+    "design_quotas": {"Segment": 300, "Share": 110, "Notes": 486},
+    "quote_items_editor": {"Cost item": 640, "Amount (manual)": 256},
+    "q_editor_v*": {"Code": 70, "Section": 110, "Question (EN)": 230, "Question (MM)": 230, "Type": 112,
+                    "Options (EN)": 160, "Options (MM)": 160, "Outcome": 100, "Required": 78, "Relevant": 110},
+}
+
+
+def editor_widths(key, columns, column_config=None):
+    """column_config with pixel widths for a known app.py editor, or None when the key is not listed. A column the
+    caller already gave a width keeps it. Pure apart from st.column_config."""
+    try:
+        k = str(key or "")
+        w = EDITOR_WIDTHS.get(k) or next((v for p, v in EDITOR_WIDTHS.items() if p.endswith("*") and k.startswith(p[:-1])), None)
+        if not w:
+            return None
+        cols = [str(c) for c in columns]
+        cfg = dict(column_config or {})
+        for c, px in w.items():
+            if c not in cols:
+                continue
+            cur = cfg.get(c)
+            if isinstance(cur, dict):
+                if cur.get("width") in (None, ""):
+                    cur = dict(cur)
+                    cur["width"] = int(px)
+                    cfg[c] = cur
+            elif cur is None or isinstance(cur, str):
+                cfg[c] = st.column_config.Column(cur if isinstance(cur, str) else None, width=int(px))
+        return cfg
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _data_editor36(data=None, *args, **kwargs):
+    """office36: the Quotes editor gets fitted column widths (W2), then goes through the office31 wrapper."""
+    try:
+        if data is not None and hasattr(data, "columns") and kwargs.get("key") not in _WRAP_GRID_KEYS + _WRAP_ROWS_ONLY_KEYS:
+            cfg = editor_widths(kwargs.get("key"), list(data.columns), kwargs.get("column_config"))
+            if cfg:
+                kw = dict(kwargs)
+                kw["column_config"] = cfg
+                try:
+                    return _data_editor31(data, *args, **kw)
+                except Exception:  # noqa: BLE001 — never lose a grid over a width
+                    return _data_editor31(data, *args, **kwargs)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if kwargs.get("key") in _WRAP_GRID_KEYS and data is not None and hasattr(data, "columns") and "column_order" not in kwargs:
+            order, cfg = quotes_grid_layout(list(data.columns), kwargs.get("column_config"))
+            kw = dict(kwargs)
+            kw["column_order"] = order
+            kw["column_config"] = cfg
+            try:
+                return _data_editor31(data, *args, **kw)
+            except Exception:  # noqa: BLE001 — never lose the grid over a width
+                return _data_editor31(data, *args, **kwargs)
+    except Exception:  # noqa: BLE001
+        pass
+    return _data_editor31(data, *args, **kwargs)
+
+
+def install_fit_grid() -> bool:
+    try:
+        if not callable(getattr(st, "_rfo31_data_editor_orig", None)):
+            st._rfo31_data_editor_orig = st.data_editor
+        st.data_editor = _data_editor36
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+install_fit_grid()
+
+_SHELL36_CSS = """
+/* W1/W3 — fitted read-only tables */
+¶ .rfo-fit36 table{table-layout:auto!important;width:100%!important}
+¶ .rfo-fit36 th{white-space:nowrap!important}
+¶ .rfo-fit36 th.num,¶ .rfo-fit36 td.num{width:1%!important;white-space:nowrap!important;text-align:right!important;font-variant-numeric:tabular-nums;padding-left:.9rem!important}
+¶ .rfo-fit36 th.short,¶ .rfo-fit36 td.short{width:1%!important;white-space:nowrap!important;overflow-wrap:normal!important}
+¶ .rfo-fit36 th.file,¶ .rfo-fit36 td.file{width:17rem;min-width:11rem;white-space:normal!important;overflow-wrap:break-word!important;word-break:normal!important}
+¶ .rfo-fit36 td.long{min-width:14rem}
+¶ .rfo-fit36 th.rest,¶ .rfo-fit36 td.rest{width:auto!important;text-align:left!important}
+¶ .rfo-fit36 th.num.rest,¶ .rfo-fit36 td.num.rest{text-align:left!important;padding-left:.75rem!important}
+¶ .rfo-q31.rfo-fit36 td.rfo-q31-n{width:1%!important;white-space:nowrap!important;text-align:right}
+¶ .rfo-q31.rfo-fit36 td.rfo-q31-q{width:auto!important;min-width:20rem}
+¶ .rfo-q31.rfo-fit36 td.file{width:13.5rem;font-size:.82rem}
+¶ .rfo-q31.rfo-fit36 td.fnd{width:12rem;font-size:.84rem;color:var(--rfo-muted)}
+/* other HTML tables drawn by this file: no mid-word breaks in the narrow columns */
+¶ table.rfo-grid td.rn,¶ table.rfo-grid th:first-child{white-space:nowrap}
+.st-key-rfo_dash table.rfo-grid td:nth-child(n+3),.st-key-rfo_dash table.rfo-grid th:nth-child(n+3){white-space:nowrap!important;width:1%}
+.st-key-rfo_dash table.rfo-grid td:nth-child(2){overflow-wrap:anywhere;word-break:normal}
+/* W5 — the last line of a page never sits under the fixed sheet-tab + status bars */
+.stApp [data-testid="stMain"] [data-testid="stMainBlockContainer"]:has(.st-key-rfo_sheets button),.stApp [data-testid="stMain"] .block-container:has(.st-key-rfo_sheets button){padding-bottom:6.5rem!important}
+[data-testid="stMain"]{scroll-padding-bottom:7rem!important}
+""".replace("¶", _M)
+_SHELL36_DARK = ('.st-key-rfo_sheets button p{color:#c4d3cb!important}'
+                 '.st-key-rfo_sheets button:hover p{color:#ffffff!important}'
+                 '.st-key-rfo_sheets [class*="st-key-rfo_sheeton_"] button p{color:#8fe3b5!important}')
+_shell_css_pre36 = shell_css
+
+
+def shell_css(mode: str | None = None) -> str:
+    """office36: plus the column-fit rules (W1, W3), the dark sheet-tab labels (W4) and the bottom room (W5). Pure."""
+    return _shell_css_pre36(mode) + _SHELL36_CSS + (_SHELL36_DARK if str(mode or "").lower() == "dark" else "")
