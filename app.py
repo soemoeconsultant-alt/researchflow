@@ -107,7 +107,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office33"
+APP_VERSION = "4.18-office34"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -10460,10 +10460,57 @@ def _persona_report_data(brief=None):
         _card_a, _card_b = rfc.resolve_evp_cards(_config, _cb)
         _evp_reason = "rf_audit resolver (rf_persona_report unavailable)"
     _config["evp_card_a"], _config["evp_card_b"] = _card_a, _card_b
+    # office34: real-work shape inputs, only when available in the
+    # project (brief / design / notes files). Missing pieces stay
+    # missing — the builder skips and reports those sections.
+    _brief = brief or {}
+    try:
+        _design = load_design() or {}
+    except Exception:
+        _design = {}
+    _dg_text = str(_design.get("dg_text") or _brief.get("discussion_guide") or "")
+    if not _dg_text:
+        try:
+            _dg_text = (NOTES_DIR / "discussion_guide.txt").read_text(encoding="utf-8")
+        except Exception:
+            _dg_text = ""
+    _review = []
+    try:
+        _raw_review = json.loads((NOTES_DIR / "review_list.json").read_text(encoding="utf-8"))
+        _review = _raw_review if isinstance(_raw_review, list) else list(_raw_review.get("items") or [])
+    except Exception:
+        _review = []
+    _sources = {}
+    for _label, _fname in (("brief", "brief.json"), ("proposal", "proposal.docx"),
+                           ("guide", "discussion_guide.txt"),
+                           ("transcripts", "transcript_sources.json"),
+                           ("participant list", "speaker_map.json")):
+        if (NOTES_DIR / _fname).exists():
+            _sources[_label] = "notes/" + _fname
+    _groups = []
+    for _plan in _design.get("fieldwork_plan") or []:
+        if isinstance(_plan, dict):
+            _groups.append({"group": str(_plan.get("group") or _plan.get("session") or ""),
+                            "role": "", "work_stream": str(_plan.get("method") or ""),
+                            "date": str(_plan.get("date") or ""),
+                            "planned_n": _plan.get("seats") or "",
+                            "departments": ""})
+    _project_config = dict(_config)
+    _project_config.update({
+        "background": str(_brief.get("background") or _brief.get("client_need") or ""),
+        "method": str(_brief.get("methodology") or ""),
+        "objectives": _brief.get("objectives", ""),
+        "dg_text": _dg_text, "sources": _sources, "groups": _groups,
+        "promises": _brief.get("deliverables", ""),
+        "language": str(st.session_state.get("lang") or "EN").lower()})
     return {"personas": _res["personas"], "quotes": _quotes, "codebook": _cb,
             "respondents": _respondents, "audit_result": _audit,
             "objectives": (brief or {}).get("objectives", ""),
-            "config": _config, "evp_reason": _evp_reason}
+            "config": _config, "evp_reason": _evp_reason,
+            "project_config": _project_config,
+            "speaker_map": _bundle.get("speaker_map") or _load_speaker_map_rows(),
+            "participants": _respondents, "review_list": _review,
+            "brief": _brief}
 
 
 def _codebook_default():
@@ -15661,6 +15708,11 @@ elif page == "Reports":
                                         _pr_design_pptx, respondents=_pd["respondents"],
                                         audit_result=_pd["audit_result"],
                                         objectives=_pd["objectives"], config=_pd["config"],
+                                        project_config=_pd.get("project_config"),
+                                        speaker_map=_pd.get("speaker_map"),
+                                        participants=_pd.get("participants"),
+                                        review_list=_pd.get("review_list"),
+                                        brief=_pd.get("brief"),
                                         title=f"{title_text} — Employee Personas",
                                         project=_proj, subtitle=str(_pbrief.get("client_name", "")))
                                 store_upload_existing("reports", _pr_design_pptx.name)
@@ -15669,6 +15721,8 @@ elif page == "Reports":
                                            f"{_prep.get('personas_shown')} personas, base {_prep.get('mapped')} of {_prep.get('total')})")
                                 for _sk in _prep.get("skipped_personas", []):
                                     st.caption(T(f"Skipped: {_sk}", f"ကျော်ခဲ့တာ: {_sk}"))
+                                for _sk in _prep.get("skipped_sections", [])[:8]:
+                                    st.caption(T(f"Skipped section: {_sk}", f"ကျော်ခဲ့တဲ့ section: {_sk}"))
                                 st.caption(T(f"EVP source: {_pd['evp_reason']}", f"EVP အရင်းအမြစ်: {_pd['evp_reason']}"))
                             except Exception as _pd_e:
                                 st.warning(T(f"Design persona deck not built: {_pd_e} — old exporter below still works.",
