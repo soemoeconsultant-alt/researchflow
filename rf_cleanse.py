@@ -41,6 +41,38 @@ _TURN_RE = re.compile(
 )
 _TIME_ONLY_RE = re.compile(r"^\s*\[(\d{1,3}):(\d{2})(?::(\d{2}))?\]\s*(.*)$")
 
+# DOCX-table transcripts flattened to text: cells joined by tab / pipe /
+# spaces, e.g. "00:12\tSpeaker 1\t\t<body>", "00:12 | Speaker 1 | | <body>",
+# "00:12 Speaker 1 <body>". Optional empty/name cell before the body.
+_TABLE_TURN_RE = re.compile(
+    r"^\s*\[?(\d{1,3}):(\d{2})(?::(\d{2}))?\]?"
+    r"(?:\s*[|\t]\s*|\s+)"
+    r"(Speaker\s*\d+|Moderator|Respondent|Interviewer|ဖြေသူ|မေးသူ)"
+    r"(?:\s*[|\t]\s*(?:[^\t|]{0,40}?)\s*[|\t]\s*|\s*[|\t]\s*|\s+)"
+    r"(.+)$",
+    re.IGNORECASE,
+)
+
+# Header / format lines (table headings etc.) are not speech. A short line
+# made only of format words must never be flagged as repeated speech —
+# real test 2026-12-12: one 23-char header line repeated per table caused
+# 41 of 61 flags.
+_FORMAT_WORDS = {
+    "time", "timestamp", "speaker", "speakers", "name", "text",
+    "transcript", "transcription", "content", "turn", "no", "number",
+    "role", "department", "group", "piece", "file", "note", "notes",
+    "အချိန်", "ပြောသူ", "အမည်", "စာသား",
+}
+
+
+def _is_format_line(body):
+    """True for short header/format lines, e.g. 'Time Speaker Name Text'."""
+    norm = _norm(body)
+    if not norm or len(norm) >= 40:
+        return False
+    words = norm.split()
+    return bool(words) and all(w in _FORMAT_WORDS for w in words)
+
 _MODERATOR_LABELS = {"moderator", "interviewer", "မေးသူ"}
 
 # Scripts that should never appear in a Myanmar/English transcript.
@@ -100,6 +132,16 @@ def parse_lines(text):
                 "body": (m.group(5) or "").strip(),
             })
             continue
+        mt = _TABLE_TURN_RE.match(raw)
+        if mt and not _is_format_line(raw):
+            t = _ts_to_seconds(mt.group(1), mt.group(2), mt.group(3))
+            out.append({
+                "no": i, "raw": raw, "time_s": t,
+                "time_str": _fmt_time(t),
+                "speaker": re.sub(r"\s+", " ", mt.group(4)).strip(),
+                "body": (mt.group(5) or "").strip(),
+            })
+            continue
         m2 = _TIME_ONLY_RE.match(raw)
         if m2:
             t = _ts_to_seconds(m2.group(1), m2.group(2), m2.group(3))
@@ -110,6 +152,42 @@ def parse_lines(text):
         out.append({"no": i, "raw": raw, "time_s": None, "time_str": "",
                     "speaker": "", "body": raw.strip()})
     return out
+
+
+def rows_to_text(rows):
+    """DOCX-table transcript rows -> canonical '[MM:SS] Speaker N: body'.
+
+    rows: iterable of cell-text sequences (e.g. python-docx table rows).
+    Header rows (Time/Speaker/…/Text) and empty rows are skipped, so the
+    header never enters the transcript as a repeated 'sentence'. A row
+    with no recognisable time/speaker keeps its longest cell as body.
+    """
+    out = []
+    for row in rows or []:
+        cells = [str(c or "").strip() for c in row]
+        if not any(cells) or _is_format_line(" ".join(cells)):
+            continue
+        time_s, speaker, body = None, "", ""
+        rest = []
+        for cell in cells:
+            m = re.fullmatch(r"\[?(\d{1,3}):(\d{2})(?::(\d{2}))?\]?", cell)
+            if m and time_s is None:
+                time_s = _ts_to_seconds(m.group(1), m.group(2), m.group(3))
+            elif re.fullmatch(
+                    r"(Speaker\s*\d+|Moderator|Respondent|Interviewer|"
+                    r"ဖြေသူ|မေးသူ)", cell, re.IGNORECASE) and not speaker:
+                speaker = re.sub(r"\s+", " ", cell)
+            elif cell:
+                rest.append(cell)
+        if rest:
+            body = max(rest, key=len)
+        if not body:
+            continue
+        prefix = f"[{_fmt_time(time_s)}] " if time_s is not None else ""
+        if speaker:
+            prefix += f"{speaker}: "
+        out.append(prefix + body)
+    return "\n".join(out)
 
 
 def _fmt_time(t):
@@ -150,7 +228,10 @@ def _edit_distance(a, b, cap=2):
 
 
 def check_piece(text, audio_seconds=None, word_list=None, topic_words=None,
-                max_chars_per_second=25.0, long_block_lines=8):
+                max_chars_per_second=40.0, long_block_lines=8):
+    # 40 chars/s: real FGD test 2026-12-12 median 17.6, p90 23.4 chars/s
+    # (Myanmar incl. spaces, rounded turn timestamps) — 25 flagged 116
+    # genuine turns. 40 is >2x median; invented bursts run far higher.
     """Python checks on one transcript piece. No AI. Returns flag dicts:
     {line, time, speaker, category, reason, detail, text}.
     category: 'made_up' | 'wrong' | 'off_topic'.
@@ -161,7 +242,9 @@ def check_piece(text, audio_seconds=None, word_list=None, topic_words=None,
     """
     lines = parse_lines(text)
     flags = []
-    content = [ln for ln in lines if ln["body"]]
+    # header/format lines are not speech — never checked, never flagged
+    content = [ln for ln in lines
+               if ln["body"] and not _is_format_line(ln["body"])]
     if not content:
         return flags
 
@@ -170,7 +253,15 @@ def check_piece(text, audio_seconds=None, word_list=None, topic_words=None,
     # same line repeated consecutively (>=2 extra copies = loop)
     run = 1
     for i in range(1, len(content)):
-        if norms[i] and norms[i] == norms[i - 1] and len(norms[i]) >= 8:
+        # Same short line from DIFFERENT speakers in a row is genuine
+        # agreement in a group discussion, not a loop. Flag consecutive
+        # repeats only from the same speaker, or long lines (>=40 chars)
+        # whoever they are attributed to.
+        same_speaker = (content[i]["speaker"]
+                        and content[i]["speaker"] == content[i - 1]["speaker"])
+        if (norms[i] and norms[i] == norms[i - 1] and len(norms[i]) >= 8
+                and (same_speaker or len(norms[i]) >= 40
+                     or not content[i]["speaker"])):
             run += 1
             if run >= 3:
                 _flag(flags, content[i], "made_up", "repeated_loop",
@@ -198,11 +289,15 @@ def check_piece(text, audio_seconds=None, word_list=None, topic_words=None,
                 _flag(flags, ln, "made_up", "phrase_loop",
                       f"phrase repeated {n} times: {top[:60]}")
                 break
-    # same sentence returning many times across the piece (non-consecutive)
-    sent_counts = Counter(n for n in norms if len(n) >= 20)
+    # Same sentence returning many times across the piece (non-consecutive).
+    # Only longer content lines (>=40 chars): short repeated lines are
+    # usually agreement, moderator prompts, or format/header text — the
+    # 2026-12-12 real test false positives were exactly that. Consecutive
+    # loops above still catch short-line repetition abuse.
+    sent_counts = Counter(n for n in norms if len(n) >= 40)
     seen_count = Counter()
     for ln, nrm in zip(content, norms):
-        if len(nrm) >= 20 and sent_counts[nrm] >= 4:
+        if len(nrm) >= 40 and sent_counts[nrm] >= 4:
             seen_count[nrm] += 1
             if seen_count[nrm] >= 3:  # first two may be genuine agreement
                 _flag(flags, ln, "made_up", "repeated_sentence",
@@ -244,7 +339,10 @@ def check_piece(text, audio_seconds=None, word_list=None, topic_words=None,
     if blocks:
         spk, blk = blocks[-1]
         total_chars = sum(len(x["body"]) for x in blk)
-        if len(blk) >= long_block_lines or total_chars >= 1800:
+        # Pieces are cut mid-discussion, so the final speaker simply
+        # continuing is normal. Flag only a genuinely long invented-
+        # looking ending: many lines AND a lot of text.
+        if len(blk) >= long_block_lines and total_chars >= 1500:
             _flag(flags, blk[0], "made_up", "long_end_block",
                   f"final block: {len(blk)} lines / {total_chars} chars from "
                   f"{spk} with no speaker change — check for invented ending")
@@ -318,14 +416,24 @@ def check_piece(text, audio_seconds=None, word_list=None, topic_words=None,
                         break
 
     # ---------- A2 wrong: speaker label appearing once ----------
+    # Per piece, a quiet participant speaking once is normal (real test:
+    # 49 such flags, all noise). Flag only a one-off label that is also
+    # out of range — e.g. Speaker 9 in a piece with Speakers 1-3 — which
+    # looks like a mislabelled/invented speaker.
     spk_counts = Counter(ln["speaker"] for ln in content if ln["speaker"])
     if len(spk_counts) >= 3:
+        nums = [int(m.group(1)) for s in spk_counts
+                for m in [re.fullmatch(r"Speaker\s*(\d+)", s, re.I)] if m]
         for ln in content:
             spk = ln["speaker"]
-            if (spk and spk_counts[spk] == 1
+            m = re.fullmatch(r"Speaker\s*(\d+)", spk or "", re.I)
+            others = [n for n in nums if m and n != int(m.group(1))]
+            if (spk and spk_counts[spk] == 1 and m and others
+                    and int(m.group(1)) > max(others) + 2
                     and spk.lower() not in _MODERATOR_LABELS):
                 _flag(flags, ln, "wrong", "speaker_once",
-                      f"{spk} appears only once in this piece")
+                      f"{spk} appears only once and is outside the "
+                      f"piece's speaker range")
 
     # ---------- A3 off-topic ----------
     topics = [str(w).strip().lower() for w in (topic_words or [])
@@ -446,6 +554,10 @@ def _rebuild_line(orig, new_body):
     m2 = _TIME_ONLY_RE.match(orig["raw"])
     if m2:
         prefix = orig["raw"][:len(orig["raw"]) - len(m2.group(4) or "")]
+        return prefix + new_body
+    mt = _TABLE_TURN_RE.match(orig["raw"])
+    if mt:
+        prefix = orig["raw"][:len(orig["raw"]) - len(mt.group(5) or "")]
         return prefix + new_body
     return new_body
 
