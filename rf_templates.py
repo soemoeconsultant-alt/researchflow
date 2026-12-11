@@ -178,7 +178,7 @@ TEMPLATES = {
             "never hard-coded."
         ),
         "sections": [
-            {"title": "Cover", "guidance": "Project title, client, date. Dark-green cover, gold accent."},
+            {"title": "Cover", "guidance": "Project title, client, date. Colours and fonts from this client's project config — never another client's palette as default."},
             {"title": "Agenda", "guidance": "Sections in order, one line each."},
             {"title": "Overview & objective", "guidance": "Why this study, what decision it supports."},
             {"title": "Scope & quota", "guidance": "Groups, planned vs achieved N, departments. Base stated truthfully."},
@@ -402,6 +402,362 @@ TEMPLATES = {
             {"title": "Key quotes", "guidance": "Verbatim quotes, Participant_ID only."},
             {"title": "What is still missing", "guidance": "Limits stated explicitly."},
             {"title": "Source line", "guidance": "Where the evidence came from."},
+        ],
+    },
+
+    # --- 6b. Programme / membership evaluation report ---------------------
+    # 16-slide shape: one question = one slide, big-number heroes,
+    # Total / segment splits, VOC evidence table. Chart-led.
+    "report-programme-evaluation": {
+        "id": "report-programme-evaluation",
+        "name": "Report — Programme / membership evaluation (16 slides)",
+        "name_my": "Report — Programme Evaluation",
+        "kind": "report",
+        "description": (
+            "Short evaluation deck for a programme, membership scheme or "
+            "service: current-vs-new comparison, hero mean + Top-Box % "
+            "per tier/section, Total / segment splits with N, VOC "
+            "evidence table, staged action plan. Chart-led, big-number "
+            "hero style. Colours/fonts come from this client's project "
+            "config — never another client's palette as the default."
+        ),
+        "sections": [
+            {"title": "Cover", "guidance": "Project title, client, date. Colours/fonts from this client's project config."},
+            {"title": "Section divider", "guidance": "Actionable insights + 3 pillar labels + validation sample N."},
+            {"title": "Timeline", "guidance": "Briefing → questionnaire → fieldwork (N) → analysis → report, one line per step."},
+            {"title": "Current vs new overview", "guidance": "Comparison table (role / purpose / qualification / benefits / rewards / review rows) — table, not prose."},
+            {"title": "Executive summary", "guidance": "KEY TAKEAWAY + 2-3 hero figures with one-line explanations + the single primary friction point."},
+            {"title": "Behaviour / usage / feedback analysis", "guidance": "One question pair per slide: question code + full wording printed, Total + segment charts, % with delta vs Total, base N on every slide."},
+            {"title": "Pain points (VOC table)", "guidance": "3-column table: feedback theme & share / verbatim quote / action it implies. Never a claim without its base."},
+            {"title": "Evaluation per tier / section", "guidance": "Hero mean X.XX/5.0 + Top-Box %, segment Prefer-by %, feature ratings table, one-line verdict per feature."},
+            {"title": "Sentiment & feedback", "guidance": "Same question Total + segment bars grouped into themes, then the VOC table ranked by share."},
+            {"title": "Recommendations / action plan", "guidance": "Gap column (friction → fix); proceed / refine / optimise, each tied to a rating figure."},
+            {"title": "Closing divider", "guidance": "One-line closing claim + author, role, contact."},
+        ],
+    },
+
+    # --- 6c. Qual shopper full report -------------------------------------
+    # Shop-along / home-visit shape: persona-led, diary + observation
+    # evidence, counts and quotes — never percentages. Picture-led.
+    "report-qual-shopper-full": {
+        "id": "report-qual-shopper-full",
+        "name": "Report — Qual shopper full (shop-along, up to 92 slides)",
+        "name_my": "Report — Qual Shopper Full",
+        "kind": "report",
+        "description": (
+            "Full qualitative shopper report from shop-along + home "
+            "visit + diary: target shopper personas, per-segment profile "
+            "and diary summary, shopping missions, dynamics, "
+            "recommendations. Evidence = counts (n=X of Y) + verbatim "
+            "quotes + diary actions, never percentages. Picture-led, "
+            "quote-led. Colours/fonts from this client's project config."
+        ),
+        "sections": [
+            {"title": "Cover & agenda", "guidance": "Project title, client, date; sections in order. Colours/fonts from this client's project config."},
+            {"title": "Business objectives", "guidance": "What decision this shopper work supports."},
+            {"title": "Method", "guidance": "Pre–during–post evaluation: diary, observation, shop-along, home visit, deep-dive. Base stated honestly (e.g. N shoppers, X personas)."},
+            {"title": "Target group definition", "guidance": "Gender / age / income / usership / actual-shopper criteria as a definition list, not prose."},
+            {"title": "Target shopper personas", "guidance": "Segment matrix table (persona, profile, age, status, basket mix) + 2-axis map. Numbered personas, motive + label."},
+            {"title": "Per-segment profile & diary summary", "guidance": "Repeat per segment: brief profile, shopping diary summary, snapshots. One segment at a time."},
+            {"title": "Shopping missions by channel", "guidance": "Per segment: missions in each channel, with verbatim quotes."},
+            {"title": "How they usually shop", "guidance": "Dynamics, frequency, time of day/week, trip types, basket size, retailer interactions."},
+            {"title": "Findings illustrations", "guidance": "Cross-segment findings, each with n=X of Y + quote + source. No percentages on Qual bases."},
+            {"title": "Recommendations", "guidance": "Staged, STAGE 1 Quick Wins first, each tied to evidence."},
+            {"title": "Appendix — fieldwork record", "guidance": "Schedule table with Participant_IDs (names internal only, never in findings). Companion Excel observation log holds the raw action record."},
+        ],
+    },
+
+    # --- 6d. B2B / merchant Qual report -----------------------------------
+    # Business-persona shape: seller/merchant profiles, routines,
+    # supply channels, barriers, opportunities. Quote-led, table-led.
+    "report-b2b-qual": {
+        "id": "report-b2b-qual",
+        "name": "Report — B2B / merchant Qual (26-37 slides)",
+        "name_my": "Report — B2B Qual",
+        "kind": "report",
+        "description": (
+            "Business-to-business qualitative report: merchant / "
+            "operator / seller personas by outlet type, daily routines, "
+            "supply channels, barriers to adoption, opportunities. "
+            "Case/profile-led, not number-led; quotes attributed by "
+            "role, never by name; never a bare % on a tiny base. "
+            "Colours/fonts from this client's project config."
+        ),
+        "sections": [
+            {"title": "Cover & study snapshot", "guidance": "Project title, client, date; study snapshot (who, where, how many). Colours/fonts from this client's project config."},
+            {"title": "Objectives & what this study delivers", "guidance": "Decisions supported, deliverables promised."},
+            {"title": "Who we spoke to", "guidance": "Merchant/operator profiles by outlet type and location, counts per type."},
+            {"title": "Key insights", "guidance": "Headline insights first, each with evidence (n=X of Y + quote + source)."},
+            {"title": "Business personas (one per type)", "guidance": "Per persona: business profile table (outlet type, staff, range sold, area), daily routine, what they sell and to whom, services offered."},
+            {"title": "Market assumptions vs reality", "guidance": "Initial assumptions per segment, checked against what was heard."},
+            {"title": "Supply channels & landscape", "guidance": "Current supply channels–products matrix; competitor/alternative landscape."},
+            {"title": "Barriers & needs", "guidance": "Barriers to the new behaviour/product; what merchants need beyond the status quo."},
+            {"title": "Core finding", "guidance": "The one finding, with a verbatim quote attributed by role."},
+            {"title": "Opportunities & recommendations", "guidance": "Which merchants to focus on first and why; staged actions tied to evidence."},
+            {"title": "Wrap-up", "guidance": "Summary of key takeaways."},
+        ],
+    },
+
+    # --- 6e. Trade / retailer POSM Qual report ----------------------------
+    # Retailer display-evaluation shape. Quote-led.
+    "report-trade-posm-qual": {
+        "id": "report-trade-posm-qual",
+        "name": "Report — Trade / retailer display Qual (45 slides)",
+        "name_my": "Report — Trade / POSM Qual",
+        "kind": "report",
+        "description": (
+            "Retailer/trade qualitative report for display (POSM) and "
+            "in-store material evaluation: retailer influence, display "
+            "style and rules, design evaluation, display position, way "
+            "forward. Evidence = retailer quotes by role + counts. "
+            "Colours/fonts from this client's project config."
+        ),
+        "sections": [
+            {"title": "Cover & contents", "guidance": "Project title, client, date; sections in order. Colours/fonts from this client's project config."},
+            {"title": "Background & objective", "guidance": "What must be selected/decided (e.g. winning display on overall appeal)."},
+            {"title": "Methodology", "guidance": "IDI with retailer/owner; who we talked to — outlet counts by type and city."},
+            {"title": "Findings by region", "guidance": "Regional differences first, with evidence."},
+            {"title": "Retailer influence on brand choice", "guidance": "How much the retailer steers the shopper, with quotes."},
+            {"title": "Display style & display rules", "guidance": "Current display practice; effect of any display restriction/ban."},
+            {"title": "Top-selling brands & illicit trade", "guidance": "What sells, what leaks, stated with counts not bare %."},
+            {"title": "Packaging perception", "guidance": "Plain-pack / pack perception, verbatim retailer quotes."},
+            {"title": "Design evaluation", "guidance": "Design A vs B: full name vs numeric, colour-variant association, winner with evidence."},
+            {"title": "Display position", "guidance": "Where it works in-store and why."},
+            {"title": "Way forward", "guidance": "Recommendations tied to evidence."},
+        ],
+    },
+
+    # --- 6f. Quant segmentation + market sizing ---------------------------
+    # Workshop-cut shape (~108 slides); full appendix on request.
+    # Chart-led + table-led.
+    "report-quant-segmentation": {
+        "id": "report-quant-segmentation",
+        "name": "Report — Quant segmentation + market sizing (workshop cut)",
+        "name_my": "Report — Quant Segmentation",
+        "kind": "report",
+        "description": (
+            "Quantitative segmentation report: market size, named "
+            "segmentation method, segment sizes and volume shares as a "
+            "pair, comparable-clusters table across waves, per-cluster "
+            "repeat block, demand map. Every figure carries its base; "
+            "new segments marked (new), disappeared segments shown with "
+            "a migration note. Chart-led + table-led. Colours/fonts "
+            "from this client's project config."
+        ),
+        "sections": [
+            {"title": "Cover & contents", "guidance": "Project title, client, date; sections in order. Colours/fonts from this client's project config."},
+            {"title": "Background & objective", "guidance": "Why segment now, what decision it supports."},
+            {"title": "Methodology", "guidance": "Sample allocation table (N, locations, gender/age/SEC/user criteria), planned vs achieved."},
+            {"title": "Market size", "guidance": "Volume + base population + growth, split by channel/premise where the data supports it."},
+            {"title": "Segmentation method", "guidance": "Tool named, inputs listed (demographics + psychographics + behaviour), output = X segments. Never AI-invented clusters."},
+            {"title": "Segment list & key highlight", "guidance": "Formal name + nickname/motive per segment; what changed vs previous wave."},
+            {"title": "Comparable clusters table", "guidance": "Every cluster on the same rows (size, volume, age, SEC, share, spend), two waves side by side when a previous wave exists."},
+            {"title": "Per-cluster repeat block", "guidance": "Same block per cluster: demographics, segment size % + volume share %, one-line tag, lifestyle & attitude, verbatim quote, need-state and occasion by category, brand imagery strengths/weaknesses, media usage."},
+            {"title": "Consumer demand map", "guidance": "Need-states with % (base printed); segment x category mapping."},
+            {"title": "Per-category summaries", "guidance": "One summary per category; brand user profiles (own vs competitor)."},
+            {"title": "Brand-to-segment management", "guidance": "Brands mapped to segments with % sizes; overlap called out; merge / reposition options stated explicitly."},
+            {"title": "Appendix — full tables", "guidance": "Workshop cut is the main deck; full per-cluster x per-category tables go to appendix on request, never a slide dump."},
+        ],
+    },
+
+    # --- 6g. Brand study report -------------------------------------------
+    # Brand perception / personality / positioning shape.
+    # Map-led + quote-led.
+    "report-brand-study": {
+        "id": "report-brand-study",
+        "name": "Report — Brand study: perception, personality, positioning (34-43 slides)",
+        "name_my": "Report — Brand Study",
+        "kind": "report",
+        "description": (
+            "Brand analysing study: user personas by variant/segment, "
+            "brand perception and personality, competitor analysis "
+            "matrix, perceptual maps repeated per segment, NPD "
+            "prioritisation. Archetype frameworks only when the study "
+            "has that data — never invented assignments. Map-led + "
+            "quote-led. Colours/fonts from this client's project config."
+        ),
+        "sections": [
+            {"title": "Cover", "guidance": "Project title, client, date. Colours/fonts from this client's project config."},
+            {"title": "Background & objective", "guidance": "Brand question to answer, decision supported."},
+            {"title": "Method & who we talked to", "guidance": "Method, sample/groups, base."},
+            {"title": "User personas by variant / segment", "guidance": "Per user group: occupations, age bands, cities, occasions, missing points. Counts + quotes, no Qual %."},
+            {"title": "Brand perception & personality", "guidance": "Per brand: personality traits, what it owns, verbatim evidence."},
+            {"title": "Competitor analysis matrix", "guidance": "2-axis map (axes from study dimensions) with brands plotted and a one-line note per brand."},
+            {"title": "Perceptual brand mapping per segment", "guidance": "Same map (e.g. price x quality) repeated per user group — the comparison is the finding."},
+            {"title": "Archetype framework (only if measured)", "guidance": "Colour/archetype clusters with segments + traits — only when the study measured them."},
+            {"title": "NPD prioritisation matrix", "guidance": "Concepts on rated x feasible; winner / ill-advised / well-evaluated stated plainly."},
+            {"title": "Recommendations", "guidance": "Positioning moves tied to map evidence, staged."},
+        ],
+    },
+
+    # --- 6h. Qual U&A full report -----------------------------------------
+    # Segment-led or category-led repeat-block shape. Quote-led.
+    "report-qual-ua-full": {
+        "id": "report-qual-ua-full",
+        "name": "Report — Qual U&A full: segment / category repeat (31-58 slides)",
+        "name_my": "Report — Qual U&A Full",
+        "kind": "report",
+        "description": (
+            "Full qualitative usage-and-attitude report built on a "
+            "repeat block — per segment (deep insights, occasions & "
+            "needs, the why, landscape & channels, wishlist) or per "
+            "category (habits & expected benefits, brand journey & "
+            "switching, buying habits) — closing with strategy and "
+            "action plan. Quote-led; counts, never Qual %. Colours/"
+            "fonts from this client's project config."
+        ),
+        "sections": [
+            {"title": "Cover", "guidance": "Project title, client, date. Colours/fonts from this client's project config."},
+            {"title": "Goal / background & objectives", "guidance": "Why this U&A, what decision it supports."},
+            {"title": "Methodology & sample", "guidance": "Method, groups/respondents, base stated truthfully."},
+            {"title": "Lifestyle & shifting priorities", "guidance": "Daily routines, spending habits, how brands are discovered and trusted."},
+            {"title": "Segment introduction & targeting strategy", "guidance": "Segments named with definition; which segment first and why (evidence line)."},
+            {"title": "Summary of segment / category insight", "guidance": "One summary slide per segment or category before the deep dives."},
+            {"title": "Repeat block — deep insights", "guidance": "Per segment: deep insights. Per category: habits & expected benefits. Same order every repeat."},
+            {"title": "Repeat block — occasions, needs & the why", "guidance": "Occasions and needs, then motivations — verbatim quotes with n=X of Y + source."},
+            {"title": "Repeat block — landscape, channels & brand journey", "guidance": "Competitive landscape & channels; brand journey and switching reasons per brand."},
+            {"title": "Repeat block — wishlist / buying habits", "guidance": "What they want next (segment shape) or buying habits (category shape)."},
+            {"title": "Strategy", "guidance": "The winning offer/menu/position, tied to segment evidence."},
+            {"title": "Action plan", "guidance": "Staged actions, STAGE 1 Quick Wins first."},
+        ],
+    },
+
+    # --- 6i. Pack & shelf test report -------------------------------------
+    # Concept + packaging design + shelf evaluation shape. Picture-led.
+    "report-pack-shelf-test": {
+        "id": "report-pack-shelf-test",
+        "name": "Report — Concept, pack & shelf test (37 slides)",
+        "name_my": "Report — Pack & Shelf Test",
+        "kind": "report",
+        "description": (
+            "Qualitative concept + packaging + shelf-test report: "
+            "category priorities by profile, brand loyalty drivers, "
+            "shelf evaluation vs competitors, concept evaluation, "
+            "packaging design evaluation, summing up. Picture-led + "
+            "quote-led. Colours/fonts from this client's project config."
+        ),
+        "sections": [
+            {"title": "Cover", "guidance": "Project title, client, date. Colours/fonts from this client's project config."},
+            {"title": "Lifestyle highlights across profiles", "guidance": "Profiles compared; key themes and descriptions across profiles."},
+            {"title": "Media consumption & advertising exposure", "guidance": "Where each profile sees advertising."},
+            {"title": "Category perceptions & priorities", "guidance": "What good quality means; needs vs essential products; format comparison."},
+            {"title": "Priorities by profile", "guidance": "Motivations for choosing, split by profile and age band."},
+            {"title": "Pre-purchase factors & loyalty drivers", "guidance": "What drives choice and loyalty per brand, with quotes."},
+            {"title": "Comparative brand analysis & personality", "guidance": "Brands compared; brand personality analysis."},
+            {"title": "Shelf test evaluation", "guidance": "Shelf standout vs competitors, design by design; winner with evidence."},
+            {"title": "Concept evaluation", "guidance": "Concept appeal, description-name evaluation for the key benefit."},
+            {"title": "Packaging design evaluation", "guidance": "One design at a time: strengths, weaknesses, quotes."},
+            {"title": "Summing up", "guidance": "Concept verdict + what to fix before launch."},
+        ],
+    },
+
+    # --- 6j. Ad creative (film / KV / tagline) test report ----------------
+    # Creative-evaluation shape: dimension ratings by segment,
+    # scene-by-scene detail. Table-led.
+    "report-ad-creative-test": {
+        "id": "report-ad-creative-test",
+        "name": "Report — Ad creative test: film / key visual / tagline (51 slides)",
+        "name_my": "Report — Ad Creative Test",
+        "kind": "report",
+        "description": (
+            "Advertising creative evaluation: target segments first, "
+            "then the film/key-visual/tagline judged on understanding, "
+            "appeal, relevance, uniqueness, credibility, purchase "
+            "interest and brand fit — by segment, with scene-by-scene "
+            "detail and overall direction. Table-led. Colours/fonts "
+            "from this client's project config."
+        ),
+        "sections": [
+            {"title": "Cover & report content", "guidance": "Project title, client, date; contents. Colours/fonts from this client's project config."},
+            {"title": "Background & research design", "guidance": "Creative to be judged, method, who we talked to."},
+            {"title": "Key findings", "guidance": "Headline verdict first, with evidence."},
+            {"title": "Target consumer segments", "guidance": "Segments introduced: attitudes, interests, media outlook, category repertoire."},
+            {"title": "First impression", "guidance": "Immediate reaction before probing."},
+            {"title": "Concept / film evaluation by dimension", "guidance": "Understanding, appealing, relevance, uniqueness, credibility, purchase interest, brand fit — one dimension per slide."},
+            {"title": "Evaluation by segments", "guidance": "Same dimensions split by segment; bases printed."},
+            {"title": "Scene-by-scene assessment", "guidance": "Overall ratings per scene, then detail per scene."},
+            {"title": "Key visual direction assessment", "guidance": "KV judged on the same dimensions."},
+            {"title": "Tagline assessment", "guidance": "Overall + detail."},
+            {"title": "Overall evaluation & direction", "guidance": "Theme, brand direction, what to keep / fix / drop."},
+        ],
+    },
+
+    # --- 6k. DOCX persona summary -----------------------------------------
+    # One-summary persona shape: 5 fixed parts per persona.
+    "docx-persona-summary": {
+        "id": "docx-persona-summary",
+        "name": "DOCX — Persona summary (one block per persona)",
+        "name_my": "DOCX — Persona Summary",
+        "kind": "report",
+        "description": (
+            "Word persona summary: title + study line, then one block "
+            "per persona with 5 fixed parts. A4. Persona labels from "
+            "the study's own coding — never invented. Colours/fonts "
+            "from this client's project config."
+        ),
+        "sections": [
+            {"title": "Title & study line", "guidance": "ONE-SLIDE SUMMARY title + study line (method, session length, base). Colours/fonts from this client's project config."},
+            {"title": "Persona block — Profile & Lifestyle", "guidance": "Who they are: age, life stage, household, routine. Repeat the 5 parts per persona."},
+            {"title": "Persona block — Channels & Behavior", "guidance": "Where and how they buy/use, with a PERSONALITY line."},
+            {"title": "Persona block — Habits", "guidance": "Category habits: frequency, occasions, basket/usage pattern."},
+            {"title": "Persona block — Key Barriers", "guidance": "What stops them, with evidence."},
+            {"title": "Persona block — Key Expectations (The Must-Haves)", "guidance": "Must-haves in CAPS, each tied to a quote or count."},
+            {"title": "Source line", "guidance": "Where the evidence came from; Participant_IDs only, never names."},
+        ],
+    },
+
+    # --- 6l. DOCX immersion / insight summary -----------------------------
+    # Per-respondent immersion shape: mindset labels, lifestyle,
+    # habits, brand perception. Quote-led.
+    "docx-immersion-summary": {
+        "id": "docx-immersion-summary",
+        "name": "DOCX — Immersion / insight summary (per respondent)",
+        "name_my": "DOCX — Immersion Summary",
+        "kind": "report",
+        "description": (
+            "Word summary-and-insights report per immersion "
+            "respondent: 2-3 mindset labels up top, lifestyle, media, "
+            "shopping and category habits, brand perception and usage, "
+            "stimulus understanding. One respondent = one report; "
+            "Participant_ID only in shared versions, never the name. "
+            "Colours/fonts from this client's project config."
+        ),
+        "sections": [
+            {"title": "Header", "guidance": "Immersion number + category + study; respondent Participant_ID, age band, occupation. Colours/fonts from this client's project config."},
+            {"title": "Mindset labels", "guidance": "2-3 CAPS mindset labels, each with a one-line evidence summary."},
+            {"title": "Lifestyle overview & daily routine", "guidance": "Routine, family/work balance, social life."},
+            {"title": "Media & information sources", "guidance": "What they watch/follow, who they trust for advice."},
+            {"title": "Shopping habits", "guidance": "Who buys what, where, online vs offline."},
+            {"title": "Category habits & perception", "guidance": "How they manage the category need; decision factors; price perception."},
+            {"title": "Brands perception & usage", "guidance": "Per brand: perception, usage, liked/disliked with reasons. Verbatim quotes."},
+            {"title": "Stimulus understanding (if shown)", "guidance": "Key visual / concept understanding: what landed, what missed."},
+            {"title": "Source line", "guidance": "Transcript/notes source; limits stated (one respondent)."},
+        ],
+    },
+
+    # --- 6m. Excel observation / fieldwork notes workbook -----------------
+    # Working-deliverable shape, not a findings deck.
+    "excel-observation-notes": {
+        "id": "excel-observation-notes",
+        "name": "Excel — Observation / fieldwork notes workbook",
+        "name_my": "Excel — Observation Notes",
+        "kind": "report",
+        "description": (
+            "Excel companion workbook for observation / shop-along / "
+            "immersion studies: one sheet per respondent (sequential "
+            "action log), summary sheet side-by-side by segment, quota "
+            "and schedule sheets. Raw record, not a tabulation — no "
+            "counts or % invented here. Participant_ID in any shared "
+            "version, never names. Workbook colours/fonts from this "
+            "client's project config."
+        ),
+        "sections": [
+            {"title": "Summary sheet", "guidance": "Side-by-side comparison: columns grouped by segment with Participant_ID sub-headers, rows = sequential actions across respondents."},
+            {"title": "One sheet per respondent", "guidance": "2 columns (Action-N | note): time-stamped sequential notes with aisle/roll, dwell, price, buy vs look-and-return decision."},
+            {"title": "Interview Q&A rows", "guidance": "Opening Q&A before the action log where the study asked it (plan, budget, habits)."},
+            {"title": "Quota sheet", "guidance": "Planned vs achieved quota, updated after each session."},
+            {"title": "Schedule sheet", "guidance": "FGD/IDI/immersion schedule: Participant_ID, date, arrival, briefing — names internal only."},
+            {"title": "Notes-with-summary sheets", "guidance": "FGD notes and immersion notes, each with its summary block."},
         ],
     },
 
