@@ -748,8 +748,9 @@ def dimension_ids(codebook):
 _TS = r"\[(\d{1,3}:\d{2}(?::\d{2})?)\]"
 # office27: the transcription also writes the label as **Speaker 1:** , **Speaker 1**: or [Speaker 1]: —
 # all three are read as the same label (before this, such a turn was glued onto the turn above).
+# office39: also **[mm:ss] Speaker 1:** — the whole label in bold with the time inside (seen in real FGD pieces).
 _TURN_RE = re.compile(
-    r"^\s*(?:" + _TS + r"\s*)?[\*\[]*\s*(Speaker\s*\d+|Moderator|Respondent|Interviewer)\s*[\]\*]*\s*:\s*\**\s*(?:" + _TS + r"\s*)?(.*)$",
+    r"^\s*\**\s*(?:" + _TS + r"\s*)?[\*\[]*\s*(Speaker\s*\d+|Moderator|Respondent|Interviewer)\s*[\]\*]*\s*:\s*\**\s*(?:" + _TS + r"\s*)?(.*)$",
     re.IGNORECASE)
 
 
@@ -1224,7 +1225,23 @@ def _piece_w(names, lo=120, hi=236):
     return int(max(lo, min(hi, 22 + round(6.4 * n))))
 
 
-_GRID_W = 930   # px a grid has inside the work frame at a ~1280px page (Boss's Chrome at 150%)
+_GRID_W = 912   # px a grid has inside the work frame at a ~1280px page (Boss's Chrome at 150%); office39: 930 less 18px for the grid's own scrollbar, which sat on the last heading
+
+
+def _tall_rows(n_rows, cap=520, row_h=66):   # Streamlit wraps cell text only above 64px
+    """office39: keyword arguments for a grid whose rows are two text lines high, so a long cell wraps instead of being cut."""
+    return {"row_height": row_h, "height": int(min(cap, 40 + row_h * max(1, n_rows) + 3))}
+
+
+def _editor(df, tall=None, **kw):
+    """office39: st.data_editor with two-line rows when the Streamlit version has row_height; otherwise exactly as before."""
+    import streamlit as st
+    if tall:
+        try:
+            return st.data_editor(df, **dict(kw, **tall))
+        except TypeError:
+            pass
+    return st.data_editor(df, **kw)
 
 
 def _rest_w(fixed, lo=160, total=None):
@@ -1410,23 +1427,23 @@ def render_speakers(store, L, pieces, read_piece, quotes=None, save_quotes=None,
     id_opts = list(dict.fromkeys(ids + [x for r in recs for x in [r["Participant ID"]] if x]))
     # office13: widths chosen so every column shows at ~1280px page width (no sideways scrolling)
     cc = {"Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=78),
-          "First words": st.column_config.TextColumn(L("First words", "ပထမဆုံး စကား"), width=_rest_w(78 + 52 + 96 + 104 + 86 + 82 + 62 + 74 + 84, 180),   # office36: what the short columns leave
+          "First words": st.column_config.TextColumn(L("First words", "ပထမဆုံး စကား"), width=_rest_w(78 + 52 + 92 + 108 + 80 + 78 + 58 + 70 + 130, 160),   # office36: what the short columns leave
                                                     
                                                      help=L("The speaker's first words in this piece. Open 'Read one speaker's turns' below for all of them.", "ဒီအပိုင်းထဲက သူ့ပထမဆုံး စကား။ အားလုံးဖတ်ချင်ရင် အောက်က 'Speaker တစ်ယောက်ရဲ့ စကားတွေ ဖတ်မယ်' ကို ဖွင့်ပါ။")),
           "Turns": st.column_config.NumberColumn(L("Turns", "အကြိမ်"), width=52),
           "First time": st.column_config.TextColumn(L("From", "စချိန်"), width=52, help=L("Time of this speaker's first turn in the piece", "ဒီအပိုင်းထဲ သူ စပြောတဲ့အချိန်")),
-          "Role": st.column_config.SelectboxColumn(L("Role", "အခန်းကဏ္ဍ"), options=list(ROLES), required=True, width=96),
-          "Department": (st.column_config.SelectboxColumn(L("Department", "ဌာန"), options=d_opts, width=112) if d_opts
-                         else st.column_config.TextColumn(L("Department", "ဌာန"), width=112)),
-          "Participant ID": st.column_config.SelectboxColumn(L("ID (if sure)", "ID (သေချာမှ)"), options=id_opts, width=86,
+          "Role": st.column_config.SelectboxColumn(L("Role", "အခန်းကဏ္ဍ"), options=list(ROLES), required=True, width=92),
+          "Department": (st.column_config.SelectboxColumn(L("Department", "ဌာန"), options=d_opts, width=108) if d_opts
+                         else st.column_config.TextColumn(L("Department", "ဌာန"), width=108)),
+          "Participant ID": st.column_config.SelectboxColumn(L("ID (if sure)", "ID (သေချာမှ)"), options=id_opts, width=80,
                                                              help=L("Participant ID — pick it only when you are sure who this is and can name the evidence.", "Participant ID — ဘယ်သူလဲ သေချာပြီး သက်သေပြနိုင်မှ ရွေးပါ။")),
-          "Evidence": st.column_config.SelectboxColumn(L("Evidence", "သက်သေ"), options=list(EVIDENCE_TYPES), width=82),
-          "Confidence": st.column_config.SelectboxColumn(L("Sure?", "သေချာလား"), options=list(CONFIDENCE_VALUES), required=True, width=62,
+          "Evidence": st.column_config.SelectboxColumn(L("Evidence", "သက်သေ"), options=list(EVIDENCE_TYPES), width=78),
+          "Confidence": st.column_config.SelectboxColumn(L("Sure?", "သေချာလား"), options=list(CONFIDENCE_VALUES), required=True, width=58,
                                                          help=L("Confidence: sure / check", "သေချာမှု: sure / check")),
-          "Time of evidence": st.column_config.TextColumn(L("Ev. time", "သက်သေချိန်"), width=74, help=L("Time of the evidence in the piece (empty = first turn)", "သက်သေရှိတဲ့ အချိန် (အလွတ် = စပြောချိန်)")),
-          "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"), width=84)}
+          "Time of evidence": st.column_config.TextColumn(L("Ev. time", "သက်သေချိန်"), width=70, help=L("Time of the evidence in the piece (empty = first turn)", "သက်သေရှိတဲ့ အချိန် (အလွတ် = စပြောချိန်)")),
+          "Note": st.column_config.TextColumn(L("Note", "မှတ်စု"), width=130)}   # office39: wider, and rows are two lines high
     with st.form("rfp_sm_form", border=False, enter_to_submit=False):
-        ed = st.data_editor(df, key="rfp_sm_editor_%s" % hashlib.md5(piece.encode("utf-8")).hexdigest()[:8],
+        ed = _editor(df, _tall_rows(len(recs), 480), key="rfp_sm_editor_%s" % hashlib.md5(piece.encode("utf-8")).hexdigest()[:8],
                             use_container_width=True, hide_index=True, num_rows="fixed",
                             disabled=["Speaker", "Turns", "First time", "First words"],
                             column_order=["Speaker", "First time", "First words", "Role", "Department", "Participant ID",
@@ -1562,7 +1579,7 @@ def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_
                                 column_order=["Check", "Quote", "Speaker", "Piece", "Time", "Department", "Participant", "EVP", "Unclear"],
                                 column_config={"Check": st.column_config.TextColumn(L("Check", "စစ်ချက်"), width=78,
                                                                                     help=L("✓ ready = has a piece and a time · ⚠ = what is still missing", "✓ ရပြီ = အပိုင်းနဲ့ အချိန် ပါပြီ · ⚠ = လိုသေးတာ")),
-                                               "Quote": st.column_config.TextColumn(L("Quote", "Quote"), width=_rest_w(78 + 76 + _piece_w(p_opts, hi=204) + 62 + 96 + 68 + 62 + 74, 200),   # office36: the rest
+                                               "Quote": st.column_config.TextColumn(L("Quote", "Quote"), width=_rest_w(78 + 76 + _piece_w(p_opts, hi=204) + 62 + 96 + 68 + 62 + 74, 180),   # office36: the rest
                                                                                    
                                                                                     help=L("Start of the quote — the full text is in 'Full quotes and details' below", "Quote အစ — စာသားအပြည့်က အောက်က 'Quote အပြည့်နဲ့ အသေးစိတ်' မှာ")),
                                                "Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=76),
@@ -1763,7 +1780,7 @@ def render_matrix(store, L, quotes, codebook=None, rfc=None, pieces=None, read_p
         rdf = pd.DataFrame([{"Piece": it["chunk_file"], "Time": it["timestamp"], "Speaker": it["speaker"],
                              "What to check": it["reason"], "Status": it["status"], "Note": it["note"]} for it in review])
         with st.form("rfp_rev_form", border=False, enter_to_submit=False):
-            red = st.data_editor(rdf, key="rfp_rev_editor", use_container_width=True, hide_index=True, num_rows="fixed",
+            red = _editor(rdf, _tall_rows(len(review), 420), key="rfp_rev_editor", use_container_width=True, hide_index=True, num_rows="fixed",
                                  disabled=["Piece", "Time", "Speaker", "What to check"], height=_grid_h(len(review), 360),
                                  column_config={"Piece": st.column_config.TextColumn(L("Piece", "အပိုင်း"), width=_piece_w([it["chunk_file"] for it in review], hi=226)),
                                                 "Time": st.column_config.TextColumn(L("Time", "အချိန်"), width=56),

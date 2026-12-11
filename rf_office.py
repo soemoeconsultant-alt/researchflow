@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import html
 import re
+import sys
 from contextlib import contextmanager
 
 import pandas as pd
@@ -529,8 +530,9 @@ def render_dashboard(project: str, substeps, kpis, code_rows=None, file_rows=Non
 _TS = r"\[(\d{1,3}:\d{2}(?::\d{2})?)\]"
 # office27: the transcription also writes the label as **Speaker 1:** , **Speaker 1**: or [Speaker 1]: —
 # all three are read as the same label (before this, such a turn was glued onto the turn above).
+# office39: also **[mm:ss] Speaker 1:** — the whole label in bold with the time inside (seen in real FGD pieces).
 _TURN_RE = re.compile(
-    r"^\s*(?:" + _TS + r"\s*)?[\*\[]*\s*(Speaker\s*\d+|Moderator|Respondent|Interviewer)\s*[\]\*]*\s*:\s*\**\s*(?:" + _TS + r"\s*)?(.*)$",
+    r"^\s*\**\s*(?:" + _TS + r"\s*)?[\*\[]*\s*(Speaker\s*\d+|Moderator|Respondent|Interviewer)\s*[\]\*]*\s*:\s*\**\s*(?:" + _TS + r"\s*)?(.*)$",
     re.IGNORECASE)
 
 
@@ -635,7 +637,44 @@ def findings_to_rows(findings, merge_twins=None) -> list[dict]:
                              id=row_id(q.get("source"), spk, q.get("quote"))))
     if _twins_default() if merge_twins is None else merge_twins:
         rows = _merge_twin_rows(rows)
+    if merge_twins is True:  # office39: only the 3.3 Quotes sheet asks with merge_twins=True
+        rows = rows + saved_only_rows(rows, _caller_saved_quotes(sys._getframe(1)))
     return rows
+
+
+def saved_only_rows(rows, saved) -> list[dict]:
+    """office39. Pure. Rows for coded quotes that are SAVED in notes/coded_quotes.json but are in no saved
+    analysis file (coding done outside an AI analysis, or the analysis was re-run). Before this the Quotes
+    sheet showed "0 quotes" for a project that had every quote coded. Each row keeps the saved id, quote,
+    speaker, source, finding and section exactly, so "Save codes" writes the same row back."""
+    have = {r.get("id") for r in rows or []}
+    out = []
+    for q in saved or []:
+        if not isinstance(q, dict):
+            continue
+        qid, quote = str(q.get("id") or "").strip(), str(q.get("quote") or "").strip()
+        if not qid or not quote or qid in have:
+            continue
+        have.add(qid)
+        out.append({"analysis_file": str(q.get("analysis_file") or ""), "section": str(q.get("section") or ""),
+                    "finding": str(q.get("finding") or ""), "quote": str(q.get("quote") or ""),
+                    "speaker": str(q.get("speaker") or ""),
+                    "source": str(q.get("source") or ""), "evidence": True, "id": qid, "saved_only": True})
+    return out
+
+
+def _caller_saved_quotes(frame) -> list:
+    """office39. The saved coded quotes of the open project, read with the app's own loader
+    (load_coded_quotes in the calling module). Read-only; any problem -> [] (the sheet then shows what it
+    showed before). A damaged file is left to the app's own warning."""
+    try:
+        fn = (frame.f_globals or {}).get("load_coded_quotes")
+        if not callable(fn):
+            return []
+        data, corrupt = fn()
+        return [] if corrupt else list((data or {}).get("quotes") or [])
+    except Exception:
+        return []
 
 
 def apply_saved_codes(rows, saved: dict | None, col: str = "code") -> list[dict]:
@@ -4465,7 +4504,7 @@ def shell_css(mode: str | None = None) -> str:
 
 
 _WRAP_GRID_KEYS = ("rfo_coded_quotes_editor",)
-_WRAP_ROW_H = 76          # three lines of text in a cell
+_WRAP_ROW_H = 96          # office39: four lines of text in a cell (was 76 = three; a longer quote spilled over the row's top and bottom edge)
 _WRAP_ROWS_ONLY_KEYS = ("rfp_tag_editor",)   # 3.3 Tags: taller rows only (it has its own full-quote list)
 _WRAP_ROW_H2 = 76         # same three-line rows
 _WRAP_TEXT_COLS = ("Quote", "quote")
@@ -4882,3 +4921,23 @@ _shell_css_pre36 = shell_css
 def shell_css(mode: str | None = None) -> str:
     """office36: plus the column-fit rules (W1, W3), the dark sheet-tab labels (W4) and the bottom room (W5). Pure."""
     return _shell_css_pre36(mode) + _SHELL36_CSS + (_SHELL36_DARK if str(mode or "").lower() == "dark" else "")
+
+
+# ───────────────────────── office39 · real-size job ─────────────────────────
+# Found on the first real project (52 pieces, 1,425 coded quotes):
+# B1 · while scrolling, the fixed sheet-tab + status bars lay ON TOP of the page, so the row at the bottom of the
+#      screen was always half covered (Tags / Matrix / Speakers). The page's scroll area now ENDS above the bars:
+#      nothing scrolls underneath them and the scrollbar stops there too. The extra bottom room of office36 (W5)
+#      is no longer needed and goes back to a normal gap.
+# (Quotes sheet reading the saved coded quotes, the **[mm:ss] Speaker n:** label and the 4-line quote rows are
+#  changed in place above, each marked "office39".)
+_SHELL39_CSS = """
+.stApp [data-testid="stMain"]:has(.st-key-rfo_sheets button){box-sizing:border-box!important;border-bottom:calc(2.1rem + 38px) solid var(--rfo-chrome)!important;scroll-padding-bottom:1rem!important}
+.stApp [data-testid="stMain"] [data-testid="stMainBlockContainer"]:has(.st-key-rfo_sheets button),.stApp [data-testid="stMain"] .block-container:has(.st-key-rfo_sheets button){padding-bottom:1.6rem!important}
+"""
+_shell_css_pre39 = shell_css
+
+
+def shell_css(mode: str | None = None) -> str:
+    """office39: plus B1 (the scroll area ends above the fixed bottom bars). Pure."""
+    return _shell_css_pre39(mode) + _SHELL39_CSS
