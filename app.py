@@ -737,6 +737,124 @@ def ensure_project(name):
             _save_hidden_projects(_hidden)
     return clean
 
+
+# --- office21: rename the OPEN project (File > Info). A project is its folder name: the Drive folder
+# "<root>/<name>" and the local working copy projects/<name>/. Renaming = renaming those two, nothing is
+# copied, moved or deleted, no file inside the project is touched, and no other project is opened.
+# RENAME_ON_DRIVE is the guard for Drive storage: the Drive step was tested against a stand-in Drive
+# service only (never against the real Drive), so it stays off until one live test on a made-up project.
+RENAME_ON_DRIVE = False
+RENAME_MAX_LEN = 80
+
+
+def rename_project_check(new_name, old=None):
+    """Validate a new name for the open project. Returns (ok, message, full_new_name).
+    The owner prefix ("<tag> -- ") of the old name is kept; the user types only the part after it."""
+    old = old if old is not None else current_project()
+    if not old or old == "Default" or _is_placeholder_name(old):
+        return False, T("This project cannot be renamed.", "ဒီ project ကို နာမည်ပြောင်းလို့ မရပါ။"), None
+    if not can_open_project(old):
+        return False, T("You do not have access to this project.", "ဒီ project ကို အသုံးပြုခွင့် မရှိပါ။"), None
+    raw = (new_name or "").strip()
+    _tag = _project_owner_tag(old)
+    _prefix = f"{_tag}{ISOLATION_SEP}" if _tag is not None else ""
+    if ISOLATION_SEP in raw:
+        return False, T("The name cannot contain ' -- '.", "နာမည်ထဲမှာ ' -- ' မပါရပါ။"), None
+    clean = re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 _\-\u1000-\u109F]+", "", raw)).strip()
+    if not clean:
+        return False, T("Type a name (letters, numbers, spaces, - and _).", "နာမည် ရိုက်ထည့်ပါ (စာလုံး၊ ဂဏန်း၊ space၊ - နဲ့ _)။"), None
+    if clean != re.sub(r"\s+", " ", raw):
+        return False, T("Only letters, numbers, spaces, - and _ are allowed.", "စာလုံး၊ ဂဏန်း၊ space၊ - နဲ့ _ ပဲ သုံးလို့ရပါတယ်။"), None
+    if clean == "Default" or len(clean) > RENAME_MAX_LEN:
+        return False, T(f"Use another name (at most {RENAME_MAX_LEN} characters, not 'Default').",
+                        f"နာမည် တခြားတစ်ခု သုံးပါ (အများဆုံး {RENAME_MAX_LEN} လုံး၊ 'Default' မရပါ)။"), None
+    full = _prefix + clean
+    if full == old:
+        return False, T("That is already the name.", "အဲဒါက လက်ရှိနာမည်ပါပဲ။"), None
+    _taken = {str(n).casefold() for n in (st.session_state.get("project_list") or [])} | {n.casefold() for n in _load_hidden_projects()}
+    _local_root = BASE_DIR / "projects"
+    if _local_root.exists():
+        _taken |= {d.name.casefold() for d in _local_root.iterdir() if d.is_dir()}
+    if full.casefold() in _taken - {old.casefold()} or (full.casefold() != old.casefold() and _project_folder_exists(full)):
+        return False, T("A project with that name already exists.", "အဲဒီနာမည်နဲ့ project ရှိပြီးသားပါ။"), None
+    return True, "", full
+
+
+def rename_project(new_name):
+    """Rename the OPEN project. Returns (ok, message). Order: check -> Drive folder name -> local folder
+    name -> session/prefs. If the local step fails the Drive name is put back. Refuses while uploads for
+    this project wait in the retry queue or a transcription queue item is in progress."""
+    old = current_project()
+    ok, msg, new = rename_project_check(new_name, old)
+    if not ok:
+        return False, msg
+    if any(i.get("project", "Default") == old for i in _load_sync_queue()):
+        return False, T("Files of this project are still waiting to upload. Retry the upload first.",
+                        "ဒီ project ရဲ့ ဖိုင်တွေ Drive ကို တင်ဖို့ စောင့်နေသေးတယ်။ အရင် ပြန်တင်ပါ။")
+    try:
+        if any(i.get("status") in ("downloading", "transcribing") for i in (load_batch_queue().get("items") or [])):
+            return False, T("A transcription is in progress. Rename after it finishes.",
+                            "Transcribe လုပ်နေတုန်းပါ။ ပြီးမှ နာမည်ပြောင်းပါ။")
+    except Exception:
+        pass
+    _drive_fid = None
+    if drive_available():
+        if not RENAME_ON_DRIVE:
+            return False, T("Rename is not switched on for Google Drive storage yet.",
+                            "Google Drive သိမ်းဆည်းမှုအတွက် နာမည်ပြောင်းတာ မဖွင့်ရသေးပါ။")
+        try:
+            _root = _drive_root_id()
+            _found = _drive_find_folders(old, _root)
+            if len(_found) > 1:
+                return False, T("Drive holds more than one folder with this project's name. Not renamed.",
+                                "Drive ထဲမှာ ဒီ project နာမည်နဲ့ folder တစ်ခုထက်ပိုရှိနေတယ်။ မပြောင်းပါ။")
+            if _drive_find_folders(new, _root):
+                return False, T("A project with that name already exists.", "အဲဒီနာမည်နဲ့ project ရှိပြီးသားပါ။")
+            if _found:
+                _drive_fid = _found[0]["id"]
+                _drive_service().files().update(fileId=_drive_fid, body={"name": new}, fields="id,name").execute()
+                _back = _drive_service().files().get(fileId=_drive_fid, fields="id,name").execute()
+                if _back.get("name") != new:
+                    raise RuntimeError("Drive did not keep the new name")
+        except Exception as e:
+            if _drive_fid:
+                try:
+                    _drive_service().files().update(fileId=_drive_fid, body={"name": old}, fields="id").execute()
+                except Exception:
+                    pass
+            return False, T(f"Drive rename failed — nothing was changed. ({str(e)[:120]})",
+                            f"Drive မှာ နာမည်ပြောင်းလို့ မရပါ — ဘာမှ မပြောင်းပါ။ ({str(e)[:120]})")
+    _src, _dst = BASE_DIR / "projects" / old, BASE_DIR / "projects" / new
+    try:
+        if _src.is_dir():
+            if _dst.exists():
+                raise FileExistsError(str(_dst.name))
+            os.rename(_src, _dst)
+    except Exception as e:
+        if _drive_fid:
+            try:
+                _drive_service().files().update(fileId=_drive_fid, body={"name": old}, fields="id").execute()
+            except Exception:
+                pass
+        return False, T(f"Rename failed — nothing was changed. ({str(e)[:120]})",
+                        f"နာမည်ပြောင်းလို့ မရပါ — ဘာမှ မပြောင်းပါ။ ({str(e)[:120]})")
+    # caches keyed by the old name: drop them so nothing re-creates a folder with the old name
+    for _k in [k for k in _FOLDER_IDS if k[0] == old]:
+        _FOLDER_IDS.pop(_k, None)
+    for _cache in (st.session_state.get("_drive_folder_ids"), _drive_folder_state()["ids"]):
+        if isinstance(_cache, dict):
+            for _k in [k for k in _cache if str(k).endswith("/" + old)]:
+                _cache.pop(_k, None)
+    _pl = [new if n == old else n for n in (st.session_state.get("project_list") or [])]
+    st.session_state["project_list"] = _pl if new in _pl else _pl + [new]
+    st.session_state["active_project"] = new
+    _cc = st.session_state.get("_ui_custom_cache")
+    if isinstance(_cc, dict) and _cc.get("project") == old:
+        _cc["project"] = new
+    _update_ui_prefs(active_project=new)
+    refresh_project_dirs(new)
+    return True, T(f"Project renamed to '{new}'.", f"Project နာမည်ကို '{new}' လို့ ပြောင်းပြီးပါပြီ။")
+
 # --- Client Brief (v3.21, Stage 1; v3.59 Prompt 2 fields): one brief.json
 # per project, in notes/ (Drive notes folder + local). Fields: client info
 # (incl. industry), project info, objectives + research questions, target

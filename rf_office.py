@@ -2903,7 +2903,7 @@ def shell_css(mode: str | None = None) -> str:
 #      "Analysis" (3.1–3.4) and "Report" (3.5 + the tools of the "Export" tab, which then has no tab of its own).
 #      Menu grouping only: stages, sub-step ids, pages and saved data are the same in both modes.
 #      (Local preview without editing the file: environment variable RFO_SPLIT=1.)
-RFO_SPLIT_ANALYSIS_REPORT = False
+RFO_SPLIT_ANALYSIS_REPORT = True
 _O19_PART, _O19_LAST_A = "_rfo19_part", "_rfo19_last_a"
 _O19_NUM = re.compile(r"^\s*\d+\s*[·.\-]?\s+")
 
@@ -3342,16 +3342,117 @@ def _help_card(kind: str) -> None:
     ver = str(st.session_state.get("_rfo_user_tip") or "")
     ver = ver.split(" · ")[-1] if " · " in ver else (ver if ver.startswith("v") else "")
     title = L("About", "App အကြောင်း") if kind == "about" else L("Quick guide", "အသုံးပြုနည်း")
-    body = help_html(kind, ver)
     dlg = getattr(st, "dialog", None)
     if callable(dlg):
-        @dlg(title)
+        try:
+            deco = dlg(title, width="large")
+        except TypeError:
+            deco = dlg(title)
+
+        @deco
         def _show():
-            st.markdown(body, unsafe_allow_html=True)
+            _help_body(kind, ver)
         _show()
     else:  # very old Streamlit: an ordinary box under the ribbon
         st.info(title)
-        st.markdown(body, unsafe_allow_html=True)
+        _help_body(kind, ver)
+
+
+def office21_module(name: str):
+    """rf_timeline / rf_help / rf_trash from the same folder, or None. Cached so a failed import is not retried."""
+    key = "_O21_MOD_" + name
+    if key in globals():
+        return globals()[key]
+    mod = None
+    try:
+        import importlib
+        mod = importlib.import_module(name)
+    except Exception:  # noqa: BLE001 — a missing or broken feature file must never take the app down
+        mod = None
+    globals()[key] = mod
+    return mod
+
+
+def timeline_ready(G) -> bool:
+    G = G if isinstance(G, dict) else {}
+    return (office21_module("rf_timeline") is not None and callable(G.get("substep_status"))
+            and callable(G.get("store_write_text")) and G.get("NOTES_DIR") is not None)
+
+
+def trash_ready(G) -> bool:
+    mod = office21_module("rf_trash")
+    try:
+        return bool(mod is not None and mod._need(G) and callable(G.get("_delete_project_file")))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _help_focus():
+    """Sub-step to mark in the Help guide. Not wired yet (the open sub-step is app.py state): always None."""
+    return None
+
+
+def _help_body(kind: str, ver: str) -> None:
+    """Help content: rf_help (office21, item 27) when the file is there, else the short built-in text."""
+    mod = office21_module("rf_help")
+    if mod is not None:
+        try:
+            mod.render_help(st, L, kind, ver, _help_focus())
+            return
+        except Exception:  # noqa: BLE001
+            pass
+    st.markdown(help_html(kind, ver), unsafe_allow_html=True)
+
+
+def _bs_rename_do(G) -> None:
+    """Callback of File > Info > Rename: hands the typed name to the app's own rename_project()."""
+    ss = st.session_state
+    try:
+        ok, msg = G["rename_project"](ss.get("rfo_bs_rename_to") or "")
+    except Exception as e:  # noqa: BLE001
+        ok, msg = False, L("Rename failed — nothing was changed.", "နာမည်ပြောင်းလို့ မရပါ — ဘာမှ မပြောင်းပါ။") + " (" + str(e)[:120] + ")"
+    ss["_rfo_bs_rename_msg"] = (bool(ok), str(msg))
+    if ok:
+        ss["rfo_bs_rename_to"] = ""
+
+
+def rename_state(G, cur) -> str:
+    """'ok' (show the form), 'drive_off' (Drive storage: switched off), '' (no rename here). Pure given G."""
+    G = G if isinstance(G, dict) else {}
+    if not callable(G.get("rename_project")) or not cur or cur == "Default":
+        return ""
+    try:
+        if callable(G.get("_is_placeholder_name")) and G["_is_placeholder_name"](cur):
+            return ""
+        if callable(G.get("drive_available")) and G["drive_available"]() and not G.get("RENAME_ON_DRIVE"):
+            return "drive_off"
+    except Exception:  # noqa: BLE001
+        return ""
+    return "ok"
+
+
+def _bs_rename(G, cur) -> None:
+    """File > Info > Rename project (office21, item 28). The work is the app's rename_project()."""
+    state = rename_state(G, cur)
+    if not state:
+        return
+    ss = st.session_state
+    st.markdown('<div class="rfo-bs-h2">' + _esc(L("Rename project", "Project နာမည်ပြောင်းရန်")) + "</div>", unsafe_allow_html=True)
+    msg = ss.pop("_rfo_bs_rename_msg", None)
+    if msg:
+        (st.success if msg[0] else st.error)(msg[1])
+    if state == "drive_off":
+        st.markdown('<p class="rfo-bs-note">' + _esc(L(
+            "Rename is not switched on for Google Drive storage yet (it has to be tested once on a test project first).",
+            "Google Drive သိမ်းဆည်းမှုအတွက် နာမည်ပြောင်းတာ မဖွင့်ရသေးပါ (စမ်းသပ် project တစ်ခုမှာ အရင် တစ်ခါစမ်းရပါမယ်)။")) + "</p>",
+            unsafe_allow_html=True)
+        return
+    st.markdown('<p class="rfo-bs-note">' + _esc(L(
+        "Only the name changes. The files inside the project stay as they are. Letters, numbers, spaces, - and _ only.",
+        "နာမည်ပဲ ပြောင်းပါတယ်။ Project ထဲက ဖိုင်တွေ အရင်အတိုင်း ရှိပါတယ်။ စာလုံး၊ ဂဏန်း၊ space၊ - နဲ့ _ ပဲ သုံးပါ။")) + "</p>", unsafe_allow_html=True)
+    with st.container(key="rfo_bs_rename", horizontal=True, vertical_alignment="bottom"):
+        st.text_input(L("New name", "နာမည်အသစ်"), key="rfo_bs_rename_to", max_chars=80, placeholder=str(cur).split(" -- ")[-1])
+        st.button(L("Rename", "နာမည်ပြောင်းမယ်"), key="rfo_bs_rename_go", icon=":material/edit:", on_click=_bs_rename_do, args=(G,))
 
 
 # ---- H6 · File backstage ---------------------------------------------------------------------------------
@@ -3542,6 +3643,10 @@ def _bs_info(G) -> None:
     except Exception:  # noqa: BLE001
         pass
     try:
+        _bs_rename(G, cur)                                       # office21 · item 28
+    except Exception:  # noqa: BLE001 — the Info view must never fail over the rename box
+        pass
+    try:
         files = G["_rfo_recent_files"](8) if callable(G.get("_rfo_recent_files")) else []
     except Exception:  # noqa: BLE001
         files = []
@@ -3560,7 +3665,10 @@ def backstage_items(G) -> list:
     Only items whose function exists. Pure given G."""
     G = G if isinstance(G, dict) else {}
     go = callable(G.get("_rfo_goto"))
-    out = [("home", "Home", "Home", ":material/home:", "view", "home")]
+    # office21 · J1: "Home" leaves the File screen for the Dashboard on the first click (it used to be a
+    # view that stayed inside the File screen). Without the app's page switch it stays a view, as before.
+    out = [("home", "Home", "Home", ":material/home:", "page", "Dashboard") if go
+           else ("home", "Home", "Home", ":material/home:", "view", "home")]
     if go:
         out.append(("new", "New", "အသစ်", ":material/note_add:", "page", "New Project"))
     if templates_count():
@@ -3569,6 +3677,10 @@ def backstage_items(G) -> list:
     out.append(("-", "", "", "", "sep", None))
     if callable(G.get("substep_status")):
         out.append(("info", "Info", "အချက်အလက်", None, "view", "info"))
+    if timeline_ready(G):                                        # office21 · item 23
+        out.append(("timeline", "Timeline", "အချိန်ဇယား", None, "view", "timeline"))
+    if trash_ready(G):                                           # office21 · item 26
+        out.append(("trash", "Trash", "Trash", None, "view", "trash"))
     if callable(G.get("_rfo_open_substep")):
         out.append(("export", "Export", "ထုတ်ယူရန်", None, "sub", "3.5"))
     if go:
@@ -3582,7 +3694,7 @@ def render_backstage(G) -> None:
     G = G if isinstance(G, dict) else {}
     ss = st.session_state
     items = backstage_items(G)
-    views = [it[5] for it in items if it[4] == "view"]
+    views = [it[5] for it in items if it[4] == "view"] + ["home"]   # "home" = the start view File opens on
     view = ss.get(_BS_VIEW) if ss.get(_BS_VIEW) in views else "home"
     with st.container(key="rfo_bs", horizontal=True):
         with st.container(key="rfo_bs_side"):
@@ -3612,11 +3724,19 @@ def render_backstage(G) -> None:
                     mod.render_templates_page(st)
             elif view == "info":
                 _bs_info(G)
+            elif view == "timeline":
+                cur = G["current_project"]() if callable(G.get("current_project")) else ""
+                st.markdown('<div class="rfo-bs-h1">' + _esc(L("Timeline", "အချိန်ဇယား")) + " — " + _esc(cur) + "</div>", unsafe_allow_html=True)
+                office21_module("rf_timeline").render_timeline_page(st, G, L)
+            elif view == "trash":
+                cur = G["current_project"]() if callable(G.get("current_project")) else ""
+                st.markdown('<div class="rfo-bs-h1">' + _esc(L("Trash", "Trash")) + " — " + _esc(cur) + "</div>", unsafe_allow_html=True)
+                office21_module("rf_trash").render_trash_page(st, G, L)
             elif view == "help":
                 ver = str(ss.get("_rfo_user_tip") or "")
                 ver = ver.split(" · ")[-1] if " · " in ver else ""
                 st.markdown('<div class="rfo-bs-h1">' + _esc(L("Help", "အကူအညီ")) + "</div>", unsafe_allow_html=True)
-                st.markdown(help_html("guide", ver), unsafe_allow_html=True)
+                _help_body("guide", ver)
             elif view == "open":
                 st.markdown('<div class="rfo-bs-h1">' + _esc(L("Open", "ဖွင့်ရန်")) + "</div>", unsafe_allow_html=True)
                 st.markdown('<span class="rfo-bs-tab">' + _esc(L("Projects", "Project များ")) + "</span>", unsafe_allow_html=True)
@@ -3645,6 +3765,12 @@ def shell_ribbon(groups, key: str = "rfo_rib") -> None:
     except Exception:  # noqa: BLE001 — never lose the ribbon over a label
         pass
     shown = groups
+    try:                                                         # office21 · item 26: keep a trash copy on delete
+        _tm = office21_module("rf_trash")
+        if _tm is not None:
+            _tm.install(_m16_app(groups))
+    except Exception:  # noqa: BLE001
+        pass
     if menu == MENU_FILE[0]:
         _shell_ribbon_pre16(groups, key)
         try:
@@ -3665,3 +3791,26 @@ def shell_ribbon(groups, key: str = "rfo_rib") -> None:
     kind = st.session_state.pop(_MENU_HELP, None)
     if kind:
         _help_card(kind)
+
+
+# ================= office21 =================================================================================
+# J1 · File screen: the side item "Home" closes the File screen and opens the Dashboard (see backstage_items).
+# J2 · language button: the Myanmar label gets its own room — title bar: wider button, taller line box, nothing
+#      clipped; View ribbon "Language" tool: a clear gap under the icon, a taller line box and no line clamp, so
+#      the tall Myanmar letters are not cut by the label box or touched by the icon. Glyph shapes are untouched.
+_SHELL21_CSS = """
+[data-testid="stDialog"] .rfh{max-height:calc(100vh - 13rem);overflow-y:auto;padding-right:.4rem}
+.st-key-rfo_tools [class*="st-key-rfo_ntabx_0"] button{min-width:5.6rem!important;padding:0 1rem!important;overflow:visible!important}
+.st-key-rfo_tools [class*="st-key-rfo_ntabx_0"] button>div,.st-key-rfo_tools [class*="st-key-rfo_ntabx_0"] button>div>span{overflow:visible!important;height:auto!important;max-height:none!important}
+.st-key-rfo_tools [class*="st-key-rfo_ntabx_0"] button p{font-size:.929rem!important;line-height:2!important;padding:0 .143rem!important}
+.st-key-rfo_rib .st-key-rfo_rt_m_lang button>div>span{gap:.5rem!important}
+.st-key-rfo_rib .st-key-rfo_rt_m_lang button>div,.st-key-rfo_rib .st-key-rfo_rt_m_lang button>div>span,.st-key-rfo_rib .st-key-rfo_rt_m_lang button [data-testid="stMarkdownContainer"]{overflow:visible!important;height:auto!important;max-height:none!important}
+.st-key-rfo_rib .st-key-rfo_rt_m_lang button p{font-family:"Noto Sans Myanmar","Pyidaungsu","Myanmar Text","Segoe UI",system-ui,sans-serif!important;display:block!important;-webkit-line-clamp:unset!important;overflow:visible!important;font-size:.857rem!important;line-height:2!important;min-height:0!important;white-space:nowrap!important;padding:0 .143rem!important}
+.st-key-rfo_rib .st-key-rfo_rt_m_lang button{min-width:4.6rem!important;overflow:visible!important}
+"""
+_shell_css_pre21 = shell_css
+
+
+def shell_css(mode: str | None = None) -> str:
+    """office21: the same shell CSS plus the language-label room (J2). Pure."""
+    return _shell_css_pre21(mode) + _SHELL21_CSS
