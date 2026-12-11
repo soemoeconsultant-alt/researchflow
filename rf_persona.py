@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
 import statistics
 from datetime import datetime
 from pathlib import Path
@@ -744,8 +745,10 @@ def dimension_ids(codebook):
 
 # --- transcript pieces (read only) ----------------------------------------------------------
 _TS = r"\[(\d{1,3}:\d{2}(?::\d{2})?)\]"
+# office27: the transcription also writes the label as **Speaker 1:** , **Speaker 1**: or [Speaker 1]: —
+# all three are read as the same label (before this, such a turn was glued onto the turn above).
 _TURN_RE = re.compile(
-    r"^\s*(?:" + _TS + r"\s*)?(Speaker\s*\d+|Moderator|Respondent|Interviewer)\s*:\s*(?:" + _TS + r"\s*)?(.*)$",
+    r"^\s*(?:" + _TS + r"\s*)?[\*\[]*\s*(Speaker\s*\d+|Moderator|Respondent|Interviewer)\s*[\]\*]*\s*:\s*\**\s*(?:" + _TS + r"\s*)?(.*)$",
     re.IGNORECASE)
 
 
@@ -781,12 +784,34 @@ def piece_speakers(turns):
     for t in turns:
         sp = t["speaker"]
         if sp not in idx:
-            idx[sp] = {"speaker": sp, "turns": 0, "first_time": t["time"], "sample": t["text"][:140]}
+            idx[sp] = {"speaker": sp, "turns": 0, "first_time": t["time"], "sample": _clip(t["text"], 140)}
             out.append(idx[sp])
         idx[sp]["turns"] += 1
         if not idx[sp]["first_time"] and t["time"]:
             idx[sp]["first_time"] = t["time"]
     return out
+
+
+# office27: word-for-word matching that survives how Myanmar text is typed. Spaces are optional in Myanmar
+# writing, and a copy of a quote can differ from the transcript only in spaces, zero-width marks or the
+# order-equivalent Unicode form. Those are ignored; every letter must still be the same. Never a guess.
+_ZW_RE = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
+
+
+def _qnorm(v):
+    return re.sub(r"\s+", "", _ZW_RE.sub("", unicodedata.normalize("NFC", _txt(v))))
+
+
+def _clip(text, n=140):
+    """First n characters, never ending between a letter and its attached marks (Myanmar vowel signs,
+    medials, asat) — a cut there shows a broken glyph."""
+    s = _txt(text)
+    if len(s) <= n:
+        return s
+    cut = n
+    while cut > 0 and (unicodedata.category(s[cut]) in ("Mn", "Mc", "Me") or s[cut - 1] == "\u1039"):
+        cut -= 1
+    return s[:cut or n]
 
 
 def find_quote_time(quote, speaker, turns):
@@ -797,7 +822,8 @@ def find_quote_time(quote, speaker, turns):
     if len(q) < 8:
         return ""
     sp = _txt(speaker)
-    hits = [t for t in turns if q in _txt(t["text"]) and (not sp or _txt(t["speaker"]).lower() == sp.lower())]
+    qn = _qnorm(q)
+    hits = [t for t in turns if qn in _qnorm(t["text"]) and (not sp or _txt(t["speaker"]).lower() == sp.lower())]
     return hits[0]["time"] if len(hits) == 1 else ""
 
 
@@ -848,7 +874,8 @@ def piece_candidates(quote, known):
 def _quote_in_turns(quote, speaker, turns):
     q = _txt(quote).strip("\"'“”‘’ ")
     sp = _txt(speaker).lower()
-    return any(q in _txt(t["text"]) and (not sp or _txt(t["speaker"]).lower() == sp) for t in turns or [])
+    qn = _qnorm(q)
+    return bool(qn) and any(qn in _qnorm(t["text"]) and (not sp or _txt(t["speaker"]).lower() == sp) for t in turns or [])
 
 
 def resolve_piece(quote, known, turns_of=None):
@@ -1353,7 +1380,7 @@ def render_speakers(store, L, pieces, read_piece, quotes=None, save_quotes=None,
     id_opts = list(dict.fromkeys(ids + [x for r in recs for x in [r["Participant ID"]] if x]))
     # office13: widths chosen so every column shows at ~1280px page width (no sideways scrolling)
     cc = {"Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=84),
-          "First words": st.column_config.TextColumn(L("First words", "ပထမဆုံး စကား"), width=128,
+          "First words": st.column_config.TextColumn(L("First words", "ပထမဆုံး စကား"), width=180,
                                                      help=L("The speaker's first words in this piece. Open 'Read one speaker's turns' below for all of them.", "ဒီအပိုင်းထဲက သူ့ပထမဆုံး စကား။ အားလုံးဖတ်ချင်ရင် အောက်က 'Speaker တစ်ယောက်ရဲ့ စကားတွေ ဖတ်မယ်' ကို ဖွင့်ပါ။")),
           "Turns": st.column_config.NumberColumn(L("Turns", "အကြိမ်"), width=52),
           "First time": st.column_config.TextColumn(L("From", "စချိန်"), width=58, help=L("Time of this speaker's first turn in the piece", "ဒီအပိုင်းထဲ သူ စပြောတဲ့အချိန်")),
@@ -1504,10 +1531,10 @@ def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_
                                 column_order=["Check", "Quote", "Speaker", "Piece", "Time", "Department", "Participant", "EVP", "Unclear"],
                                 column_config={"Check": st.column_config.TextColumn(L("Check", "စစ်ချက်"), width=92,
                                                                                     help=L("✓ ready = has a piece and a time · ⚠ = what is still missing", "✓ ရပြီ = အပိုင်းနဲ့ အချိန် ပါပြီ · ⚠ = လိုသေးတာ")),
-                                               "Quote": st.column_config.TextColumn(L("Quote", "Quote"), width=166,
+                                               "Quote": st.column_config.TextColumn(L("Quote", "Quote"), width=220,
                                                                                     help=L("Start of the quote — the full text is in 'Full quotes and details' below", "Quote အစ — စာသားအပြည့်က အောက်က 'Quote အပြည့်နဲ့ အသေးစိတ်' မှာ")),
                                                "Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=80),
-                                               "Piece": st.column_config.SelectboxColumn(L("Piece", "အပိုင်း"), options=p_opts, width=150,
+                                               "Piece": st.column_config.SelectboxColumn(L("Piece", "အပိုင်း"), options=p_opts, width=210,
                                                                                          help=L("The transcript piece this quote is in", "ဒီ quote ပါတဲ့ transcript အပိုင်း")),
                                                "Time": st.column_config.TextColumn(L("Time", "အချိန်"), width=74,
                                                                                    help=L("As written in the transcript, e.g. 00:10", "Transcript ထဲက အတိုင်း၊ ဥပမာ 00:10")),

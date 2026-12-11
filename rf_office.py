@@ -527,8 +527,10 @@ def render_dashboard(project: str, substeps, kpis, code_rows=None, file_rows=Non
 # _EV_TURN_RE at v4.10), with the FGD template's optional [MM:SS] stamp on
 # either side of the label.
 _TS = r"\[(\d{1,3}:\d{2}(?::\d{2})?)\]"
+# office27: the transcription also writes the label as **Speaker 1:** , **Speaker 1**: or [Speaker 1]: —
+# all three are read as the same label (before this, such a turn was glued onto the turn above).
 _TURN_RE = re.compile(
-    r"^\s*(?:" + _TS + r"\s*)?(Speaker\s*\d+|Moderator|Respondent|Interviewer)\s*:\s*(?:" + _TS + r"\s*)?(.*)$",
+    r"^\s*(?:" + _TS + r"\s*)?[\*\[]*\s*(Speaker\s*\d+|Moderator|Respondent|Interviewer)\s*[\]\*]*\s*:\s*\**\s*(?:" + _TS + r"\s*)?(.*)$",
     re.IGNORECASE)
 
 
@@ -2101,7 +2103,7 @@ def nav_veil() -> None:
     label = L("Opening…", "ဖွင့်နေသည်…")
     css = _STYLE_ONLY
     if not ss.get("_rfo_ran26"):                # office26 (N5): first run of a session — an "Opening…" card
-        ss["_rfo_ran26"] = True                 # until the title bar is drawn (same single style element)
+        ss["_rfo_ran26"] = True                 # until the run has finished drawing (same single style element)
         css += _SPLASH26 % ("ResearchFlow Master — " + label)
     if flagged or hard or moved:
         css += (_VEIL_CSS % label) + _VEIL8_EXTRA
@@ -4167,12 +4169,15 @@ def shell_css(mode: str | None = None) -> str:
 # N4 · a new session whose address names a sub-step (?rfo=1.2 — a direct link, or a reload) opens that
 #      sub-step straight away, once, instead of the Dashboard with a "session restarted" note
 #      (RFO_RESUME_AUTO; set False to get the note back). If opening fails the note is shown as before.
-# N5 · first run of a session: an "Opening…" card until the title bar is drawn (_SPLASH26, added to the one
-#      style element nav_veil already writes). It never covers a screen that has a button or an input (the
-#      sign-in screen) and takes no clicks.
-# N6 · Team wiring point follows app.py office25 (see RFO_TEAM_SECTION_FN); flag still OFF.
-_SPLASH26 = ('.stApp:not(:has(.rfo-title)):not(:has([data-testid="stMainBlockContainer"] button))'
-             ':not(:has([data-testid="stMainBlockContainer"] input))::before{content:"%s";position:fixed;inset:0;'
+# N5 · first run of a session: an "Opening…" card until the run has finished drawing (_SPLASH26, added to
+#      the one style element nav_veil already writes). office27: the old rule hid the card as soon as the
+#      title bar was drawn — but the slow part of a first run (the Drive sync, app.py ~11238) comes AFTER
+#      the title bar, so the card never showed (live: ~20 s white + spinner; local slow harness: never
+#      seen). Now it shows once the title bar exists and hides when the status bar (drawn at the end of
+#      the run) appears. It still never covers the sign-in screen (no title bar there) or an error box,
+#      and takes no clicks.
+_SPLASH26 = ('.stApp:has(.rfo-title):not(:has(.rfo-status)):not(:has([data-testid="stException"]))'
+             '::before{content:"%s";position:fixed;inset:0;'
              'display:grid;place-items:center;font:600 1.05rem/1.4 system-ui,sans-serif;color:#0f5132;'
              'background:#f3f6f4;z-index:5;pointer-events:none}')
 _STEP_STATE_FNS = ((1, "_s1_substep_state"), (2, "_s2_substep_state"), (3, "_s3_substep_state"))
