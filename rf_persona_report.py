@@ -166,7 +166,7 @@ def analysis_to_docx_clean(analysis_text, title_text, out_path,
 
 
 def topline_text_with_quotes(brief, analysis_text, source_name="",
-                             quotes=None, max_quotes=3):
+                             quotes=None, max_quotes=1):
     """Topline DOCX text (blocker 4: was 9 lines, no verbatim quote).
     Headline findings from the analysis Executive Summary / Key
     Findings section + verbatim quotes (blockquote lines from the
@@ -209,7 +209,7 @@ def topline_text_with_quotes(brief, analysis_text, source_name="",
                 if q:
                     verbatim.append((q, source_name))
     if verbatim:
-        lines += ["", "## What participants said (verbatim)"]
+        lines += ["", "## Proof quote (verbatim, one only)"]
         for text, src in verbatim[:max_quotes]:
             lines.append('"%s"%s' % (text, " — %s" % src if src else ""))
     if source_name:
@@ -623,7 +623,7 @@ def build_persona_content(personas, quotes, codebook, respondents=None,
         roles = Counter(_txt(by_id.get(m, {}).get("position"))
                         or "Not specified" for m in members)
         top = topic_frequency(own, codebook, len(members))[:3]
-        best = max(own, key=lambda q: len(str(q.get("quote") or "")))
+        best = min(own, key=lambda q: len(str(q.get("quote") or "")))
         persona_slides.append({
             "headline": "%s — %s" % (
                 name, _fmt_share(len(members), mapped)),
@@ -782,14 +782,30 @@ def build_persona_content(personas, quotes, codebook, respondents=None,
                           "Groups: %s" % (", ".join(r["groups"])
                                           or "—"))
                          for r in freq[:3]]},
-        "culture_evidence": ([{
-            "headline": "Evidence — verbatim, role-tagged only",
-            "question": "Coded quotes (text + piece + timestamp)",
-            "quote": ev_rows[0][1] if ev_rows else "",
-            "n": freq[0]["n_people"] if freq else None,
-            "total": mapped,
-            "source": "coded_quotes.json",
-            "rows": ev_rows}] if ev_rows else []),
+        # Findings-first: one slide per top topic — conclusion,
+        # evidence summary, interpretation, one short proof quote.
+        "culture_evidence": [{
+            "headline": "%s — %s" % (r["topic"], r["share"]),
+            "finding": "%s is a leading coded topic (%s)."
+                       % (r["topic"], r["share"]),
+            "evidence_summary": "%d mentions · %s · groups: %s"
+                                % (r["mentions"], r["share"],
+                                   ", ".join(r["groups"]) or "—"),
+            "interpretation": ("Raised across groups — treat as a "
+                               "shared pattern."
+                               if len(r["groups"]) > 1 else
+                               "Raised in one group — treat as "
+                               "group-specific."),
+            "implication": "", "recommendation": "",
+            "quote": next((str(q.get("quote") or "") for q in
+                           sorted(clean, key=lambda q: len(
+                               str(q.get("quote") or "")))
+                           if r["code"] in {_txt(c) for c in
+                                            q.get("codes") or []}),
+                          ""),
+            "n": r["n_people"], "total": mapped,
+            "source": "coded_quotes.json", "rows": []}
+            for r in freq[:4]],
         "personas": persona_slides,
         "evp_gap": ({"headline": "EVP gap — promised vs felt",
                      "col_widths": [3.6, 1.4, 2.4, 2.4, 1.5],
@@ -1183,7 +1199,9 @@ def _quote_tag(q):
 def _pick_quotes(rows, limit=3):
     """Display quotes: verbatim, name-free, spread across groups."""
     usable = [q for q in rows if not q["name_in_quote"]]
-    usable.sort(key=lambda q: (-len(q["quote"]), q["piece"], q["time"]))
+    # Findings-first: ONE short verbatim proof — shortest usable
+    # quote first, verbatim, never truncated.
+    usable.sort(key=lambda q: (len(q["quote"]), q["piece"], q["time"]))
     picked, seen_groups = [], set()
     for q in usable:
         if q["group"] not in seen_groups:
@@ -1258,9 +1276,12 @@ def _dg_link(rows, codes, meta, dg_sections):
 
 
 def _finding(rows, codes, meta, dg_sections, groups_total, label):
-    """One finding slide spec: headline-as-title from counts only,
-    3–5 keyword blocks, 1–3 verbatim quotes, groups-raised tag,
-    guide-question link. No claim beyond the coded data."""
+    """One findings-first slide spec (owner 2026-12-12): headline
+    conclusion from counts, evidence summary (mentions, groups,
+    sentiment pattern), interpretation from the counted pattern
+    only, ONE short verbatim quote as proof. Implication /
+    recommendation are left for config/analysis text — never
+    invented from counts. No claim beyond the coded data."""
     if not rows:
         return None
     counts = Counter(c for q in rows for c in q["codes"] if c in codes)
@@ -1290,8 +1311,20 @@ def _finding(rows, codes, meta, dg_sections, groups_total, label):
             break
         keywords.append(pad)
     return {"headline": headline, "keywords": keywords[:5],
+            "finding": headline,
+            "evidence_summary": "%d mentions · raised in %d of %d "
+                                "groups · %d positive / %d negative "
+                                "mentions" % (sum(counts.values()),
+                                              len(groups),
+                                              groups_total, pos, neg),
+            "interpretation": ("Pattern is broad across groups."
+                               if len(groups) > 1 else
+                               "Pattern is concentrated in one "
+                               "group — read as group-specific, "
+                               "not company-wide."),
+            "implication": "", "recommendation": "",
             "quotes": [{"quote": q["quote"], "tag": _quote_tag(q)}
-                       for q in _pick_quotes(rows, 3)],
+                       for q in _pick_quotes(rows, 1)],
             "groups_raised": "Groups raised: %s (%d of %d)"
                              % (", ".join(groups) or "—", len(groups),
                                 groups_total),
@@ -1388,7 +1421,7 @@ def _persona_blocks(persona, quotes, participants, meta, mapped_total):
         "groups": sorted({p["group"] for p in people if p["group"]}),
         "service": sorted({p["service"] for p in people if p["service"]}),
         "quotes": [{"quote": q["quote"], "tag": _quote_tag(q)}
-                   for q in _pick_quotes(own, 2)],
+                   for q in _pick_quotes(own, 1)],
         "empty": not own}
 
 
@@ -2393,7 +2426,16 @@ def render_realshape_pptx(content, output_path, theme=None,
                 txt(s, bx + 0.15, y + 1.05, bw - 0.3, 0.42, k["detail"],
                     9.5, color="muted")
             y += 1.7
-            for q in f["quotes"]:
+            for _label, _key in (("EVIDENCE", "evidence_summary"),
+                                 ("INTERPRETATION", "interpretation"),
+                                 ("BUSINESS IMPLICATION", "implication"),
+                                 ("RECOMMENDATION", "recommendation")):
+                if f.get(_key):
+                    txt(s, M, y, CW, 0.3,
+                        "%s: %s" % (_label, f[_key]), 11.5, bold=True,
+                        color="primary_mid")
+                    y += 0.34
+            for q in f["quotes"][:1]:
                 rect(s, M, y, CW, 0.92, "takeaway_bg", rounded=True)
                 rect(s, M, y, 0.07, 0.92, "accent")
                 txt(s, M + 0.25, y + 0.08, CW - 0.5, 0.5,
@@ -2590,7 +2632,7 @@ def build_group_docx(group, personas, quotes, codebook, output_path,
         doc.add_paragraph("Keywords: " + "; ".join(
             "%s (%d mentions)" % (k["keyword"], k["mentions"])
             for k in f["keywords"]))
-        for q in f["quotes"][:2]:
+        for q in f["quotes"][:1]:
             doc.add_paragraph('"%s" — %s' % (q["quote"], q["tag"]))
         doc.add_paragraph("%s · Guide: %s" % (
             f["groups_raised"], f["dg_link"] or "not mapped"))
@@ -2634,8 +2676,8 @@ def build_group_docx(group, personas, quotes, codebook, output_path,
     for stage in ("now", "next", "later"):
         doc.add_paragraph("%s: %s" % (stage.upper(),
                                       " ".join(plan[stage])))
-    doc.add_heading("8. Key quotes (verbatim)", level=1)
-    for q in _pick_quotes(gq, 3):
+    doc.add_heading("8. Proof quote (verbatim, one only)", level=1)
+    for q in _pick_quotes(gq, 1):
         doc.add_paragraph('"%s" — %s' % (q["quote"], _quote_tag(q)))
     doc.add_heading("9. Still missing", level=1)
     _no_data = [t for k, t, _w, _j in SECTION_CATALOG

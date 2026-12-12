@@ -296,10 +296,136 @@ def save_selected(payload, store_write):
                        json.dumps(payload, ensure_ascii=False, indent=1))
 
 
+# --- office46: selected-only scope for analysis/report + AI suggestion ---
+# Owner direction (2026-12-12): the report does not need everything —
+# analysis and report continue on the SELECTED themes/quotes only.
+# The AI may propose the selection; the person checks/edits it and
+# only the person's Save writes notes/themes_selected.json.
+
+def selection_counts(payload):
+    """Python base counts: kept X of Y themes, A of B quotes."""
+    if not payload:
+        return None
+    kept = payload.get("kept_themes") or []
+    removed = payload.get("removed_themes") or []
+    removed_q = set(payload.get("removed_quote_ids") or [])
+    kept_q = {q for t in kept for q in t.get("quote_ids", [])} - removed_q
+    base_q = (payload.get("base") or {}).get("quotes")
+    if not base_q:
+        base_q = len({q for t in kept + removed
+                      for q in t.get("quote_ids", [])})
+    return {"kept_themes": len(kept),
+            "total_themes": len(kept) + len(removed),
+            "kept_quotes": len(kept_q), "total_quotes": int(base_q or 0)}
+
+
+def base_caption(payload):
+    """(EN, MM) caption stating the selected base, or None."""
+    c = selection_counts(payload)
+    if not c:
+        return None
+    return (f"Selected themes only: kept {c['kept_themes']} of "
+            f"{c['total_themes']} themes, {c['kept_quotes']} of "
+            f"{c['total_quotes']} quotes. Removed themes/quotes do "
+            f"not enter analysis/report.",
+            f"ရွေးထားတဲ့ theme ပဲ: theme {c['total_themes']} ခုအနက် "
+            f"{c['kept_themes']} ခု၊ quote {c['total_quotes']} ခုအနက် "
+            f"{c['kept_quotes']} ခု ထားတယ်။ ဖယ်ထားတာတွေ "
+            f"analysis/report ထဲ မဝင်ဘူး။")
+
+
+def scope_block(payload):
+    """Prompt block restricting analysis to kept themes; '' if none."""
+    if not payload or not payload.get("kept_themes"):
+        return ""
+    c = selection_counts(payload)
+    kept = "; ".join(
+        f"{t.get('name','')} [{t.get('category','')}] "
+        f"(keywords: {', '.join(t.get('keywords', [])[:6])})"
+        for t in payload["kept_themes"])
+    removed = "; ".join(t.get("name", "")
+                         for t in payload.get("removed_themes") or [])
+    return (
+        "\n\nSELECTED THEMES ONLY (human selection, 3.3 Coding): "
+        f"analyse ONLY these kept themes ({c['kept_themes']} of "
+        f"{c['total_themes']} themes, {c['kept_quotes']} of "
+        f"{c['total_quotes']} coded quotes): {kept}. "
+        + (f"Do NOT analyse or report these removed themes: {removed}. "
+           if removed else "")
+        + "Evidence rule unchanged: verbatim quotes only, never invent.")
+
+
+def _theme_terms(theme):
+    terms = [str(theme.get("name") or "").lower()]
+    terms += [str(k).lower() for k in theme.get("keywords", [])]
+    return [t for t in terms if len(t) >= 4]
+
+
+def text_in_scope(text, payload):
+    """Generic report text filter: drop text that clearly belongs to
+    a removed theme (name/keyword match) unless it also matches a
+    kept theme. No selection = everything in scope."""
+    if not payload or not payload.get("kept_themes"):
+        return True
+    low = str(text or "").lower()
+    if any(t in low for th in payload["kept_themes"]
+           for t in _theme_terms(th)):
+        return True
+    return not any(t in low
+                   for th in payload.get("removed_themes") or []
+                   for t in _theme_terms(th))
+
+
+def filter_texts(texts, payload):
+    return [t for t in texts or [] if text_in_scope(t, payload)]
+
+
+def ai_suggest_prompt(themes, objectives=""):
+    """AI proposes keep/remove per theme from evidence counts only
+    (no quote text, no names). Human checks before any save."""
+    lines = []
+    for t in themes or []:
+        c = t.get("counts") or {}
+        people = c.get("people") or c.get("speakers_unmapped") or 0
+        lines.append(
+            f"{t['id']} | {t.get('name','')} | category: "
+            f"{t.get('category','')} | {c.get('quotes',0)} quote(s), "
+            f"{people} people/speaker(s) | keywords: "
+            f"{', '.join(t.get('keywords', [])[:8])}")
+    return (
+        "You help a market researcher select which themes enter the "
+        "analysis/report. The report does not need everything.\n"
+        + (f"Research objectives: {objectives}\n" if objectives else "")
+        + "Themes with Python evidence counts:\n" + "\n".join(lines)
+        + "\nFor EACH theme id above, reply one line exactly:\n"
+          "<theme_id> | keep | <short reason citing the counts/objective>\n"
+          "or <theme_id> | remove | <short reason>\n"
+          "Use only the counts/objective given. Never invent evidence. "
+          "Prefer keep when evidence is strong or objective-relevant; "
+          "remove thin, duplicated or off-objective themes. "
+          "A human will check and may override every line.")
+
+
+def parse_ai_suggestion(text, themes):
+    """{theme_id: {decision, reason}} — invented ids dropped."""
+    valid = {t["id"] for t in themes or []}
+    out = {}
+    for line in str(text or "").splitlines():
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) < 2 or parts[0] not in valid:
+            continue
+        decision = parts[1].lower()
+        if decision not in ("keep", "remove"):
+            continue
+        out[parts[0]] = {"decision": decision,
+                         "reason": parts[2] if len(parts) > 2 else ""}
+    return out
+
+
 # --- Streamlit UI (st passed in by app.py) ---
 
 def render_themes_section(st, T, quotes, codebook, notes_dir, store_write,
-                          flash=None):
+                          flash=None, ask_ai=None, objectives=""):
     with st.expander(T("Themes — pick what is needed (colour highlight)",
                        "Theme များ — လိုတာရွေးပါ (အရောင် highlight)")):
         st.caption(T(
@@ -316,7 +442,44 @@ def render_themes_section(st, T, quotes, codebook, notes_dir, store_write,
             st.info(T("No coded quotes yet — attach codes in the Quotes grid above first.",
                       "Coded quote မရှိသေးဘူး — အပေါ် Quotes grid မှာ code အရင် တပ်ပါ။"))
             return
+        # office46: AI proposes, human checks — never auto-saved.
+        suggestion = st.session_state.get("rfo_theme_ai_suggestion") or {}
+        if ask_ai is not None:
+            st.caption(T(
+                "⚠️ AI suggest uses AI: 1 call (free quota limited). "
+                "AI proposes keep/remove with a reason; you check/edit "
+                "the boxes below, then Save. Nothing is saved by AI.",
+                "⚠️ AI suggest က AI သုံးတယ်: ၁ ကြိမ် (free quota အကန့်အသတ်ရှိ)။ "
+                "AI က ထား/ဖယ် အကြောင်းပြချက်နဲ့ အဆိုပြုမယ်; အောက်က box တွေကို "
+                "စစ်ပြင်ပြီး Save ပါ။ AI က ဘာမှ မသိမ်းဘူး။"))
+            if st.button(T("🤖 AI suggest selection", "🤖 AI ရွေးချယ်မှု အကြံပြု"),
+                         key="rfo_theme_ai_suggest"):
+                try:
+                    with st.spinner(T("AI suggesting...", "AI အကြံပြုနေတယ်...")):
+                        _txt = ask_ai(ai_suggest_prompt(themes, objectives))
+                    _parsed = parse_ai_suggestion(_txt, themes)
+                    if not _parsed:
+                        st.warning(T("AI suggestion could not be read — "
+                                     "select manually below.",
+                                     "AI အကြံ ဖတ်မရဘူး — အောက်မှာ ကိုယ်တိုင် ရွေးပါ။"))
+                    else:
+                        st.session_state["rfo_theme_ai_suggestion"] = _parsed
+                        st.session_state["rfo_theme_ai_nonce"] = (
+                            st.session_state.get("rfo_theme_ai_nonce", 0) + 1)
+                        st.rerun()
+                except Exception as _e:
+                    st.warning(T(f"AI suggest failed: {_e} — select manually.",
+                                 f"AI suggest မအောင်မြင်ဘူး: {_e} — ကိုယ်တိုင် ရွေးပါ။"))
+            if suggestion:
+                st.caption(T(
+                    "🤖 AI proposal shown in the Keep boxes — check/edit, "
+                    "then Save. Your Save is the decision.",
+                    "🤖 AI အဆိုပြုချက်ကို Keep box တွေမှာ ပြထားတယ် — "
+                    "စစ်ပြင်ပြီး Save ပါ။ Save တာက ကိုယ့်ဆုံးဖြတ်ချက်ပဲ။"))
         saved = load_selected(notes_dir) or {}
+        _base = base_caption(saved)
+        if _base:
+            st.caption(T(_base[0], _base[1]))
         saved_kept = {t["id"] for t in saved.get("kept_themes", [])}
         saved_removed_q = set(saved.get("removed_quote_ids", []))
         saved_names = {t["id"]: t["name"] for t in
@@ -343,10 +506,17 @@ def render_themes_section(st, T, quotes, codebook, notes_dir, store_write,
                     f'{html.escape(t["name"])}</span> '
                     f'<small>{html.escape(t["category"])} · {c["quotes"]} quote(s) · {people}</small>')
             st.markdown(chip, unsafe_allow_html=True)
+            _sug = suggestion.get(t["id"])
+            if _sug:
+                st.caption(f"🤖 AI: {_sug['decision']}"
+                           + (f" — {_sug['reason']}" if _sug.get("reason") else ""))
             col1, col2 = st.columns([1, 3])
+            _nonce = st.session_state.get("rfo_theme_ai_nonce", 0)
             keep = col1.checkbox(
-                T("Keep", "ထား"), key=f"rfo_theme_keep_{t['id']}",
-                value=(t["id"] in saved_kept) if saved else True)
+                T("Keep", "ထား"),
+                key=f"rfo_theme_keep_{t['id']}_{_nonce}",
+                value=(_sug["decision"] == "keep") if _sug else
+                      ((t["id"] in saved_kept) if saved else True))
             new_name = col2.text_input(
                 T("Theme name", "Theme နာမည်"), key=f"rfo_theme_name_{t['id']}",
                 value=saved_names.get(t["id"], t["name"]),

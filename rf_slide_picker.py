@@ -40,8 +40,9 @@ DESIGNS = {
     "heatmap": ("Heatmap", "chart", "Dimension x segment grid"),
     "before_after": ("Before / after", "chart", "Two-point comparison"),
     "blind_test": ("Blind test", "chart", "Product trio comparison"),
-    "evidence": ("Evidence + quote", "quote",
-                 "Question, verbatim quote, action table"),
+    "evidence": ("Finding (business)", "quote",
+                 "Finding, evidence, implication, action; "
+                 "one short proof quote"),
     "photo": ("Photo + findings", "quote",
               "Photo panel with findings / quote"),
     "archetype": ("Archetype", "quote", "Brand archetype + quote"),
@@ -672,11 +673,25 @@ def _preview_body(kind, item, c):
             for i, v in enumerate(vals) if i < len(cats))
         if bars:
             parts.append(f'<div>{bars}</div>')
+    # Findings-first blocks (owner 2026-12-12): conclusion first,
+    # quote last as one short proof.
+    for _label, _key in (("Finding", "finding"),
+                         ("Evidence", "evidence_summary"),
+                         ("Interpretation", "interpretation"),
+                         ("Business implication", "implication"),
+                         ("Recommendation / action",
+                          "recommendation")):
+        if _clean_md(item.get(_key)):
+            parts.append(
+                f'<div style="font-size:12px;color:#{c["ink"]};'
+                f'margin:3px 0"><b style="color:'
+                f'#{c["primary_mid"]}">{_label}:</b> '
+                f'{_esc(item[_key], 500)}</div>')
     if item.get("quote"):
         parts.append(
             f'<div style="border-left:4px solid #{c["accent"]};'
-            f'padding:4px 10px;font-style:italic;font-size:13px;'
-            f'color:#{c["ink"]}">“{_esc(item["quote"], 600)}”'
+            f'padding:4px 10px;font-style:italic;font-size:12px;'
+            f'color:#{c["ink"]}">Proof: “{_esc(item["quote"], 300)}”'
             + (f'<div style="font-style:normal;font-size:10px;'
                f'color:#{c["muted"]}">— {_esc(item.get("source"), 80)}'
                f'</div>' if item.get("source") else "")

@@ -115,7 +115,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office45"
+APP_VERSION = "4.18-office48"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -2208,22 +2208,112 @@ def _render_cleanse_section(selected, path):
                          "စစ်ဆေးမှုမှာ သံသယဖြစ်စရာ စာကြောင်း မတွေ့ပါ။"))
             return
         _text = path.read_text(encoding="utf-8", errors="replace")
+        # office47: Gemini meaning suggestions — suggest only, the
+        # researcher approves / edits / rejects every line. Original
+        # untouched; cleaned copy comes from approved lines only.
+        _sugs = st.session_state.get("cleanse_sugs_" + _key, {})
+        if hasattr(rfcl, "run_meaning_pass"):
+            _calls = rfcl.estimate_meaning_calls(_text, _flags)
+            st.caption(T(
+                f"⚠️ Gemini meaning suggestions use AI: about {_calls} "
+                "call(s) for the flagged lines. Free quota is limited — "
+                "suggestions are never applied automatically; you "
+                "approve / edit / reject each line.",
+                f"⚠️ Gemini အဓိပ္ပါယ် အကြံပြုချက်က AI သုံးရမယ်: "
+                f"အမှတ်အသားပြ စာကြောင်းတွေအတွက် {_calls} call လောက်။ "
+                "Free quota ကန့်သတ်ရှိတယ် — အကြံပြုချက်ကို အလိုအလျောက် "
+                "မသုံးပါ၊ စာကြောင်းတိုင်းကို ကိုယ်တိုင် အတည်ပြု/ပြင်/ပယ်ရမယ်။"))
+            if st.button(T("Gemini meaning suggestions",
+                           "Gemini အဓိပ္ပါယ် အကြံပြုချက်"),
+                         key="cleanse_meaning_" + _key):
+                def _meaning_ask(_p):
+                    _t, _m = ask_gemini(_p)  # Usage counted inside
+                    if _t is None:
+                        raise RuntimeError(_m)
+                    return _t
+                with st.spinner(T("Gemini suggesting…",
+                                  "Gemini အကြံပြုနေပါတယ်…")):
+                    _sugs, _meta = rfcl.run_meaning_pass(
+                        _text, _flags, _meaning_ask,
+                        word_list=[w.strip() for w in _words.split(",")
+                                   if w.strip()])
+                st.session_state["cleanse_sugs_" + _key] = _sugs
+                for _err in _meta["errors"]:
+                    st.warning("⚠️ " + _err)
+                _flash(T(
+                    f"Gemini suggested {_meta['suggested']} fix(es), "
+                    f"keep {_meta['keep']}, no suggestion "
+                    f"{_meta['missing']} ({_meta['calls']} call(s)). "
+                    "Nothing applied yet — decide per line below.",
+                    f"Gemini က ပြင်ရန် {_meta['suggested']} ခု၊ ထား "
+                    f"{_meta['keep']} ခု အကြံပြုတယ် ({_meta['calls']} call)။ "
+                    "ဘာမှ မသုံးရသေးပါ — အောက်မှာ တစ်ခုချင်း ဆုံးဖြတ်ပါ။"))
+                st.rerun()
+        # Row table: one row per flagged transcript line —
+        # original | Gemini suggestion | take original / take
+        # suggestion / edit own text / drop row. Human decides
+        # every row; choices are saved in cleanse_audit.json.
         _decisions = {}
+        _row_choices = {}
+        _hc = st.columns([1, 4, 4, 3])
+        _hc[0].caption(T("Line", "ကြောင်း"))
+        _hc[1].caption(T("Original", "မူရင်း"))
+        _hc[2].caption(T("Gemini suggestion", "Gemini အကြံပြုချက်"))
+        _hc[3].caption(T("Take / edit", "ယူ / ပြင်"))
+        _opt_labels = {
+            "original": T("Take original", "မူရင်း ယူမယ်"),
+            "suggestion": T("Take suggestion", "အကြံပြုချက် ယူမယ်"),
+            "edit": T("Edit own text", "ကိုယ်တိုင် ပြင်မယ်"),
+            "drop": T("Drop row", "ဒီကြောင်း ဖယ်မယ်"),
+        }
         for _row in rfcl.build_review_rows(_flags, _text):
-            st.markdown(f"**Line {_row['line']}** {_row['time']} "
-                        f"{_row['speaker']} — {', '.join(_row['categories'])}")
-            st.caption("; ".join(_row["reasons"]))
-            st.text(_row["text"])
-            _act = st.selectbox(
-                T("Decision", "ဆုံးဖြတ်ချက်"), ["keep", "fix", "drop"],
-                key=f"cleanse_act_{_key}_{_row['line']}")
+            _sug = _sugs.get(_row["line"]) or _sugs.get(str(_row["line"]))
+            _has_sug = bool(_sug and not _sug.get("keep"))
+            _rc = st.columns([1, 4, 4, 3])
+            _rc[0].markdown(f"**{_row['line']}**")
+            _rc[0].caption(f"{_row['time']} {_row['speaker']}")
+            _rc[0].caption(", ".join(_row["categories"]))
+            _rc[1].text(_row["text"])
+            if _has_sug:
+                _rc[2].text(_sug["suggested"])
+                if _sug.get("reason"):
+                    _rc[2].caption("Gemini: " + _sug["reason"])
+            elif _sug:
+                _rc[2].caption(T("Gemini: keep as is.",
+                                 "Gemini: ဒီအတိုင်း ထားပါ။"))
+            else:
+                _rc[2].caption("—")
+            _opts = (["original", "suggestion", "edit", "drop"]
+                     if _has_sug else ["original", "edit", "drop"])
+            _choice = _rc[3].selectbox(
+                T("Decision", "ဆုံးဖြတ်ချက်"), _opts,
+                format_func=lambda _o: _opt_labels[_o],
+                key=f"cleanse_row_act_{_key}_{_row['line']}",
+                label_visibility="collapsed")
             _fix = ""
-            if _act == "fix":
-                _fix = st.text_input(
-                    T("Corrected text (body only)", "ပြင်ထားတဲ့ စာသား"),
-                    value=_row["text"],
-                    key=f"cleanse_fix_{_key}_{_row['line']}")
-            _decisions[_row["line"]] = {"action": _act, "text": _fix}
+            if _choice == "edit":
+                _fix = _rc[3].text_input(
+                    T("Own text (body only)", "ကိုယ်ပိုင်စာသား"),
+                    value=(_sug["suggested"] if _has_sug
+                           else _row["text"]),
+                    key=f"cleanse_row_fix_{_key}_{_row['line']}")
+            _row_choices[str(_row["line"])] = {
+                "choice": _choice, "text": _fix,
+                "original": _row["text"],
+                "suggestion": (_sug["suggested"] if _has_sug else "")}
+            if _choice == "suggestion":
+                _decisions[_row["line"]] = {
+                    "action": "fix", "text": _sug["suggested"]}
+            elif _choice == "edit":
+                _decisions[_row["line"]] = {
+                    "action": "fix",
+                    "text": _fix.strip() or _row["text"]}
+            elif _choice == "drop":
+                _decisions[_row["line"]] = {"action": "drop", "text": ""}
+            else:  # take original
+                _decisions[_row["line"]] = {"action": "keep", "text": ""}
+            st.caption("; ".join(_row["reasons"]))
+            st.divider()
         if st.button(T("Save cleaned copy (original untouched)",
                        "သန့်စင်ထားတဲ့ မိတ္တူသိမ်းမယ် (မူရင်း မထိ)"),
                      key="cleanse_save_" + _key, type="primary"):
@@ -2242,7 +2332,8 @@ def _render_cleanse_section(selected, path):
                 "timestamp": datetime.datetime.now(
                     ZoneInfo("Asia/Rangoon")).strftime("%Y-%m-%d %H:%M"),
                 "file": selected, "cleaned_file": _name,
-                "counts": _counts, "audit": _audit})
+                "counts": _counts, "audit": _audit,
+                "row_choices": _row_choices})
             store_write_text("notes", "cleanse_audit.json",
                              json.dumps(_old, ensure_ascii=False, indent=2))
             _flash(T(
@@ -2278,10 +2369,29 @@ def _render_themes_section():
         return
     _th_data, _th_bad = load_coded_quotes()
     _th_cb, _th_cb_bad = load_codebook()
+    def _theme_ask(_p):
+        _t, _m = ask_gemini(_p)  # Usage counted inside
+        if _t is None:
+            raise RuntimeError(_m)
+        return _t
     rfth.render_themes_section(
         st, T, _th_data.get("quotes", []), _th_cb, NOTES_DIR,
-        store_write_text, flash=_flash)
+        store_write_text, flash=_flash, ask_ai=_theme_ask,
+        objectives=str(load_brief().get("objectives") or ""))
 # --- office45 end ---
+
+# --- office46: selected themes only feed analysis/report ---
+def _theme_selection():
+    return rfth.load_selected(NOTES_DIR) if rfth is not None else None
+
+def _theme_scope_block():
+    return rfth.scope_block(_theme_selection()) if rfth is not None else ""
+
+def _theme_base_caption():
+    _cap = rfth.base_caption(_theme_selection()) if rfth is not None else None
+    if _cap:
+        st.caption(T(_cap[0], _cap[1]))
+# --- office46 end ---
 
 
 
@@ -4227,9 +4337,20 @@ def transcribe_audio_fast(audio_path, mode="idi", status_fn=None):
 
 EVIDENCE_RULES = (
     "Evidence rules (apply to every finding):\n"
+    "- Write BUSINESS-LEVEL analysis on findings, not rewritten talk. "
+    "Quotes are proof only — never the headline, never bulk content.\n"
+    "- Every finding is one bullet in exactly this shape:\n"
+    "  - <Finding: headline conclusion, one sentence> (n=X of Y)\n"
+    "    Evidence summary: <pattern in one line — who/how many, "
+    "where it differs>\n"
+    "    Interpretation: <why this happens / what it means>\n"
+    "    Business implication: <so what for the client business>\n"
+    "    Recommendation: <one concrete action>\n"
+    '    > "<ONE short verbatim quote, max 25 words>" — Speaker N, '
+    "<source file>\n"
     "- State how many respondents said it: n=X of Y (single interview: n=1 of 1).\n"
-    "- Support every finding with at least one verbatim quote, written exactly as:\n"
-    '  > "..." — Speaker N, <source file>\n'
+    "- At most ONE short verbatim quote per finding, as proof only. "
+    "Do not list quotes, do not retell conversations.\n"
     "- A finding with no evidence in the transcripts must NOT be written. "
     "If a planned section has no evidence, write exactly this under it:\n"
     "  No evidence in transcripts\n"
@@ -4240,15 +4361,20 @@ EVIDENCE_RULES = (
 OUTPUT_FORMAT = (
     "Output format (so the report export can read it automatically):\n"
     "- Section headings exactly as: ## <Section name> — on their own line, no other heading levels.\n"
-    "- Findings as short paragraphs or \"- \" bullets (one finding per bullet).\n"
-    "- Counts exactly as n=X/Y. Quotes exactly as: > \"...\" — Speaker N, <source file>\n"
+    "- Findings as \"- \" bullets (one finding per bullet) with the "
+    "indented Evidence summary / Interpretation / Business "
+    "implication / Recommendation lines under each.\n"
+    "- Counts exactly as n=X/Y. One short quote per finding exactly "
+    "as: > \"...\" — Speaker N, <source file>\n"
     "- No tables, no bold headings, no extra sections.\n"
 )
 
 CROSS_INTERVIEW_RULES = (
     "Cross-respondent rules (more than one interview together):\n"
     "- For each theme, state how many respondents mentioned it: n=X of Y.\n"
-    "- Give one supporting verbatim quote per theme: > \"...\" — Speaker N, <source file>\n"
+    "- Each theme follows the finding shape above (Evidence summary / "
+    "Interpretation / Business implication / Recommendation) with at "
+    "most ONE short verbatim quote as proof.\n"
     "- Note divergent or contradictory views where they exist — do not hide disagreement.\n"
     "- A pattern needs at least 2 respondents; one respondent's view is a single view, not a pattern.\n"
     "- If interviews disagree on a fact (price, brand, place), say so and name the sources.\n"
@@ -4336,10 +4462,9 @@ QUALITATIVE_SINGLE_TEMPLATE = (
     "(brand perception and positioning, purchase drivers and barriers including price and the pharmacy's role, channel and shopper behaviour)\n"
     "## Persona\n"
     "(1-2 personas built from behaviour and motivation, each with who they are, what drives them, what blocks them)\n"
-    "## Key Quotes\n"
-    "(for each quote: > \"...\" — Speaker N, <source file>)\n"
     "## Recommendations\n"
-    "(each with priority High, Medium or Low, and which finding it follows from)\n\n"
+    "(each: Finding: ... / Business implication: ... / "
+    "Recommendation: ... / Priority: High, Medium or Low)\n\n"
 )
 
 QUALITATIVE_MULTI_TEMPLATE = (
@@ -4351,7 +4476,9 @@ QUALITATIVE_MULTI_TEMPLATE = (
     "Structure your answer exactly like this:\n"
     "## Key Findings\n"
     "## Cross-Respondent Themes\n"
-    "(for each theme: the theme, then n=X of Y, one supporting quote, and any divergent view)\n"
+    "(for each theme: finding conclusion, n=X of Y, evidence summary, "
+    "interpretation, business implication, recommendation, one short "
+    "proof quote, and any divergent view)\n"
     "## Customer Needs\n"
     "## Market Needs\n"
     "## Pain Points\n"
@@ -4361,10 +4488,9 @@ QUALITATIVE_MULTI_TEMPLATE = (
     "(brand perception and positioning, purchase drivers and barriers including price and the pharmacy's role, channel and shopper behaviour)\n"
     "## Persona\n"
     "(1-2 personas built from behaviour and motivation, each with who they are, what drives them, what blocks them)\n"
-    "## Key Quotes\n"
-    "(for each quote: > \"...\" — Speaker N, <source file>)\n"
     "## Recommendations\n"
-    "(each with priority High, Medium or Low, and which finding it follows from)\n\n"
+    "(each: Finding: ... / Business implication: ... / "
+    "Recommendation: ... / Priority: High, Medium or Low)\n\n"
 )
 
 QUANT_INTERPRET_TEMPLATE = (
@@ -4400,7 +4526,8 @@ EXEC_SUMMARY_TEMPLATE = (
     "## Objective\n"
     "(one paragraph — what the client wanted to know)\n"
     "## Key Findings\n"
-    "(3-5 findings only, each with n=X/Y and one short quote)\n"
+    "(3-5 findings only, each: conclusion + n=X/Y + business "
+    "implication + at most one short proof quote)\n"
     "## Recommendations\n"
     "(3 recommendations maximum, each with priority High, Medium or Low)\n\n"
     + EVIDENCE_RULES + "\n" + OUTPUT_FORMAT + "\n"
@@ -4671,25 +4798,29 @@ COMBINE_ANALYSIS_TEMPLATE = (
     "You are a senior market research analyst. Below are separate analyses, "
     "one per focus group / batch, of the same project. Combine them into ONE "
     "analysis. Use ONLY what the batch analyses say; do not invent findings, "
-    "numbers, or quotes. Keep verbatim quotes word for word with their "
-    "Speaker N + source file attribution. Where groups disagree, say so and "
+    "numbers, or quotes. Keep each finding's Evidence summary / "
+    "Interpretation / Business implication / Recommendation lines and "
+    "at most ONE short verbatim proof quote per finding, word for word "
+    "with Speaker N + source file. Never bulk-list quotes or retell "
+    "talk. Where groups disagree, say so and "
     "name the groups. Write in English. Medicine, brand, and disease names "
     "in English. Findings in short paragraphs.\n\n"
     + NO_PEOPLE_COUNTS_RULE + "\n" + OUTPUT_FORMAT + "\n"
     "Structure your answer exactly like this:\n"
     "## Key Findings\n"
     "## Cross-Respondent Themes\n"
-    "(for each theme: the theme, one supporting quote, and any divergent view)\n"
+    "(for each theme: finding conclusion, evidence summary, "
+    "interpretation, business implication, recommendation, one short "
+    "proof quote, any divergent view)\n"
     "## Customer Needs\n"
     "## Market Needs\n"
     "## Pain Points\n"
     "## Behaviour & Journey\n"
     "## Brand & Market View\n"
     "## Persona\n"
-    "## Key Quotes\n"
-    "(for each quote: > \"...\" — Speaker N, <source file>)\n"
     "## Recommendations\n"
-    "(each with priority High, Medium or Low, and which finding it follows from)\n\n"
+    "(each: Finding: ... / Business implication: ... / "
+    "Recommendation: ... / Priority: High, Medium or Low)\n\n"
 )
 
 
@@ -10686,6 +10817,8 @@ def _persona_report_data(brief=None):
         "dg_text": _dg_text, "sources": _sources, "groups": _groups,
         "promises": _brief.get("deliverables", ""),
         "language": str(st.session_state.get("lang") or "EN").lower()})
+    if rfth is not None:  # office46: kept themes/quotes only
+        _quotes = rfth.filter_quotes_to_kept(_quotes, _theme_selection())
     return {"personas": _res["personas"], "quotes": _quotes, "codebook": _cb,
             "respondents": _respondents, "audit_result": _audit,
             "objectives": (brief or {}).get("objectives", ""),
@@ -15009,6 +15142,7 @@ elif page == "Market Analysis":
 
     st.caption(T("Analysis workflow: 1. Check completeness → 2. Preserve source files → 3. Clean and verify → 4. Analyze → 5. Prepare the client deliverable.",
                  "Analysis အလုပ်စဉ်: ၁။ ဒေတာပြည့်စုံမှုစစ် → ၂။ မူရင်းဖိုင်ထိန်းသိမ်း → ၃။ သန့်စင်စစ်ဆေး → ၄။ ခွဲခြမ်းစိတ်ဖြာ → ၅။ Client အတွက် deliverable ပြင်ဆင်။"))
+    _theme_base_caption()  # office46
     st.subheader(T("1 · Data completeness against the Fieldwork Plan", "၁ · Fieldwork Plan နဲ့ ဒေတာပြည့်စုံမှု တိုက်စစ်ရန်"))
     st.caption(T("Review what was planned against what has arrived. Counts stay separate by data type; file names are not assumed to match sessions.",
                  "Plan ထားတာနဲ့ ရောက်လာတဲ့ဒေတာကို တိုက်စစ်ပါ။ Data အမျိုးအစားအလိုက် သီးခြားရေတွက်ပြီး ဖိုင်နာမည်ကို session နဲ့ အလိုအလျောက် မချိတ်ဆက်ပါ။"))
@@ -15184,9 +15318,9 @@ elif page == "Market Analysis":
             if st.button("Analyze", disabled=_batch_blocked):
                 text = file_map[selected].read_text(encoding="utf-8")
                 if use_plan and st.session_state.get("current_plan"):
-                    prompt = plan_based_prompt(st.session_state["current_plan"], text, 1)
+                    prompt = plan_based_prompt(st.session_state["current_plan"], text, 1) + _theme_scope_block()
                 else:
-                    prompt = PROMPT_LIBRARY["qualitative"]["template"] + "\n\nTranscript:\n" + text
+                    prompt = PROMPT_LIBRARY["qualitative"]["template"] + _theme_scope_block() + "\n\nTranscript:\n" + text
                 with st.spinner(T("Analyzing... (please wait)", "Analyzing... (ခဏစောင့်ပါ)")):
                     result, model = ask_gemini(prompt)
                 if result:
@@ -15224,7 +15358,7 @@ elif page == "Market Analysis":
                             PROMPT_LIBRARY["qualitative"]["variants"]["Multi-interview"].format(count=len(_batch["files"]))
                             + "\n\nTranscripts:\n" + _batch["text"]
                         )
-                    _bprompt += "\n\n" + NO_PEOPLE_COUNTS_RULE
+                    _bprompt += _theme_scope_block() + "\n\n" + NO_PEOPLE_COUNTS_RULE
                     with st.spinner(T(f"Analyzing batch {_bi}/{len(_multi_batches)}: {_batch['label']}...",
                                       f"Batch {_bi}/{len(_multi_batches)} analyse လုပ်နေတယ်: {_batch['label']}...")):
                         _bres, _bmodel = ask_gemini(_bprompt)

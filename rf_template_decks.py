@@ -362,6 +362,8 @@ _QUANT_TRACKER = [
     ("Per-segment blocks", "trend", "segment_blocks", "repeat"),
     ("Touchpoints", "dashboard", "touchpoints"),
     ("Campaign evaluation", "chart", "campaign_evaluation"),
+    ("Key findings — business implications", "evidence",
+     "key_finding_slides", "repeat"),
     ("Recommendations — CAPITALISE", "recommendations",
      "recommendations"),
     ("Appendix", "table", "appendix", "repeat"),
@@ -473,6 +475,8 @@ _QUANT_SEGMENTATION = [
     ("Consumer demand map", "map", "demand_map"),
     ("Per-category summaries", "chart", "category_summaries", "repeat"),
     ("Brand-to-segment management", "table", "brand_management"),
+    ("Key findings — business implications", "evidence",
+     "key_finding_slides", "repeat"),
     ("Appendix — full tables", "table", "appendix", "repeat"),
 ]
 
@@ -490,6 +494,8 @@ _BRAND_STUDY = [
     ("Archetype framework (only if measured)", "archetype",
      "archetypes"),
     ("NPD prioritisation matrix", "matrix", "npd_matrix"),
+    ("Key findings — business implications", "evidence",
+     "key_finding_slides", "repeat"),
     ("Recommendations", "recommendations", "recommendations"),
 ]
 

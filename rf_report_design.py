@@ -471,45 +471,89 @@ def add_chart_slide(prs, theme=DEFAULT_THEME, section="", headline="",
     return slide
 
 
-def add_evidence_slide(prs, theme=DEFAULT_THEME, section="", headline="",
-                       question="", quote="", n=None, total=None,
-                       source="", rows=None, project="", date="",
-                       page=None):
-    """Evidence: question + verbatim quote + n=X of Y + source, then the
-    owner's 3-column table (theme & share | direct voice | action).
-    Quote text is passed through verbatim, never edited here.
-    rows: [(theme_share, direct_voice, action), ...]"""
+def add_evidence_slide(prs, theme=DEFAULT_THEME, section="",
+                       headline="", question="", quote="", n=None,
+                       total=None, source="", rows=None, project="",
+                       date="", page=None, finding="",
+                       evidence_summary="", interpretation="",
+                       implication="", recommendation="",
+                       priority=""):
+    """Findings-first slide (owner 2026-12-12): business analysis,
+    not rewritten talk.
+
+    Headline = finding conclusion. Then, in order: Evidence summary
+    (n=X, pattern) -> Interpretation (why it matters) -> Business
+    implication -> Recommendation / action. ONE short verbatim
+    quote maximum, small, at the foot as proof — never the headline,
+    never bulk. Legacy rows [(theme, direct_voice, action)] still
+    render, but direct voice is NOT repeated per row: only the
+    single quote proof shows."""
     slide = _slide(prs, theme)
     y = _header(slide, theme, section, headline, page)
-    if question:
-        _txt(slide, MARGIN, y, CONTENT_W, 0.35, question, size=12,
-             italic=True, color=theme.muted, font=theme.body_font)
-        y += 0.42
+    blocks = []
+    if finding and finding.strip() != (headline or "").strip():
+        blocks.append(("FINDING", finding))
+    ev = evidence_summary
+    if not ev and n is not None and total is not None:
+        ev = f"n={n} of {total}"
+    if ev:
+        blocks.append(("EVIDENCE", ev))
+    if question and not blocks:
+        blocks.append(("QUESTION", question))
+    if interpretation:
+        blocks.append(("INTERPRETATION — WHY IT MATTERS",
+                       interpretation))
+    if implication:
+        blocks.append(("BUSINESS IMPLICATION", implication))
+    rec = recommendation
+    if priority and rec:
+        rec = f"{rec}  (Priority: {priority})"
+    if rec:
+        blocks.append(("RECOMMENDATION / ACTION", rec))
+    if not blocks and rows:
+        # Legacy content: finding -> action only, no voice column.
+        for theme_share, _voice, action in rows[:4]:
+            blocks.append(("FINDING", str(theme_share)))
+            if action:
+                blocks.append(("RECOMMENDATION / ACTION", str(action)))
+    quote_h = 0.92 if quote else 0.0
+    avail = 6.95 - y - quote_h
+    if blocks:
+        bh = min(1.28, avail / len(blocks))
+        for label, text in blocks:
+            _rect(slide, MARGIN, y, CONTENT_W, bh - 0.14,
+                  theme.surface, rounded=True)
+            _rect(slide, MARGIN, y, 0.07, bh - 0.14, theme.accent)
+            _txt(slide, MARGIN + 0.25, y + 0.09, CONTENT_W - 0.5,
+                 0.26, label, size=10.5, bold=True,
+                 color=theme.primary_mid, font=theme.body_font)
+            _txt(slide, MARGIN + 0.25, y + 0.36, CONTENT_W - 0.5,
+                 bh - 0.46, text,
+                 size=13 if len(text) <= 180 else 11.5,
+                 color=theme.ink, font=theme.body_font,
+                 line_spacing=1.08)
+            y += bh
     if quote:
-        _rect(slide, MARGIN, y, CONTENT_W, 1.05, theme.takeaway_bg,
+        qy = max(y + 0.06, 6.95 - quote_h)
+        _rect(slide, MARGIN, qy, CONTENT_W, 0.82, theme.takeaway_bg,
               rounded=True)
-        _rect(slide, MARGIN, y, 0.07, 1.05, theme.accent)
-        _txt(slide, MARGIN + 0.25, y + 0.12, CONTENT_W - 0.5, 0.55,
-             f'"{quote}"', size=14, italic=True, color=theme.ink,
-             font=theme.body_font, line_spacing=1.1)
+        _rect(slide, MARGIN, qy, 0.07, 0.82, theme.accent)
+        _txt(slide, MARGIN + 0.25, qy + 0.08, CONTENT_W - 0.5, 0.42,
+             f'Proof: "{quote}"',
+             size=11.5 if len(quote) <= 160 else 10, italic=True,
+             color=theme.ink, font=theme.body_font,
+             line_spacing=1.05)
         meta = []
         if n is not None and total is not None:
             meta.append(f"n={n} of {total}")
         if source:
             meta.append(f"Source: {source}")
-        _txt(slide, MARGIN + 0.25, y + 0.72, CONTENT_W - 0.5, 0.28,
-             "  |  ".join(meta), size=10.5, bold=True,
-             color=theme.primary_mid, font=theme.body_font)
-        y += 1.22
-    table_rows = [["FEEDBACK THEME & SHARE",
-                   "CORE CUSTOMER SENTIMENT (DIRECT VOICE)",
-                   "RESULTS / CONSIDER TO ACTIONS"]]
-    table_rows += [list(r) for r in (rows or [])]
-    _table(slide, theme, MARGIN, y, CONTENT_W, [3.1, 5.2, 3.9],
-           table_rows, font_size=11, header_size=10.5, row_h=0.62)
+        if meta:
+            _txt(slide, MARGIN + 0.25, qy + 0.54, CONTENT_W - 0.5,
+                 0.24, "  |  ".join(meta), size=10, bold=True,
+                 color=theme.primary_mid, font=theme.body_font)
     _footer(slide, theme, project, date)
     return slide
-
 
 def add_persona_slide(prs, theme=DEFAULT_THEME, section="", headline="",
                       number=1, label="", motive="", profile=None,

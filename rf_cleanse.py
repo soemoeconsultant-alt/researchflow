@@ -11,6 +11,9 @@ Rules (never broken here):
   original by the caller; dropped lines go to an audit list.
 - The optional AI second pass marks line numbers + reason ONLY. It never
   rewrites text. One call per piece; the caller counts Usage.
+- The Gemini meaning pass (office47) SUGGESTS a cleaned body per
+  flagged line. A person approves / edits / rejects every line;
+  nothing is auto-applied, original untouched.
 
 Pure Python, no Streamlit, no network. The caller supplies the AI ask
 function. Counts are computed here in Python, never by AI.
@@ -618,3 +621,207 @@ def summarize_flags(flags):
         "off_topic": c.get("off_topic", 0),
         "lines": len({f["line"] for f in flags or []}),
     }
+
+
+# ---------- D. Gemini meaning pass (suggestions only, human decides) ----------
+# Owner direction 2026-12-12: in the cleanse step Gemini can make
+# speech-form text meaning-correct better. It SUGGESTS a cleaned body
+# per flagged line; a person approves / edits / rejects every line.
+# Nothing is auto-applied and the original is never touched — the
+# cleaned copy is built by apply_decisions() from approved lines only.
+
+MEANING_MAX_LINES = 20      # flagged lines per AI call
+MEANING_MAX_CHARS = 6000    # prompt body budget per AI call
+
+
+def _flagged_line_nos(flags):
+    return sorted({int(f["line"]) for f in flags or []
+                   if str(f.get("line", "")).isdigit()})
+
+
+def chunk_flagged_lines(text, flags, max_lines=MEANING_MAX_LINES,
+                        max_chars=MEANING_MAX_CHARS):
+    """Group flagged lines into AI-call chunks (line dicts + reasons).
+    Returns list of lists of {line,time,speaker,body,reasons}."""
+    by_no = {ln["no"]: ln for ln in parse_lines(text)}
+    reasons = {}
+    for f in flags or []:
+        reasons.setdefault(int(f["line"]), []).append(
+            f["reason"] + (f" — {f['detail']}" if f.get("detail") else ""))
+    items = []
+    for no in _flagged_line_nos(flags):
+        ln = by_no.get(no)
+        if ln is None or not ln["body"]:
+            continue
+        items.append({"line": no, "time": ln["time_str"],
+                      "speaker": ln["speaker"], "body": ln["body"],
+                      "reasons": reasons.get(no, [])})
+    chunks, cur, cur_chars = [], [], 0
+    for it in items:
+        size = len(it["body"]) + 80
+        if cur and (len(cur) >= max_lines or cur_chars + size > max_chars):
+            chunks.append(cur)
+            cur, cur_chars = [], 0
+        cur.append(it)
+        cur_chars += size
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def estimate_meaning_calls(text, flags):
+    """AI calls the meaning pass will spend (Python count, for the
+    quota warning shown BEFORE the button spends anything)."""
+    return len(chunk_flagged_lines(text, flags))
+
+
+def build_meaning_prompt(chunk, topic_hint="", word_list=None):
+    """Prompt for ONE chunk. Model returns a suggested clean body per
+    line, or KEEP. It must never invent content, speaker or time."""
+    rows = "\n".join(
+        f"LINE {it['line']} [{it['time'] or '--:--'}] "
+        f"{it['speaker'] or '-'} (flagged: {'; '.join(it['reasons']) or '-'})"
+        f"\n  {it['body']}"
+        for it in chunk)
+    hint = f"\nDiscussion topic hint: {topic_hint}\n" if topic_hint else ""
+    words = [str(w).strip() for w in (word_list or []) if str(w).strip()]
+    word_hint = (f"\nProject words (use these exact spellings): "
+                 f"{', '.join(words)}\n" if words else "")
+    return (
+        "You are helping clean a machine transcript of spoken Myanmar "
+        "(with some English). You cannot hear the audio.\n"
+        "For EACH numbered line below, suggest the most likely correct "
+        "speech-form text: fix transcription errors, broken Myanmar "
+        "spelling/syllables, wrongly heard words and garbled English, "
+        "so the MEANING is correct and natural as spoken.\n"
+        "Rules — never break these:\n"
+        "- Keep the speaker's meaning. Do NOT add new content, facts, "
+        "names, numbers or sentences that are not in the line.\n"
+        "- Do NOT change numbers, names or brand words unless the line "
+        "itself clearly garbles them; then use the project word list.\n"
+        "- If a word is too uncertain to fix, write [unclear] in its "
+        "place — never guess.\n"
+        "- Keep the same language mix (Myanmar stays Myanmar, English "
+        "words stay English). Do not translate.\n"
+        "- Body text only: no speaker label, no timestamp.\n"
+        "- If the line is already correct, answer KEEP.\n"
+        "Return ONLY one line per input line, exact format:\n"
+        "LINE <number> | <suggested clean body, or KEEP> | <short reason>\n"
+        f"{hint}{word_hint}\nFlagged lines:\n{rows}\n"
+    )
+
+
+_MEANING_LINE_RE = re.compile(r"^LINE\s+(\d+)\s*\|\s*(.*?)\s*(?:\|\s*(.*))?$",
+                              re.IGNORECASE | re.MULTILINE)
+
+
+def _strip_speaker_prefix(body):
+    """Drop a speaker/time prefix if the model added one anyway."""
+    body = str(body or "").strip().strip('"').strip()
+    m = _TURN_RE.match(body)
+    if m:
+        return (m.group(5) or "").strip()
+    m2 = _TIME_ONLY_RE.match(body)
+    if m2:
+        return (m2.group(4) or "").strip()
+    return body
+
+
+def parse_meaning_response(response, chunk):
+    """Parse suggestions for one chunk. Invented line numbers and
+    empty suggestions are dropped; KEEP means no change suggested.
+    Returns {line_no: {suggested, reason, keep}}."""
+    wanted = {it["line"]: it for it in chunk}
+    out = {}
+    for m in _MEANING_LINE_RE.finditer(str(response or "")):
+        no = int(m.group(1))
+        if no not in wanted or no in out:
+            continue  # invented / duplicate line — never accepted
+        suggested = _strip_speaker_prefix(m.group(2))
+        reason = str(m.group(3) or "").strip()[:200]
+        if not suggested:
+            continue
+        if suggested.upper() == "KEEP":
+            out[no] = {"suggested": wanted[no]["body"], "reason": reason,
+                       "keep": True}
+        else:
+            out[no] = {"suggested": suggested, "reason": reason,
+                       "keep": suggested == wanted[no]["body"]}
+    return out
+
+
+def run_meaning_pass(text, flags, ask_fn, topic_hint="", word_list=None,
+                     progress_fn=None):
+    """Gemini meaning suggestions for flagged lines, chunked.
+
+    ask_fn(prompt) -> str (or (str, model)); caller counts Usage.
+    Returns (suggestions, meta):
+      suggestions {line_no: {original, suggested, reason, keep,
+                             time, speaker}}
+      meta {calls, chunks, flagged, suggested, keep, missing, errors}
+    A failed chunk is recorded in meta['errors'] and its lines stay
+    without a suggestion — nothing is invented to fill the gap.
+    Suggestions are NEVER applied here; see decisions_from_suggestions.
+    """
+    chunks = chunk_flagged_lines(text, flags)
+    suggestions, errors, calls = {}, [], 0
+    for idx, chunk in enumerate(chunks, start=1):
+        if progress_fn:
+            progress_fn(idx, len(chunks))
+        try:
+            resp = ask_fn(build_meaning_prompt(
+                chunk, topic_hint=topic_hint, word_list=word_list))
+            calls += 1
+            if isinstance(resp, tuple):
+                resp = resp[0]
+        except Exception as exc:  # quota etc. — keep finished chunks
+            calls += 1
+            errors.append(f"chunk {idx}/{len(chunks)}: "
+                          f"{type(exc).__name__}: {str(exc)[:160]}")
+            continue
+        parsed = parse_meaning_response(resp, chunk)
+        for it in chunk:
+            got = parsed.get(it["line"])
+            if got is None:
+                continue
+            suggestions[it["line"]] = {
+                "original": it["body"], "suggested": got["suggested"],
+                "reason": got["reason"], "keep": got["keep"],
+                "time": it["time"], "speaker": it["speaker"]}
+    flagged = sum(len(c) for c in chunks)
+    meta = {"calls": calls, "chunks": len(chunks), "flagged": flagged,
+            "suggested": sum(1 for s in suggestions.values()
+                             if not s["keep"]),
+            "keep": sum(1 for s in suggestions.values() if s["keep"]),
+            "missing": flagged - len(suggestions), "errors": errors}
+    return suggestions, meta
+
+
+def decisions_from_suggestions(suggestions, choices):
+    """Human choices -> apply_decisions() input. Never auto-apply:
+    a line changes ONLY when the person chose approve or edit.
+
+    choices: {line_no: {'action': 'approve'|'edit'|'reject'|'drop',
+                        'text': edited_body}}
+    approve -> fix with the Gemini suggestion; edit -> fix with the
+    person's text (falls back to suggestion if blank); reject / no
+    choice -> keep original; drop -> drop line.
+    """
+    decisions = {}
+    for no, sug in (suggestions or {}).items():
+        choice = (choices or {}).get(no, (choices or {}).get(str(no))) or {}
+        if isinstance(choice, str):
+            choice = {"action": choice, "text": ""}
+        action = str(choice.get("action", "reject")).lower()
+        if action == "approve" and not sug.get("keep"):
+            decisions[int(no)] = {"action": "fix",
+                                  "text": sug["suggested"]}
+        elif action == "edit":
+            edited = str(choice.get("text", "") or "").strip()
+            decisions[int(no)] = {"action": "fix",
+                                  "text": edited or sug["suggested"]}
+        elif action == "drop":
+            decisions[int(no)] = {"action": "drop", "text": ""}
+        else:  # reject / approve-KEEP / anything else: original stays
+            decisions[int(no)] = {"action": "keep", "text": ""}
+    return decisions

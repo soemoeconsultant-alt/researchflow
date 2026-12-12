@@ -9,6 +9,13 @@ Evidence rule: only real project content is passed in — brief fields,
 analysis section headings, finding bullets and verbatim quotes exactly
 as saved. Sections with no data are skipped by the builders and
 reported; nothing is invented here.
+
+Findings-first (owner critique 2026-12-12): a business report is
+analysis ON findings, not rewritten talk. Every finding slide is
+Finding (headline conclusion) -> Evidence summary (n=X, pattern)
+-> Interpretation (why) -> Business implication -> Recommendation/
+action, with ONE short verbatim quote maximum as proof. Quotes are
+never the headline and never bulk content.
 """
 import datetime
 import re
@@ -55,10 +62,14 @@ _EVIDENCE_KEY = {
     "report-qual-ua-full": "lifestyle",
     "report-pack-shelf-test": "lifestyle",
     "report-ad-creative-test": "first_impression",
+    "report-brand-study": "key_finding_slides",
+    "report-quant-tracker": "key_finding_slides",
+    "report-quant-segmentation": "key_finding_slides",
 }
 _HERO_KEYS = ("overview", "background", "summary", "key_insights",
               "executive_summary", "headline", "findings_summary",
-              "key_findings", "key_takeaway")
+              "key_findings", "key_takeaway", "objectives",
+              "wrap_up", "summing_up", "overall", "strategy")
 
 
 def suggest_template(brief, design):
@@ -129,8 +140,11 @@ def _sections(text):
 
 
 _LABELS = ("priority", "owner", "timeline", "timing", "finding",
-           "follows from", "based on", "implication", "recommendation",
-           "action", "evidence", "quote", "source")
+           "follows from", "based on", "implication",
+           "business implication", "so what", "interpretation",
+           "why it matters", "why", "recommendation", "action",
+           "evidence", "evidence summary", "pattern", "quote",
+           "source")
 
 
 def _label_value(text):
@@ -164,8 +178,9 @@ def _parse_items(lines, limit=8):
     def start(text):
         nonlocal cur
         cur = {"text": _clean_md(text), "priority": "", "finding": "",
-               "implication": "", "owner": "", "timeline": "",
-               "quote": ""}
+               "implication": "", "interpretation": "",
+               "recommendation": "", "evidence_summary": "",
+               "owner": "", "timeline": "", "quote": "", "quotes": []}
         items.append(cur)
 
     for raw in lines:
@@ -193,8 +208,10 @@ def _parse_items(lines, limit=8):
         is_numbered = bool(re.match(r"^\d+[.)]\s+", stripped))
         # quote line: evidence for current item, never an item itself
         if _is_quote_text(stripped):
-            if cur is not None and not cur["quote"]:
-                cur["quote"] = _clean_md(body)
+            if cur is not None:
+                q = _clean_md(body)
+                if q and q not in cur["quotes"]:
+                    cur["quotes"].append(q)
             continue
         label, value = _label_value(body)
         if label in ("finding", "follows from", "based on") and \
@@ -206,22 +223,43 @@ def _parse_items(lines, limit=8):
         if label and (indent > 0 or cur is not None) and \
                 label in ("priority", "owner", "timeline", "timing",
                           "finding", "follows from", "based on",
-                          "implication", "evidence", "quote", "source"):
+                          "implication", "business implication",
+                          "so what", "interpretation",
+                          "why it matters", "why", "evidence",
+                          "evidence summary", "pattern", "quote",
+                          "source"):
             if cur is None:
                 continue  # stray label with no item — never a finding
             if label in ("evidence", "quote"):
-                if not cur["quote"]:
-                    cur["quote"] = value
+                # 'Evidence: n=X of Y, pattern...' is a summary, not
+                # talk; a quoted string is the verbatim proof.
+                if value.startswith(('"', "“")) or label == "quote":
+                    q = value.strip('"“”')
+                    if q and q not in cur["quotes"]:
+                        cur["quotes"].append(q)
+                elif not cur["evidence_summary"]:
+                    cur["evidence_summary"] = value
+            elif label in ("evidence summary", "pattern"):
+                cur["evidence_summary"] = value
             elif label in ("finding", "follows from", "based on"):
                 cur["finding"] = value
+            elif label in ("interpretation", "why it matters", "why"):
+                cur["interpretation"] = value
+            elif label in ("implication", "business implication",
+                           "so what"):
+                cur["implication"] = value
             elif label in ("timeline", "timing"):
                 cur["timeline"] = value
             else:
                 cur[label] = value
             continue
         if label in ("recommendation", "action") and cur is not None:
-            cur["text"] = (cur["text"] + " " + value).strip() \
-                if cur["text"] else value
+            # Finding item: recommendation is its own field, never
+            # merged into the finding text. Label-block item (no
+            # text yet): the recommendation IS the item text.
+            cur["recommendation"] = value
+            if not cur["text"]:
+                cur["text"] = value
             continue
         # new item: numbered, top-level bullet, bold-lead paragraph,
         # or first plain paragraph; indented/plain lines continue it
@@ -244,6 +282,10 @@ def _parse_items(lines, limit=8):
                           r"(?:High|Medium|Low)\b\)?", "", text,
                           flags=re.IGNORECASE).strip(" -–—;")
         it["text"] = _clean_md(text)
+        # ONE short verbatim proof: shortest attached quote, verbatim
+        # (never truncated/edited). The rest stay in the analysis.
+        if it.get("quotes"):
+            it["quote"] = min(it["quotes"], key=len)
         if it["text"] and not _is_quote_text(it["text"]) and \
                 it["text"].lower() not in ("no evidence in transcripts",):
             out.append(it)
@@ -276,6 +318,7 @@ def _headline_of(text, title=""):
     em-dash explanation) or first sentence — never a raw quote and
     never cut mid-word. Full finding text stays in insights."""
     t = _clean_md(text)
+    t = re.sub(r"\s*\(n\s*=\s*\d+\s*(?:of|/)\s*\d+\)\s*$", "", t)
     if not t or _is_quote_text(t):
         return title
     lead = re.split(r"\s+[—–]\s+", t, maxsplit=1)[0].strip()
@@ -287,32 +330,96 @@ def _headline_of(text, title=""):
     return t if len(t) <= 140 else t[:137].rsplit(" ", 1)[0] + "…"
 
 
+def _count_of(text):
+    """(n, total) from 'n=X of Y' / 'n=X/Y' in finding text, else
+    (None, None). Counts are read, never invented."""
+    m = re.search(r"\bn\s*=\s*(\d+)\s*(?:of|/)\s*(\d+)", text or "",
+                  re.IGNORECASE)
+    return (int(m.group(1)), int(m.group(2))) if m else (None, None)
+
+
+def _evidence_summary(item, source_name=""):
+    """Evidence summary line: stated summary first, else the count
+    as written in the finding. No pattern is invented."""
+    if item.get("evidence_summary"):
+        return item["evidence_summary"]
+    n, total = _count_of(item.get("text", ""))
+    if n is not None:
+        return f"n={n} of {total}" + (f" · {source_name}"
+                                       if source_name else "")
+    return ""
+
+
+def _finding_slide(item, rec_item, source_name):
+    """One findings-first slide dict from a parsed finding item.
+    Recommendation/implication fall back to the matched
+    recommendation item only when the finding lacks its own."""
+    rec_item = rec_item or {}
+    n, total = _count_of(item.get("text", ""))
+    return {
+        "headline": _headline_of(item["text"], "Finding"),
+        "finding": item["text"],
+        "evidence_summary": _evidence_summary(item, source_name),
+        "interpretation": item.get("interpretation", ""),
+        "implication": item.get("implication", "")
+        or rec_item.get("implication", ""),
+        "recommendation": item.get("recommendation", "")
+        or rec_item.get("text", ""),
+        "priority": item.get("priority", "")
+        or rec_item.get("priority", ""),
+        "quote": item.get("quote", ""),  # one short proof, verbatim
+        "n": n, "total": total, "source": source_name,
+        "rows": [],
+    }
+
+
 def build_content(template_id, brief, analysis_text, title, project,
-                  source_name):
+                  source_name, theme_selection=None):
+    """Findings-first content (owner 2026-12-12): slides are built
+    from finding items — conclusion, evidence summary, interpretation,
+    business implication, recommendation — with at most ONE short
+    verbatim quote per slide as proof. Talk/quotes never lead."""
     brief = brief or {}
     secs = _sections(analysis_text)
     headings = [h for h, _ in secs if h.lower() != "analysis"][:10]
-    findings, rec_items = [], []
+    finding_items, rec_items = [], []
     for head, lines in secs:
         low = head.lower()
         if "recommend" in low or "action plan" in low:
             rec_items += _parse_items(lines, limit=6)
         elif "quote" in low:
-            continue  # quotes are evidence, never findings
+            continue  # quotes are proof, never findings
         elif any(k in low for k in ("finding", "insight", "summary",
-                                    "conclusion", "key")):
-            findings += [it["text"] for it in _parse_items(lines)]
-    if not findings:
+                                    "conclusion", "key", "implication")):
+            finding_items += _parse_items(lines)
+    if not finding_items:
         for head, lines in secs:
             if "quote" in head.lower() or "recommend" in head.lower():
                 continue
-            findings += [it["text"]
-                         for it in _parse_items(lines, limit=3)]
-            if len(findings) >= 6:
+            finding_items += _parse_items(lines, limit=3)
+            if len(finding_items) >= 6:
                 break
-    findings = [f for f in findings if f][:8]
+    finding_items = [it for it in finding_items if it["text"]][:8]
+    # Attach a lone section quote only to a finding with none, and
+    # only the shortest one — proof, not bulk talk.
+    loose = sorted(_quotes(analysis_text), key=len)
+    for it in finding_items:
+        if not it.get("quote") and loose:
+            it["quote"] = loose.pop(0)
+    if theme_selection:  # office46: selected themes only
+        try:
+            import rf_themes_extract as _rfth
+            finding_items = [it for it in finding_items
+                             if _rfth.text_in_scope(it["text"],
+                                                    theme_selection)]
+            rec_items = [it for it in rec_items
+                         if _rfth.text_in_scope(it["text"],
+                                                theme_selection)]
+        except Exception:
+            pass
+    findings = [it["text"] for it in finding_items]
     recommendations = [it["text"] for it in rec_items]
-    quotes = _quotes(analysis_text)
+    quotes = [it["quote"] for it in finding_items if it.get("quote")]
     date = datetime.date.today().strftime("%b %Y")
     content = {"meta": {"title": _clean_md(title), "project": project,
                         "date": date,
@@ -320,30 +427,37 @@ def build_content(template_id, brief, analysis_text, title, project,
                         "prepared_by": "ResearchFlow"}}
     if headings:
         content["agenda"] = {"items": headings}
+    # Hero = business summary: lead conclusion, implication as
+    # takeaway, evidence counts as hero numbers, next findings with
+    # their implication (not raw talk).
+    first = finding_items[0] if finding_items else {}
+    heroes = []
+    for it in finding_items[:3]:
+        n, total = _count_of(it["text"])
+        if n is not None:
+            heroes.append({"label": _headline_of(it["text"], "Finding"),
+                           "value": f"{n} of {total}",
+                           "sub": "respondents (n=, as analysed)"})
     hero = {"headline": _headline_of(findings[0], title)
             if findings else _clean_md(title),
-            "takeaway": _clean_md(brief.get("objectives", ""))[:300],
-            "insights": [(f"Finding {i + 2}", f)
-                         for i, f in enumerate(findings[1:4])]}
+            "takeaway": first.get("implication")
+            or first.get("interpretation")
+            or _clean_md(brief.get("objectives", ""))[:300],
+            "heroes": heroes,
+            "insights": [(_headline_of(it["text"], f"Finding {i + 2}"),
+                          it.get("implication")
+                          or it.get("interpretation") or it["text"])
+                         for i, it in enumerate(finding_items[1:4])]}
     for key in _HERO_KEYS:
         content[key] = hero
+    # Finding slides: one per finding, matched recommendation by
+    # position only as fallback for missing fields.
     ev_key = _EVIDENCE_KEY.get(template_id)
-    if ev_key and (quotes or findings):
-        content[ev_key] = [{
-            "headline": _headline_of(findings[i], "Evidence")
-            if i < len(findings) else "Evidence",
-            "quote": q, "source": source_name,
-            "rows": [(_headline_of(findings[i], "Finding"), q,
-                      recommendations[i]
-                      if i < len(recommendations) else "")]
-            if i < len(findings) else [],
-        } for i, q in enumerate(quotes)] or [{
-            "headline": _headline_of(f, "Evidence"), "quote": "",
-            "source": source_name,
-            "rows": [(_headline_of(f, "Finding"), "",
-                      recommendations[i]
-                      if i < len(recommendations) else "")],
-        } for i, f in enumerate(findings[:4])]
+    if ev_key and finding_items:
+        content[ev_key] = [
+            _finding_slide(it, rec_items[i] if i < len(rec_items)
+                           else None, source_name)
+            for i, it in enumerate(finding_items[:6])]
     if rec_items:
         content["recommendations"] = {
             "headline": "Recommendations",
@@ -351,16 +465,31 @@ def build_content(template_id, brief, analysis_text, title, project,
                 "finding": it["finding"] or (
                     _headline_of(findings[i], "")
                     if i < len(findings) else ""),
-                "implication": it["implication"],
+                "implication": it["implication"] or (
+                    finding_items[i].get("implication", "")
+                    if i < len(finding_items) else ""),
                 "recommendation": it["text"],
                 "priority": it["priority"], "owner": it["owner"],
                 "timeline": it["timeline"]}
                 for i, it in enumerate(rec_items[:6])]}
         content["conclusions"] = content["recommendations"]
+    elif finding_items and any(it.get("recommendation")
+                               for it in finding_items):
+        content["recommendations"] = {
+            "headline": "Recommendations",
+            "items": [{
+                "finding": _headline_of(it["text"], ""),
+                "implication": it.get("implication", ""),
+                "recommendation": it["recommendation"],
+                "priority": it.get("priority", ""), "owner": "",
+                "timeline": ""}
+                for it in finding_items if it.get("recommendation")]}
+        content["conclusions"] = content["recommendations"]
     content["closing"] = {"title": "Thank you",
-                          "next_steps": recommendations[:3]}
+                          "next_steps": recommendations[:3] or
+                          [it["recommendation"] for it in finding_items
+                           if it.get("recommendation")][:3]}
     return content, findings, quotes, recommendations
-
 
 def render_design_export(T, brief, design, analysis_text, title, project,
                          source_name, reports_dir, store_upload,
@@ -398,8 +527,18 @@ def render_design_export(T, brief, design, analysis_text, title, project,
         theme_pick = st.selectbox(T("Theme", "Theme"), theme_names,
                                   key="design_theme_pick")
         theme = None if theme_pick == theme_names[0] else theme_pick
+        _theme_sel = None
+        try:  # office46: kept themes/quotes only, base stated
+            import rf_themes_extract as _rfth
+            _theme_sel = _rfth.load_selected(notes_dir)
+            _cap = _rfth.base_caption(_theme_sel)
+            if _cap:
+                st.caption(T(_cap[0], _cap[1]))
+        except Exception:
+            _theme_sel = None
         content, findings, quotes, recs = build_content(
-            template_id, brief, analysis_text, title, project, source_name)
+            template_id, brief, analysis_text, title, project, source_name,
+            theme_selection=_theme_sel)
         # office41: per-slide design picker — suggested designs per
         # slide first, all designs available; choices saved to
         # notes/report_slide_designs.json. PPTX templates only; the
@@ -620,7 +759,7 @@ def _build_docx(template_id, theme, report_theme, brief, title, project,
     th = _theme_obj(theme, report_theme, project)
     path = reports_dir / f"{stem}_{template_id}.docx"
     date = datetime.date.today().strftime("%d %b %Y")
-    key_quotes = [{"quote": q, "tag": "Evidence", "source": source_name} for q in quotes]
+    key_quotes = [{"quote": q, "tag": "Proof (one per finding)", "source": source_name} for q in quotes[:3]]
     if template_id == "docx-persona-summary":
         # No persona mapping data is passed here; never invent personas.
         raise ValueError("Persona Summary needs mapped persona data "
