@@ -5030,3 +5030,68 @@ _shell_css_pre39 = shell_css
 def shell_css(mode: str | None = None) -> str:
     """office39: plus B1 (the scroll area ends above the fixed bottom bars). Pure."""
     return _shell_css_pre39(mode) + _SHELL39_CSS
+
+
+# ======================================================================================================
+# office43 · arriving on another sheet tab starts at the TOP of that sheet
+# ======================================================================================================
+# Streamlit keeps the page's scroll position across reruns, so after reading far down one sheet (Personas, Tags)
+# a click on another sheet tab opened it mid-table. app.py already resets the scroll when the PAGE changes; a
+# sheet-tab switch inside one page was not covered. Same technique as app.py (st.html with a script, main
+# document, no iframe), emitted from sheet_tabs() only when the ACTIVE TAB POSITION changes while the set of
+# tabs is the same — never on an ordinary widget rerun, never when a label merely changes its count. The script
+# carries a number and runs once per number, so a re-mounted element cannot pull the user back to the top.
+_SCROLL43_STATE = "_rfo43_sheet_on"
+_SCROLL43_N = "_rfo43_scroll_n"
+
+
+def _sheet_signature(sheets):
+    """(tab set with digits removed, position of the active tab or -1). Pure."""
+    labels = tuple(re.sub(r"\d+", "#", str(s[0])) for s in sheets)
+    on = next((i for i, s in enumerate(sheets) if bool(s[1])), -1)
+    return labels, on
+
+
+def sheet_switch_happened(prev, now) -> bool:
+    """True only for a real sheet-tab switch: same set of tabs, another active position. Pure."""
+    return bool(prev) and bool(now) and prev[0] == now[0] and prev[1] != now[1] and now[1] >= 0
+
+
+def scroll_top_script(n: int) -> str:
+    """Pure. Runs once per n in the page's lifetime."""
+    return ("<script>(function(){var k='__rfo43ScrollN';if(window[k]===%d){return;}window[k]=%d;"
+            "function t(){var m=document.querySelector('[data-testid=\"stMain\"]');if(m){m.scrollTop=0;}window.scrollTo(0,0);}"
+            "setTimeout(t,60);setTimeout(t,300);})();</script>" % (int(n), int(n)))
+
+
+_sheet_tabs_pre43 = sheet_tabs
+
+
+def sheet_tabs(sheets, key: str = "rfo_sheets") -> None:  # noqa: F811 — office43
+    clean = [s for s in (sheets or []) if s]
+    _sheet_tabs_pre43(sheets, key=key)
+    if not clean:
+        return
+    try:
+        now = _sheet_signature(clean)
+        prev = st.session_state.get(_SCROLL43_STATE)
+        st.session_state[_SCROLL43_STATE] = now
+        if sheet_switch_happened(prev, now):
+            st.session_state[_SCROLL43_N] = int(st.session_state.get(_SCROLL43_N, 0)) + 1
+        n = int(st.session_state.get(_SCROLL43_N, 0))
+        if hasattr(st, "html"):                           # always there (hidden), so the page's layout never shifts
+            with st.container(key="rfo_scroll43"):
+                st.html(scroll_top_script(n) if n else "<script>/* rfo43 */</script>", unsafe_allow_javascript=True)
+    except Exception as e:                                # never let this break a page
+        if type(e).__name__ in ("RerunException", "StopException"):
+            raise
+
+
+_SCROLL43_CSS = ('<style>.st-key-rfo_scroll43,[data-testid="stLayoutWrapper"]:has(>.st-key-rfo_scroll43),'
+                 '[data-testid="stElementContainer"]:has(>.st-key-rfo_scroll43){display:none!important}</style>')
+_shell_css_pre43 = shell_css
+
+
+def shell_css(mode: str | None = None) -> str:  # noqa: F811
+    """office43: plus the hidden holder of the scroll-to-top script. Pure."""
+    return _shell_css_pre43(mode) + _SCROLL43_CSS

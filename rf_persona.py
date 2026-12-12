@@ -22,6 +22,7 @@
 
 import functools
 import hashlib
+import math
 import json
 import os
 import re
@@ -2189,12 +2190,17 @@ def et_units(rows, min_unit=ET_DEFAULTS["min_unit_quotes"]):
         fgd, dep, pid = q.get("et_fgd") or "", _txt(q.get("department")), _txt(q.get("participant_id"))
         if pid:
             u = unit("person", fgd, "", pid)
-            u["department"] = u["department"] or dep
+            if dep:
+                u.setdefault("_deps", {})[dep] = u.get("_deps", {}).get(dep, 0) + 1
             u["rows"].append(q)
         elif dep and fgd:
             unit("department", fgd, dep)["rows"].append(q)
         else:
             unit("group", fgd)["rows"].append(q)       # fgd '' = no group known
+    for u in units.values():                          # office43: a person's department = the one most of their quotes carry
+        deps = u.pop("_deps", None)                   # (ties: alphabetical) — never "whichever row came first"
+        if deps:
+            u["department"] = sorted(deps.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
     for uid in sorted(u for u in units if units[u]["level"] == "person"):
         u = units[uid]
         if len(u["rows"]) < min_unit:
@@ -2212,7 +2218,13 @@ def et_units(rows, min_unit=ET_DEFAULTS["min_unit_quotes"]):
             del units[uid]
     for u in units.values():
         u["thin"] = (not u["fgd"]) or len(u["rows"]) < min_unit
+        u["rows"].sort(key=_et_row_key)               # office43: same rows in any input order -> same profile
     return units
+
+
+def _et_row_key(q):
+    return (_txt(q.get("id")), _txt(q.get("chunk_resolved") or q.get("chunk_file")), _txt(q.get("timestamp")),
+            _txt(q.get("speaker")), _txt(q.get("quote")))
 
 
 def _et_code_ok(codebook, settings):
@@ -2231,9 +2243,10 @@ def _et_counts(rows, ok):
 
 
 def _et_cos(a, b):
-    num = sum(a[k] * b.get(k, 0.0) for k in a)
-    da = sum(v * v for v in a.values()) ** 0.5
-    db = sum(v * v for v in b.values()) ** 0.5
+    # office43: summed in code order, so the result does not depend on the order the rows were read in
+    num = math.fsum(a[k] * b.get(k, 0.0) for k in sorted(a))
+    da = math.fsum(a[k] * a[k] for k in sorted(a)) ** 0.5
+    db = math.fsum(b[k] * b[k] for k in sorted(b)) ** 0.5
     return num / (da * db) if da and db else 0.0
 
 
@@ -2268,14 +2281,16 @@ def et_propose(units, codebook=None, settings=None):
         for i in range(len(sets)):
             for j in range(i + 1, len(sets)):
                 sim = round(_et_cos(vs[i], vs[j]), 4)
-                if best is None or sim > best[0]:
-                    best = (sim, i, j)
-        sim, i, j = best
+                cand = (-sim, sets[i], sets[j], i, j)     # office43: equal likeness -> the pair first in profile-id order
+                if best is None or cand < best:
+                    best = cand
+        sim, i, j = -best[0], best[3], best[4]
         if len(sets) <= s["types_max"] and (sim < s["join_at"] or len(sets) <= s["types_min"]):
             break
         steps.append({"alike": round(sim, 2), "a": list(sets[i]), "b": list(sets[j])})
-        sets[i] = sets[i] + sets[j]
+        sets[i] = sorted(sets[i] + sets[j])
         del sets[j]
+        sets.sort()
     types = []
     for m in sets:
         if sum(len(units[uid]["rows"]) for uid in m) < s["min_type_quotes"]:
@@ -2287,6 +2302,24 @@ def et_propose(units, codebook=None, settings=None):
             "nee": sorted(nee), "steps": steps}
 
 
+ET_LABEL_MAX = 40
+
+
+def et_label(defining_names, groups=(), limit=ET_LABEL_MAX):
+    """office43. Working label for a type, never longer than `limit`: the two codes that set it apart, each cut
+    to a few words, plus the groups when they still fit. Full code names stay in the defining-codes table. Pure."""
+    names = [n for n in (defining_names or []) if _txt(n)][:2]
+    if not names:
+        return "No defining code"
+    per = max(8, (limit - 3 * (len(names) - 1)) // len(names))
+    label = " + ".join(et_short(n, per) for n in names)
+    if len(label) > limit:
+        label = label[:limit - 1].rstrip(" +/,") + "…"
+    groups = [g for g in (groups or []) if g]
+    where = (" (%s%s)" % ("/".join(groups[:3]), "…" if len(groups) > 3 else "")) if groups else ""
+    return label + where if len(label + where) <= limit else label
+
+
 def et_short(name, limit=34):
     """A code's long name cut to a few words for a working label. Pure."""
     s = _txt(name)
@@ -2295,8 +2328,13 @@ def et_short(name, limit=34):
         s = m.group(1) if (" " in m.group(1).strip() or len(m.group(1).strip()) >= 8) else m.group(2)
     s = re.sub(r"^(Reaction to|Culture value)\s+", "", s, flags=re.IGNORECASE)
     s = re.split(r"\s+[—–-]\s+|\s*[,(;]", s)[0].strip(" '\"‘’“”")
+    if len(s) > limit and " / " in s and len(s.split(" / ")[0]) >= 8:     # office43: 'Coordination / communication …' -> 'Coordination'
+        s = s.split(" / ")[0]
     if len(s) > limit:
-        s = s[:limit].rsplit(" ", 1)[0]
+        head = s[:max(1, limit - 1)]
+        if s[len(head):len(head) + 1] not in ("", " ") and " " in head:              # cut fell inside a word: drop the broken word
+            head = head.rsplit(" ", 1)[0]
+        s = head.rstrip(" /&+-,") + "…"                                              # office43: a cut name says so
     return s[:1].upper() + s[1:] if s else _txt(name)[:limit]
 
 
@@ -2395,9 +2433,7 @@ def et_describe(plan, units, codebook=None, settings=None):
             if len(examples) >= s["n_examples"]:
                 break
             take(q)
-        shorts = [et_short(d["name"]) for d in defining[:2]]
-        where = "/".join(groups[:3]) + ("…" if len(groups) > 3 else "")
-        sug_name = (" + ".join(shorts) if shorts else "No defining code") + ((" (%s)" % where) if where else "")
+        sug_name = et_label([d["name"] for d in defining], groups)
         sug_def = ("Statements that, more than the other types, are about: %s. Rests on %s; %d coded quote(s) in %d piece(s)%s."
                    % ("; ".join(et_short(d["name"], 60) for d in defining) or "—", level_text, n, len(pieces),
                       (", %d person(s) sure" % len(people)) if people else ", no person is sure"))
@@ -2421,7 +2457,24 @@ def et_describe(plan, units, codebook=None, settings=None):
         nee.append({"id": uid, "level": u["level"], "fgd": u["fgd"], "department": u["department"],
                     "participant_id": u["participant_id"], "n_quotes": len(u["rows"]), "reason": reason})
     n_nee = sum(x["n_quotes"] for x in nee)
+    seen = {}                                          # office43: two types never share one working label
+    for t in out_types:
+        seen.setdefault(t["suggested_name"], []).append(t)
+    for same in seen.values():
+        if len(same) > 1:
+            for t in same:
+                t["suggested_name"] = (t["suggested_name"][:ET_LABEL_MAX - len(t["id"]) - 3].rstrip() + " · " + t["id"])
     return {"types": out_types, "nee": nee, "n_used": n_typed + n_nee, "n_in_types": n_typed, "n_nee": n_nee}
+
+
+def et_nee_rule(settings, mm=False):
+    """office43. The rule that puts a profile under 'not enough evidence', in words, with this project's numbers. Pure."""
+    a, b = int(settings["min_unit_quotes"]), int(settings["min_type_quotes"])
+    if mm:
+        return ("စည်းမျဉ်း: (၁) အဖွဲ့ မသိတဲ့ quote တွေ; (၂) အဖွဲ့အဆင့်မှာတောင် quote %d ခုအောက်ပဲရှိတဲ့ profile; "
+                "(၃) ပေါင်းပြီးတဲ့နောက် quote %d ခုအောက်ပဲရှိတဲ့ အမျိုးအစားရဲ့ profile တွေ; (၄) သုတေသီက ဖယ်လိုက်တဲ့ အမျိုးအစား။" % (a, b))
+    return ("Rule: (1) quotes whose group is not known; (2) a profile with fewer than %d quotes even at group level; "
+            "(3) the profiles of a type that ends with fewer than %d quotes after joining; (4) a type the researcher drops." % (a, b))
 
 
 # --- researcher edits (pure: each returns a NEW plan) ---------------------------------------
@@ -2757,7 +2810,10 @@ def render_employee_types(store, L, quotes, codebook=None, pieces=None, read_pie
                   [[_esc(names[t["id"]]) + ("" if t["name"] else " <i>(%s)</i>" % _esc(L("working label", "ယာယီအမည်"))),
                     _esc(t["base"]["level_text"]), '<td class="n">%d</td>' % t["base"]["n_quotes"], '<td class="n">%d</td>' % t["base"]["n_pieces"],
                     _esc(", ".join(t["base"]["groups"])), '<td class="n">%d</td>' % t["base"]["n_people_sure"],
-                    _esc("; ".join("%s (%d)" % (et_short(d["name"]), d["n"]) for d in t["defining"]) or "—")] for t in desc["types"]],
+                    _esc("; ".join("%s (%d)" % (et_short(d["name"]), d["n"]) for d in t["defining"]) or "—")] for t in desc["types"]]
+                  + [["<i>%s</i>" % _esc(L("Not enough evidence (in no type)", "သက်သေ မလုံလောက် (ဘယ်အမျိုးအစားထဲမှ မပါ)")),
+                      _esc(L("%d profile(s)" % len(desc["nee"]), "profile %d ခု" % len(desc["nee"]))), '<td class="n">%d</td>' % desc["n_nee"],
+                      '<td class="n">—</td>', "—", '<td class="n">—</td>', _esc(L("see the rule below the types", "အမျိုးအစားတွေအောက်က စည်းမျဉ်းကို ကြည့်ပါ"))]],
                   ["23%", "14%", "9%", "8%", "10%", "8%", "28%"])
 
     # --- one block per type ---
@@ -2814,8 +2870,14 @@ def render_employee_types(store, L, quotes, codebook=None, pieces=None, read_pie
     st.markdown('<div class="rfp-et-card"><b>%s</b><small>%s</small></div>' % (
         _esc(L("Not enough evidence — %d profile(s), %d quote(s)" % (len(desc["nee"]), desc["n_nee"]),
                "သက်သေ မလုံလောက် — profile %d ခု၊ quote %d ခု" % (len(desc["nee"]), desc["n_nee"]))),
-        _esc(L("These are not forced into a type. They stay out of every type count.",
-               "ဒါတွေကို အမျိုးအစားထဲ အတင်းမထည့်ဘူး။ အမျိုးအစားအရေအတွက် ဘယ်ခုထဲမှ မပါဘူး။"))), unsafe_allow_html=True)
+        _esc(L("These are not forced into a type. They stay out of every type count. " + et_nee_rule(s),
+               "ဒါတွေကို အမျိုးအစားထဲ အတင်းမထည့်ဘူး။ အမျိုးအစားအရေအတွက် ဘယ်ခုထဲမှ မပါဘူး။ " + et_nee_rule(s, mm=True)))), unsafe_allow_html=True)
+    if not desc["nee"]:
+        st.markdown('<div class="rfp-note">%s</div>' % _esc(L(
+            "Nothing is here now: every profile has a known group, at least %d quotes, and sits in a type with at least %d quotes."
+            % (s["min_unit_quotes"], s["min_type_quotes"]),
+            "အခု ဒီထဲမှာ ဘာမှ မရှိဘူး: profile တိုင်းမှာ အဖွဲ့ သိတယ်၊ quote အနည်းဆုံး %d ခု ရှိတယ်၊ quote အနည်းဆုံး %d ခုရှိတဲ့ အမျိုးအစားထဲမှာ ရှိတယ်။"
+            % (s["min_unit_quotes"], s["min_type_quotes"]))), unsafe_allow_html=True)
     if desc["nee"]:
         _et_table(st, [L("Profile", "Profile"), L("Level", "အဆင့်"), L("Quotes", "Quote"), L("Why", "ဘာကြောင့်")],
                   [[_esc(et_unit_label(units[x["id"]])), _esc(_et_level_word(x["level"], L)), '<td class="n">%d</td>' % x["n_quotes"], _esc(x["reason"])]
