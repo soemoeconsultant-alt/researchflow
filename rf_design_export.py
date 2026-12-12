@@ -190,7 +190,8 @@ def build_content(template_id, brief, analysis_text, title, project,
 
 def render_design_export(T, brief, design, analysis_text, title, project,
                          source_name, reports_dir, store_upload,
-                         persona_loader=None):
+                         persona_loader=None, notes_dir=None,
+                         store_write=None):
     """Design-system export expander on the Reports page (office31).
 
     office33: persona_loader (optional callable from app.py) returns
@@ -223,12 +224,45 @@ def render_design_export(T, brief, design, analysis_text, title, project,
         theme_pick = st.selectbox(T("Theme", "Theme"), theme_names,
                                   key="design_theme_pick")
         theme = None if theme_pick == theme_names[0] else theme_pick
+        content, findings, quotes, recs = build_content(
+            template_id, brief, analysis_text, title, project, source_name)
+        # office41: per-slide design picker — suggested designs per
+        # slide first, all designs available; choices saved to
+        # notes/report_slide_designs.json. PPTX templates only; the
+        # coded-data persona deck keeps its own fixed shape.
+        slide_designs, adapt = None, None
+        if template_id.startswith("report-"):
+            try:
+                import rf_slide_picker as rfsp
+                from rf_template_decks import slide_plan
+                plan = slide_plan(template_id, content)
+                saved = rfsp.load_choices(notes_dir, template_id)
+                with st.expander(T(
+                        f"Slide designs ({len(plan)} slides) — "
+                        "suggested per slide",
+                        f"Slide design ({len(plan)} slide) — "
+                        "တစ်ခုချင်း အကြံပြုထားတယ်")):
+                    if template_id == "report-employee-personas":
+                        st.caption(T(
+                            "Applies to the generic template deck; "
+                            "the coded-data persona deck keeps its "
+                            "own shape.",
+                            "Generic template deck အတွက်ပဲ; "
+                            "coded-data persona deck က သူ့ပုံစံအတိုင်း "
+                            "ဆက်ရှိမယ်။"))
+                    picked = rfsp.render_slide_picker(
+                        T, template_id, plan, saved)
+                if picked != saved:
+                    rfsp.save_choices(store_write, notes_dir,
+                                      template_id, picked)
+                slide_designs = picked or None
+                adapt = rfsp.adapt_item
+            except Exception as e:  # picker never breaks export
+                st.warning(f"Slide picker unavailable: {e}")
         if not st.button(T("Generate design report",
                            "Design report ထုတ်ပါ"),
                          key="design_generate_btn"):
             return
-        content, findings, quotes, recs = build_content(
-            template_id, brief, analysis_text, title, project, source_name)
         reports_dir = Path(reports_dir)
         reports_dir.mkdir(parents=True, exist_ok=True)
         stem = re.sub(r"[^A-Za-z0-9_-]+", "_", title).strip("_") or "report"
@@ -250,7 +284,8 @@ def render_design_export(T, brief, design, analysis_text, title, project,
                         path = reports_dir / f"{stem}_{template_id}.pptx"
                         result = build_template_deck(
                             template_id, content, theme=theme,
-                            output_path=str(path))
+                            output_path=str(path),
+                            slide_designs=slide_designs, adapt=adapt)
                         mime = ("application/vnd.openxmlformats-officedocument"
                                 ".presentationml.presentation")
                         st.caption(T(
@@ -260,6 +295,10 @@ def render_design_export(T, brief, design, analysis_text, title, project,
                             f"Slide {result.get('slides')} ခု · "
                             f"data မရှိလို့ ကျော်တာ: "
                             f"{', '.join(result.get('skipped') or []) or 'မရှိ'}"))
+                    for _fb in result.get("design_fallbacks") or []:
+                        st.caption(f"⚠️ {_fb}")
+                        for _fb in result.get("design_fallbacks") or []:
+                            st.caption(f"⚠️ {_fb}")
                 elif template_id.startswith("excel-"):
                     path, mime = _build_excel(
                         theme, report_theme, title, project,
@@ -268,7 +307,8 @@ def render_design_export(T, brief, design, analysis_text, title, project,
                     path = reports_dir / f"{stem}_{template_id}.pptx"
                     result = build_template_deck(
                         template_id, content, theme=theme,
-                        output_path=str(path))
+                        output_path=str(path),
+                        slide_designs=slide_designs, adapt=adapt)
                     mime = ("application/vnd.openxmlformats-officedocument"
                             ".presentationml.presentation")
                     st.caption(T(

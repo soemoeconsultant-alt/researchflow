@@ -112,16 +112,80 @@ def _call(prs, theme, kind, item, section, project, date, page):
     return fn(prs, theme, **kwargs)
 
 
-def _build(template_id, sequence, content, theme=None, output_path=None):
-    """Walk one template sequence. Returns result dict (see module doc)."""
+def _slide_key(key, repeat, idx):
+    return f"{key}#{idx}" if repeat else key
+
+
+def slide_plan(template_id, content):
+    """Planned slides for this template + content, in build order:
+    [{slide_key, section, kind (default design), key, item}].
+    Mirrors _build exactly (empty sections skipped, cover always),
+    so the per-slide picker lists the slides that will be built."""
+    sequence = SEQUENCES.get(template_id)
+    if sequence is None:
+        return []
+    content = content or {}
+    meta = content.get("meta", {})
+    plan = []
+    for step in sequence:
+        section, kind, key = step[0], step[1], step[2]
+        repeat = len(step) > 3 and step[3] == "repeat"
+        if kind == "cover":
+            item = dict(content.get("cover", {}))
+            item.setdefault("title", meta.get("title", ""))
+            item.setdefault("subtitle", meta.get("subtitle", ""))
+            plan.append({"slide_key": key, "section": section,
+                         "kind": kind, "key": key, "item": item})
+            continue
+        raw = content.get(key)
+        if raw is None or raw == [] or raw == {}:
+            continue
+        if kind in ("agenda", "recommendations") and isinstance(
+                raw, list):
+            raw = {"items": raw}
+        items = raw if repeat else [raw]
+        for idx, item in enumerate(items):
+            plan.append({
+                "slide_key": _slide_key(key, repeat, idx),
+                "section": section if not repeat else
+                f"{section} ({idx + 1} of {len(items)})",
+                "kind": kind, "key": key, "item": item})
+    return plan
+
+
+def _build(template_id, sequence, content, theme=None, output_path=None,
+           slide_designs=None, adapt=None):
+    """Walk one template sequence. Returns result dict (see module doc).
+
+    slide_designs: optional {slide_key: kind} per-slide design
+    choices (rf_slide_picker); adapt(item, from_kind, to_kind,
+    section) shapes the item for the chosen design, or returns None
+    to fall back to the default design (reported, never empty)."""
     theme = _resolve_theme(theme)
     content = content or {}
     meta = content.get("meta", {})
     project = meta.get("project", meta.get("title", ""))
     date = meta.get("date", "")
     prs = create_presentation()
-    built, skipped, gaps = [], [], []
+    built, skipped, gaps, fallbacks = [], [], [], []
     page = 0
+
+    def _emit(section, kind, key, repeat, idx, item):
+        nonlocal page
+        chosen = (slide_designs or {}).get(
+            _slide_key(key, repeat, idx), kind)
+        if chosen != kind and chosen in _SLIDE_KINDS and adapt:
+            shaped = adapt(item, kind, chosen, section)
+            if shaped is None:
+                fallbacks.append(
+                    f"{section}: no data for '{chosen}' design, "
+                    f"default '{kind}' used")
+            else:
+                kind, item = chosen, shaped
+        page += 1
+        _call(prs, theme, kind, item, section, project, date, page)
+        built.append(section)
+
     for step in sequence:
         section, kind, key = step[0], step[1], step[2]
         repeat = len(step) > 3 and step[3] == "repeat"
@@ -136,9 +200,7 @@ def _build(template_id, sequence, content, theme=None, output_path=None):
             item.setdefault("role", meta.get("role", ""))
             item.setdefault("date", date)
             item.setdefault("sample", bool(meta.get("sample")))
-            page += 1
-            _call(prs, theme, kind, item, section, project, date, page)
-            built.append(section)
+            _emit(section, kind, key, repeat, 0, item)
             continue
         raw = content.get(key)
         if raw is None or raw == [] or raw == {}:
@@ -149,13 +211,11 @@ def _build(template_id, sequence, content, theme=None, output_path=None):
         elif kind == "recommendations" and isinstance(raw, list):
             raw = {"items": raw}
         items = raw if repeat else [raw]
-        for item in items:
-            page += 1
-            _call(prs, theme, kind, item, section, project, date, page)
-            built.append(section)
+        for idx, item in enumerate(items):
+            _emit(section, kind, key, repeat, idx, item)
     result = {"template_id": template_id, "prs": prs, "slides": page,
               "built": built, "skipped": skipped, "gaps": gaps,
-              "output": None}
+              "design_fallbacks": fallbacks, "output": None}
     if output_path:
         result["output"] = save_report(prs, output_path)
     return result
@@ -425,6 +485,27 @@ _AD_CREATIVE_TEST = [
 ]
 
 
+# template_id -> sequence (PPTX types only; DOCX/Excel have own builders)
+SEQUENCES = {
+    "report-employee-personas": _EMPLOYEE_PERSONAS,
+    "report-qual-concept-test": _QUAL_CONCEPT_TEST,
+    "report-quant-full": _QUANT_FULL,
+    "report-topline-ua": _TOPLINE_UA,
+    "report-quant-tracker": _QUANT_TRACKER,
+    "report-tvc-effectiveness": _TVC_EFFECTIVENESS,
+    "report-one-segment-deep-dive": _ONE_SEGMENT_DEEP_DIVE,
+    "report-programme-evaluation": _PROGRAMME_EVALUATION,
+    "report-qual-shopper-full": _QUAL_SHOPPER_FULL,
+    "report-b2b-qual": _B2B_QUAL,
+    "report-trade-posm-qual": _TRADE_POSM_QUAL,
+    "report-quant-segmentation": _QUANT_SEGMENTATION,
+    "report-brand-study": _BRAND_STUDY,
+    "report-qual-ua-full": _QUAL_UA_FULL,
+    "report-pack-shelf-test": _PACK_SHELF_TEST,
+    "report-ad-creative-test": _AD_CREATIVE_TEST,
+}
+
+
 # ------------------------------------------------------- PPTX builders
 # One function per template — delete a function + registry entry to
 # remove that template. All take (content, theme=None, output_path=None).
@@ -567,8 +648,14 @@ TEMPLATE_DECKS = {
 
 
 def build_template_deck(template_id, content, theme=None,
-                        output_path=None):
-    """Dispatch by rf_templates.py template id."""
+                        output_path=None, slide_designs=None,
+                        adapt=None):
+    """Dispatch by rf_templates.py template id. slide_designs/adapt:
+    per-slide design choices (see _build); only PPTX sequences."""
+    if slide_designs and template_id in SEQUENCES:
+        return _build(template_id, SEQUENCES[template_id], content,
+                      theme, output_path,
+                      slide_designs=slide_designs, adapt=adapt)
     try:
         builder = TEMPLATE_DECKS[template_id]
     except KeyError:

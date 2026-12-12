@@ -41,7 +41,7 @@ except Exception:
 # Each import is guarded on its own: a fault in one of these files never stops the rest of the app.
 rfp = rfc = rfd = rfu = rft = rfteam = rfde = rfpr = rfcl = rfch = None
 _rf_side_err = {}
-for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates", "rf_team", "rf_design_export", "rf_persona_report", "rf_cleanse", "rf_charts_page"):
+for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates", "rf_team", "rf_design_export", "rf_persona_report", "rf_cleanse", "rf_charts_page", "rf_slide_picker"):
     try:
         _rf_side_mod = _rf_il.import_module(_rf_side)
         with open(_rf_side_mod.__file__, "rb") as _rf_side_f:
@@ -111,7 +111,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office40"
+APP_VERSION = "4.18-office41"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -15647,7 +15647,8 @@ elif page == "Reports":
                 rfde.render_design_export(
                     T, _pbrief, _pdesign, _analysis_text, title_text,
                     _proj, selected, REPORTS_DIR, store_upload_existing,
-                    persona_loader=lambda: _persona_report_data(_pbrief))
+                    persona_loader=lambda: _persona_report_data(_pbrief),
+                    notes_dir=NOTES_DIR, store_write=store_write_text)
             except Exception as _rfde_e:
                 st.warning(f"Design export unavailable: {_rfde_e}")
 
