@@ -18,6 +18,7 @@ action, with ONE short verbatim quote maximum as proof. Quotes are
 never the headline and never bulk content.
 """
 import datetime
+import json
 import re
 from pathlib import Path
 
@@ -162,7 +163,7 @@ def _is_quote_text(text):
     return t.startswith(">")
 
 
-def _parse_items(lines, limit=8):
+def _parse_items(lines, limit=None):
     """Structured items from a section: numbered / bullet / bold-lead
     items with indented sub-bullets attached, never as separate items.
 
@@ -289,15 +290,15 @@ def _parse_items(lines, limit=8):
         if it["text"] and not _is_quote_text(it["text"]) and \
                 it["text"].lower() not in ("no evidence in transcripts",):
             out.append(it)
-    return out[:limit]
+    return out if limit is None else out[:limit]
 
 
-def _bullets(lines, limit=6):
+def _bullets(lines, limit=None):
     """Item texts only — quote/Priority sub-bullets are not items."""
     return [it["text"] for it in _parse_items(lines, limit=limit)]
 
 
-def _quotes(text, limit=6):
+def _quotes(text, limit=None):
     """Verbatim quotes: blockquote lines (incl. '- > "..."'), marker
     stripped, words exactly as saved."""
     out = []
@@ -310,7 +311,7 @@ def _quotes(text, limit=6):
             q = cand.lstrip("> ").strip()
             if q:
                 out.append(q)
-    return out[:limit]
+    return out if limit is None else out[:limit]
 
 
 def _headline_of(text, title=""):
@@ -381,12 +382,12 @@ def build_content(template_id, brief, analysis_text, title, project,
     verbatim quote per slide as proof. Talk/quotes never lead."""
     brief = brief or {}
     secs = _sections(analysis_text)
-    headings = [h for h, _ in secs if h.lower() != "analysis"][:10]
+    headings = [h for h, _ in secs if h.lower() != "analysis"]
     finding_items, rec_items = [], []
     for head, lines in secs:
         low = head.lower()
         if "recommend" in low or "action plan" in low:
-            rec_items += _parse_items(lines, limit=6)
+            rec_items += _parse_items(lines)
         elif "quote" in low:
             continue  # quotes are proof, never findings
         elif any(k in low for k in ("finding", "insight", "summary",
@@ -396,10 +397,8 @@ def build_content(template_id, brief, analysis_text, title, project,
         for head, lines in secs:
             if "quote" in head.lower() or "recommend" in head.lower():
                 continue
-            finding_items += _parse_items(lines, limit=3)
-            if len(finding_items) >= 6:
-                break
-    finding_items = [it for it in finding_items if it["text"]][:8]
+            finding_items += _parse_items(lines)
+    finding_items = [it for it in finding_items if it["text"]]  # office49: no findings cap
     # Attach a lone section quote only to a finding with none, and
     # only the shortest one — proof, not bulk talk.
     loose = sorted(_quotes(analysis_text), key=len)
@@ -437,7 +436,7 @@ def build_content(template_id, brief, analysis_text, title, project,
         if n is not None:
             heroes.append({"label": _headline_of(it["text"], "Finding"),
                            "value": f"{n} of {total}",
-                           "sub": "respondents (n=, as analysed)"})
+                           "sub": "as analysed (n= as written)"})
     hero = {"headline": _headline_of(findings[0], title)
             if findings else _clean_md(title),
             "takeaway": first.get("implication")
@@ -457,7 +456,7 @@ def build_content(template_id, brief, analysis_text, title, project,
         content[ev_key] = [
             _finding_slide(it, rec_items[i] if i < len(rec_items)
                            else None, source_name)
-            for i, it in enumerate(finding_items[:6])]
+            for i, it in enumerate(finding_items)]  # uncapped
     if rec_items:
         content["recommendations"] = {
             "headline": "Recommendations",
@@ -471,7 +470,7 @@ def build_content(template_id, brief, analysis_text, title, project,
                 "recommendation": it["text"],
                 "priority": it["priority"], "owner": it["owner"],
                 "timeline": it["timeline"]}
-                for i, it in enumerate(rec_items[:6])]}
+                for i, it in enumerate(rec_items)]}  # uncapped; deck chunks per slide
         content["conclusions"] = content["recommendations"]
     elif finding_items and any(it.get("recommendation")
                                for it in finding_items):
@@ -490,6 +489,422 @@ def build_content(template_id, brief, analysis_text, title, project,
                           [it["recommendation"] for it in finding_items
                            if it.get("recommendation")][:3]}
     return content, findings, quotes, recommendations
+
+# ------------------------------------------------ report_content/1 route
+# office49 (helper request 7644680175, owner 2026-12-12): researcher-
+# prepared structured file -> full findings-first deck, NO AI.
+# Contract report_content/1 (notes/report_content.json):
+# {contract, meta{title,subtitle,project,date,prepared_by},
+#  slides[{section,objective,title,headline,finding,interpretation,
+#          implication,recommendation,strength,evidence,notes,
+#          quote{id,text,tag}}],
+#  personas[{label,headline,motive,profile,ratings,quote,n,total,source}],
+#  evp_gap[{pillar,promised,felt,evidence}],
+#  recommendations[{recommendation,priority,horizon,owner,finding,
+#                    implication}],
+#  limits[str|{title,detail}], appendix[{headline,rows,footnote,text}]}
+# Uncapped: every slide/persona/recommendation is built (chunked per
+# physical slide where a layout has a row limit). Quote proof shows
+# id + group tag. Counts are shown exactly as written in evidence —
+# never converted to "X of Y respondents".
+REPORT_CONTENT_CONTRACT = "report_content/1"
+_OVERFLOW_BUDGET = {"headline": 120, "finding": 460, "interpretation": 340,
+                    "implication": 340, "recommendation": 340,
+                    "evidence": 240, "quote": 260}
+_OVERFLOW_TOTAL = 1450
+
+
+def _rc_str(v):
+    return str(v or "").strip()
+
+
+def validate_report_content(data):
+    """(normalized, errors, warnings). Errors block the build;
+    warnings (incl. overflow) are reported, never silently fixed by
+    truncating evidence/quote text."""
+    errors, warnings = [], []
+    if not isinstance(data, dict):
+        return None, ["report_content must be a JSON object"], warnings
+    if data.get("contract") != REPORT_CONTENT_CONTRACT:
+        errors.append(f"contract must be {REPORT_CONTENT_CONTRACT!r}, "
+                      f"got {data.get('contract')!r}")
+    meta = data.get("meta") or {}
+    if not isinstance(meta, dict):
+        errors.append("meta must be an object"); meta = {}
+    out = {"contract": REPORT_CONTENT_CONTRACT,
+           "meta": {k: _rc_str(meta.get(k)) for k in
+                    ("title", "subtitle", "project", "date",
+                     "prepared_by")}}
+    slides = data.get("slides") or []
+    if not isinstance(slides, list) or not slides:
+        errors.append("slides[] must be a non-empty list")
+        slides = slides if isinstance(slides, list) else []
+    norm_slides = []
+    for i, sl in enumerate(slides, 1):
+        if not isinstance(sl, dict):
+            errors.append(f"slides[{i}] must be an object"); continue
+        q = sl.get("quote") or {}
+        if q and not isinstance(q, dict):
+            errors.append(f"slides[{i}].quote must be an object"); q = {}
+        item = {k: _rc_str(sl.get(k)) for k in
+                ("section", "objective", "title", "headline", "finding",
+                 "interpretation", "implication", "recommendation",
+                 "strength", "evidence", "notes")}
+        item["quote"] = {"id": _rc_str(q.get("id")),
+                         "text": _rc_str(q.get("text")),
+                         "tag": _rc_str(q.get("tag"))}
+        if not (item["headline"] or item["title"] or item["finding"]):
+            errors.append(f"slides[{i}] needs headline/title/finding")
+        if item["quote"]["text"] and not (item["quote"]["id"]
+                                          or item["quote"]["tag"]):
+            warnings.append(f"slides[{i}] quote has no id/group tag")
+        if "respondent" in item["evidence"].lower():
+            warnings.append(f"slides[{i}] evidence says 'respondents' "
+                            "— counts shown exactly as written")
+        norm_slides.append(item)
+    out["slides"] = norm_slides
+    for block in ("personas", "evp_gap", "recommendations", "limits",
+                  "appendix"):
+        v = data.get(block) or []
+        if not isinstance(v, list):
+            errors.append(f"{block} must be a list"); v = []
+        out[block] = v
+    warnings += overflow_warnings(out)
+    return out, errors, warnings
+
+
+def overflow_warnings(content):
+    """Long-text check per finding slide (char budgets). Overflow is
+    split across continuation slides at build, never truncated."""
+    warns = []
+    for i, sl in enumerate((content or {}).get("slides") or [], 1):
+        total = 0
+        for field, budget in _OVERFLOW_BUDGET.items():
+            text = sl["quote"]["text"] if field == "quote" \
+                else sl.get(field, "")
+            total += len(text or "")
+            if len(text or "") > budget:
+                warns.append(f"slides[{i}] {field} {len(text)} chars "
+                             f"> {budget} — split, not truncated")
+        if total > _OVERFLOW_TOTAL:
+            warns.append(f"slides[{i}] total {total} chars > "
+                         f"{_OVERFLOW_TOTAL} — continuation slide(s)")
+    return warns
+
+
+def _split_text(text, budget):
+    """Sentence-boundary chunks <= budget (word-boundary fallback)."""
+    text = _rc_str(text)
+    if len(text) <= budget:
+        return [text] if text else []
+    parts, cur = [], ""
+    for sent in re.split(r"(?<=[.!?])\s+", text):
+        while len(sent) > budget:
+            cut = sent.rfind(" ", 0, budget)
+            cut = cut if cut > 40 else budget
+            if cur:
+                parts.append(cur); cur = ""
+            parts.append(sent[:cut].strip()); sent = sent[cut:].strip()
+        if cur and len(cur) + 1 + len(sent) > budget:
+            parts.append(cur); cur = sent
+        else:
+            cur = f"{cur} {sent}".strip()
+    if cur:
+        parts.append(cur)
+    return parts
+
+
+def _split_slide(sl):
+    """One content slide -> 1+ physical slides within budgets.
+    Quote proof + evidence stay on the first; continuations carry
+    the overflow fields only, headline marked (continued)."""
+    fields = ("finding", "interpretation", "implication",
+              "recommendation")
+    chunks = {f: _split_text(sl.get(f, ""), _OVERFLOW_BUDGET[f])
+              for f in fields}
+    n = max([len(c) for c in chunks.values()] + [1])
+    # total-budget overflow with each field in budget: pair fields
+    total = sum(len(sl.get(f, "")) for f in fields) + \
+        len(sl.get("evidence", "")) + len(sl["quote"]["text"])
+    if n == 1 and total > _OVERFLOW_TOTAL:
+        n = 2
+        for f in ("implication", "recommendation"):
+            if chunks[f]:
+                chunks[f] = ["", chunks[f][0]]
+    out = []
+    for i in range(n):
+        item = dict(sl)
+        for f in fields:
+            item[f] = chunks[f][i] if i < len(chunks[f]) else ""
+        if i:
+            item["headline"] = (sl["headline"] or sl["title"]
+                                or "Finding") + " (continued)"
+            item["evidence"] = ""
+            item["quote"] = {"id": "", "text": "", "tag": ""}
+            item["notes"] = ""
+        out.append(item)
+    return out
+
+
+def load_personas_fallback(notes_dir):
+    """notes/personas.json (employee_types/1) -> persona card dicts.
+    Tolerant shapes; [] when absent/unreadable (never invented)."""
+    if not notes_dir:
+        return []
+    path = Path(notes_dir) / "personas.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    raw = []
+    if isinstance(data, dict):
+        for key in ("personas", "employee_types", "types", "items"):
+            if isinstance(data.get(key), list):
+                raw = data[key]; break
+    elif isinstance(data, list):
+        raw = data
+    out = []
+    for i, p in enumerate(raw, 1):
+        if not isinstance(p, dict):
+            continue
+        profile = p.get("profile") or []
+        if isinstance(profile, dict):
+            profile = [[str(k), str(v)] for k, v in profile.items()]
+        ratings = []
+        for r in p.get("ratings") or []:
+            if isinstance(r, dict):
+                ratings.append([_rc_str(r.get("label") or r.get("item")),
+                                r.get("mean", r.get("value"))])
+            elif isinstance(r, (list, tuple)) and len(r) >= 2:
+                ratings.append([str(r[0]), r[1]])
+        q = p.get("quote") or {}
+        out.append({
+            "headline": _rc_str(p.get("headline")),
+            "number": p.get("number", i),
+            "label": _rc_str(p.get("label") or p.get("name")
+                             or f"Type {i}"),
+            "motive": _rc_str(p.get("motive")),
+            "profile": [[str(a), str(b)] for a, b in profile
+                        if isinstance((a, b), tuple) or True][:6]
+            if profile else [],
+            "ratings": [(a, float(b)) for a, b in ratings
+                        if isinstance(b, (int, float))][:6],
+            "quote": _rc_str(q.get("text") if isinstance(q, dict) else q),
+            "n": p.get("n", p.get("count")), "total": p.get("total"),
+            "source": _rc_str(p.get("source")
+                              or (q.get("tag") if isinstance(q, dict)
+                                  else ""))})
+    return out
+
+
+def _chunks(seq, size):
+    return [seq[i:i + size] for i in range(0, len(seq), size)]
+
+
+def build_report_content_deck(content, theme=None, output_path=None,
+                              personas_fallback=None, title="",
+                              project=""):
+    """report_content/1 -> PPTX. Findings-first, uncapped, no AI.
+    Returns {slides, built, warnings, output}."""
+    from rf_report_design import (DEFAULT_THEME, create_presentation,
+                                  save_report, add_cover_slide,
+                                  add_section_divider,
+                                  add_evidence_slide, add_persona_slide,
+                                  add_data_table_slide)
+    from rf_more_design import (add_agenda_slide, add_evp_gap_slide,
+                                add_recommendations_slide,
+                                add_closing_slide)
+    if theme is None or isinstance(theme, str):
+        from rf_themes import report_theme
+        th = report_theme(theme) if theme else DEFAULT_THEME
+    else:
+        th = theme
+    meta = content.get("meta") or {}
+    deck_title = meta.get("title") or title or "Report"
+    deck_project = meta.get("project") or project or deck_title
+    date = meta.get("date") or datetime.date.today().strftime("%b %Y")
+    prs = create_presentation()
+    built, page = [], 0
+
+    def emit(name, fn, **kw):
+        nonlocal page
+        page += 1
+        import inspect as _inspect
+        _params = _inspect.signature(fn).parameters
+        kw = {k: v for k, v in kw.items() if k in _params}
+        if "page" in _params:
+            kw["page"] = page
+        fn(prs, th, **kw)
+        built.append(name)
+
+    emit("Cover", add_cover_slide, title=deck_title,
+         subtitle=meta.get("subtitle", ""),
+         prepared_by=meta.get("prepared_by", "ResearchFlow"),
+         date=date)
+    sections = []
+    for sl in content["slides"]:
+        key = sl["objective"] or sl["section"]
+        if key and key not in sections:
+            sections.append(key)
+    for block, label in (("personas", "Personas"), ("evp_gap", "EVP gap"),
+                         ("recommendations", "Recommendations"),
+                         ("limits", "Limits"), ("appendix", "Appendix")):
+        if content.get(block) or (block == "personas"
+                                  and personas_fallback):
+            sections.append(label)
+    for _chunk in _chunks(sections, 12):
+        emit("Agenda", add_agenda_slide, section="Agenda",
+             headline="Contents", items=_chunk,
+             project=deck_project, date=date)
+    seen_section, div_n = None, 0
+    for sl in content["slides"]:
+        key = sl["objective"] or sl["section"]
+        if key and key != seen_section:
+            seen_section, div_n = key, div_n + 1
+            emit(f"Divider: {key}", add_section_divider,
+                 number=div_n, title=key,
+                 pillars=[sl["section"]] if sl["section"]
+                 and sl["section"] != key else None)
+        for part in _split_slide(sl):
+            q = part["quote"]
+            source = " · ".join(x for x in (q["id"], q["tag"]) if x)
+            evidence = part["evidence"]
+            if part["strength"]:
+                evidence = (evidence + " · " if evidence else "") + \
+                    f"Strength: {part['strength']}"
+            emit(part["headline"] or part["title"] or "Finding",
+                 add_evidence_slide,
+                 section=part["section"] or part["objective"]
+                 or "Findings",
+                 headline=part["headline"] or part["title"]
+                 or _headline_of(part["finding"], "Finding"),
+                 finding=part["finding"], evidence_summary=evidence,
+                 interpretation=part["interpretation"],
+                 implication=part["implication"],
+                 recommendation=part["recommendation"],
+                 quote=q["text"], source=source,
+                 project=deck_project, date=date)
+            if part["notes"]:
+                try:
+                    tf = prs.slides[-1].notes_slide.notes_text_frame
+                    tf.text = part["notes"]
+                except Exception:
+                    pass
+    personas = content.get("personas") or personas_fallback or []
+    for i, p in enumerate(personas, 1):
+        if not isinstance(p, dict):
+            continue
+        profile = p.get("profile") or []
+        if isinstance(profile, dict):
+            profile = [[str(k), str(v)] for k, v in profile.items()]
+        ratings = []
+        for r in p.get("ratings") or []:
+            if isinstance(r, dict):
+                ratings.append((_rc_str(r.get("label")
+                                        or r.get("item")),
+                                r.get("mean", r.get("value"))))
+            elif isinstance(r, (list, tuple)) and len(r) >= 2:
+                ratings.append((str(r[0]), r[1]))
+        q = p.get("quote") or {}
+        emit(f"Persona: {p.get('label') or i}", add_persona_slide,
+             section="Personas",
+             headline=_rc_str(p.get("headline")),
+             number=p.get("number", i),
+             label=_rc_str(p.get("label") or p.get("name")
+                           or f"Type {i}"),
+             motive=_rc_str(p.get("motive")),
+             profile=[list(x) for x in profile][:6],
+             ratings=[(a, float(b)) for a, b in ratings
+                      if isinstance(b, (int, float))][:6],
+             quote=_rc_str(q.get("text") if isinstance(q, dict) else q),
+             n=p.get("n", p.get("count")), total=p.get("total"),
+             source=_rc_str(p.get("source")
+                            or (q.get("tag") if isinstance(q, dict)
+                                else "")),
+             project=deck_project, date=date)
+    evp = content.get("evp_gap") or []
+    evp_items = []
+    for e in evp:
+        if isinstance(e, dict):
+            evp_items.append({
+                "dimension": _rc_str(e.get("pillar")
+                                     or e.get("dimension")),
+                "promise_text": _rc_str(e.get("promised")
+                                        or e.get("promise")),
+                "felt_text": _rc_str(e.get("felt")),
+                "evidence": _rc_str(e.get("evidence"))})
+        elif isinstance(e, (list, tuple)) and e:
+            evp_items.append({"dimension": str(e[0]),
+                              "promise_text": str(e[1]) if len(e) > 1
+                              else "",
+                              "felt_text": str(e[2]) if len(e) > 2
+                              else ""})
+    for chunk in _chunks(evp_items, 7):
+        emit("EVP gap", add_evp_gap_slide, section="EVP gap",
+             headline="EVP gap — promised vs felt", items=chunk,
+             project=deck_project, date=date)
+    recs = []
+    for r in content.get("recommendations") or []:
+        if isinstance(r, dict):
+            recs.append({
+                "finding": _rc_str(r.get("finding")),
+                "implication": _rc_str(r.get("implication")),
+                "recommendation": _rc_str(r.get("recommendation")
+                                          or r.get("text")),
+                "priority": _rc_str(r.get("priority")),
+                "owner": _rc_str(r.get("owner")),
+                "timeline": _rc_str(r.get("horizon")
+                                    or r.get("timeline"))})
+        elif r:
+            recs.append({"recommendation": str(r)})
+    for chunk in _chunks([r for r in recs if r["recommendation"]], 6):
+        emit("Recommendations", add_recommendations_slide,
+             section="Recommendations", headline="Recommendations",
+             items=chunk, project=deck_project, date=date)
+    limit_rows = [["Limit", "Detail"]]
+    for lim in content.get("limits") or []:
+        if isinstance(lim, dict):
+            limit_rows.append([_rc_str(lim.get("title")),
+                               _rc_str(lim.get("detail")
+                                       or lim.get("text"))])
+        elif lim:
+            limit_rows.append([str(lim), ""])
+    for chunk in _chunks(limit_rows[1:], 10):
+        emit("Limits", add_data_table_slide, section="Limits",
+             headline="Limits — what this report cannot claim",
+             col_widths=[4.2, 8.1], rows=[limit_rows[0]] + chunk,
+             project=deck_project, date=date)
+    for app in content.get("appendix") or []:
+        if isinstance(app, str):
+            app = {"headline": "Appendix", "text": app}
+        if not isinstance(app, dict):
+            continue
+        rows = app.get("rows") or []
+        if not rows and app.get("text"):
+            rows = [["Appendix"], [str(app["text"])]]
+        if not rows and app.get("items"):
+            rows = [["Item"]] + [[str(x)] for x in app["items"]]
+        rows = [[str(c) for c in r] for r in rows]
+        if not rows:
+            continue
+        width = max(len(r) for r in rows)
+        rows = [r + [""] * (width - len(r)) for r in rows]
+        for chunk in _chunks(rows[1:], 11) or [[]]:
+            emit("Appendix", add_data_table_slide, section="Appendix",
+                 headline=_rc_str(app.get("headline")
+                                  or app.get("title")) or "Appendix",
+                 col_widths=[12.3 / width] * width,
+                 rows=[rows[0]] + chunk,
+                 footnote=_rc_str(app.get("footnote")),
+                 project=deck_project, date=date)
+    emit("Thank you", add_closing_slide, title="Thank you",
+         project=deck_project, date=date)
+    result = {"slides": page, "built": built,
+              "warnings": overflow_warnings(content), "output": None}
+    if output_path:
+        result["output"] = save_report(prs, output_path)
+    return result
+
 
 def render_design_export(T, brief, design, analysis_text, title, project,
                          source_name, reports_dir, store_upload,
@@ -527,6 +942,90 @@ def render_design_export(T, brief, design, analysis_text, title, project,
         theme_pick = st.selectbox(T("Theme", "Theme"), theme_names,
                                   key="design_theme_pick")
         theme = None if theme_pick == theme_names[0] else theme_pick
+        # office49: report_content/1 route — researcher-prepared JSON,
+        # no AI, uncapped findings-first deck (helper 7644680175).
+        _rc_data = None
+        with st.expander(T(
+                "Full report from report_content.json (no AI)",
+                "report_content.json ကနေ full report (AI မပါ)")):
+            st.caption(T(
+                "Upload notes/report_content.json (contract "
+                "report_content/1): slides, personas, evp_gap, "
+                "recommendations, limits, appendix. No AI call; "
+                "every finding slide is built.",
+                "notes/report_content.json တင်ပါ (contract "
+                "report_content/1) — AI မခေါ်ဘူး၊ finding slide "
+                "အကုန် ဆောက်တယ်။"))
+            _up = st.file_uploader(
+                "report_content.json", type=["json"],
+                key="report_content_upload")
+            if _up is not None:
+                try:
+                    _rc_data = json.loads(
+                        _up.getvalue().decode("utf-8"))
+                    if store_write is not None:
+                        store_write("notes", "report_content.json",
+                                    json.dumps(_rc_data,
+                                               ensure_ascii=False,
+                                               indent=2))
+                except Exception as _e:
+                    st.error(f"report_content.json unreadable: {_e}")
+            if _rc_data is None and notes_dir:
+                try:
+                    _rc_data = json.loads(
+                        (Path(notes_dir) / "report_content.json")
+                        .read_text(encoding="utf-8"))
+                except Exception:
+                    _rc_data = None
+            if _rc_data is not None:
+                _rc, _errs, _warns = validate_report_content(_rc_data)
+                for _e in _errs:
+                    st.error(_e)
+                for _w in _warns:
+                    st.caption(f"⚠️ {_w}")
+                if not _errs:
+                    st.caption(T(
+                        f"{len(_rc['slides'])} finding slides · "
+                        f"{len(_rc['personas'])} personas · "
+                        f"{len(_rc['recommendations'])} "
+                        "recommendations — uncapped.",
+                        f"Finding slide {len(_rc['slides'])} · "
+                        f"persona {len(_rc['personas'])} · "
+                        f"recommendation "
+                        f"{len(_rc['recommendations'])} — cap မရှိ။"))
+                    if st.button(T("Generate full report (no AI)",
+                                   "Full report ထုတ်ပါ (AI မပါ)"),
+                                 key="report_content_generate"):
+                        _rdir = Path(reports_dir)
+                        _rdir.mkdir(parents=True, exist_ok=True)
+                        _stem = re.sub(r"[^A-Za-z0-9_-]+", "_",
+                                       title).strip("_") or "report"
+                        _path = _rdir / f"{_stem}_full-report.pptx"
+                        try:
+                            _res = build_report_content_deck(
+                                _rc, theme=theme,
+                                output_path=str(_path),
+                                personas_fallback=
+                                load_personas_fallback(notes_dir),
+                                title=title, project=project)
+                            try:
+                                store_upload("reports", _path.name)
+                            except Exception:
+                                pass
+                            st.success(
+                                f"Done — {_path.name} · "
+                                f"{_res['slides']} slides")
+                            st.download_button(
+                                T("Download", "Download"),
+                                data=_path.read_bytes(),
+                                file_name=_path.name,
+                                mime="application/vnd.openxmlformats-"
+                                "officedocument.presentationml."
+                                "presentation",
+                                key="report_content_download")
+                        except Exception as _e:
+                            st.error("Full report failed: "
+                                     f"{type(_e).__name__}: {_e}")
         _theme_sel = None
         try:  # office46: kept themes/quotes only, base stated
             import rf_themes_extract as _rfth
