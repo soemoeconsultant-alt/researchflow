@@ -230,18 +230,32 @@ def render_design_export(T, brief, design, analysis_text, title, project,
         # slide first, all designs available; choices saved to
         # notes/report_slide_designs.json. PPTX templates only; the
         # coded-data persona deck keeps its own fixed shape.
-        slide_designs, adapt = None, None
+        # office42: per-slide PREVIEW before Generate + typed edit
+        # instruction (ဘယ်လိုပြင်မလဲ) saved to
+        # notes/report_slide_edits.json; deterministic hide/title/
+        # headline/note only — no AI rewrite, evidence untouched.
+        slide_designs, adapt, slide_edits = None, None, None
         if template_id.startswith("report-"):
             try:
                 import rf_slide_picker as rfsp
                 from rf_template_decks import slide_plan
                 plan = slide_plan(template_id, content)
                 saved = rfsp.load_choices(notes_dir, template_id)
+                saved_edits = rfsp.load_edits(notes_dir, template_id)
+                try:
+                    preview_theme = (
+                        report_theme(theme, client_name=project or
+                                     "Client") if theme else None)
+                    if preview_theme is None:
+                        from rf_report_design import DEFAULT_THEME
+                        preview_theme = DEFAULT_THEME
+                except Exception:
+                    preview_theme = None
                 with st.expander(T(
-                        f"Slide designs ({len(plan)} slides) — "
-                        "suggested per slide",
-                        f"Slide design ({len(plan)} slide) — "
-                        "တစ်ခုချင်း အကြံပြုထားတယ်")):
+                        f"Slide preview + designs ({len(plan)} "
+                        "slides) — see & fix before generating",
+                        f"Slide preview + design ({len(plan)} "
+                        "slide) — မထုတ်ခင် ကြည့်ပြီး ပြင်ပါ")):
                     if template_id == "report-employee-personas":
                         st.caption(T(
                             "Applies to the generic template deck; "
@@ -250,12 +264,18 @@ def render_design_export(T, brief, design, analysis_text, title, project,
                             "Generic template deck အတွက်ပဲ; "
                             "coded-data persona deck က သူ့ပုံစံအတိုင်း "
                             "ဆက်ရှိမယ်။"))
-                    picked = rfsp.render_slide_picker(
-                        T, template_id, plan, saved)
+                    picked, typed = rfsp.render_slide_editor(
+                        T, template_id, plan, saved, saved_edits,
+                        theme=preview_theme)
                 if picked != saved:
                     rfsp.save_choices(store_write, notes_dir,
                                       template_id, picked)
+                if typed != saved_edits:
+                    rfsp.save_edits(store_write, notes_dir,
+                                    template_id, typed)
                 slide_designs = picked or None
+                slide_edits = {k: rfsp.parse_instruction(v)
+                               for k, v in typed.items()} or None
                 adapt = rfsp.adapt_item
             except Exception as e:  # picker never breaks export
                 st.warning(f"Slide picker unavailable: {e}")
@@ -285,7 +305,8 @@ def render_design_export(T, brief, design, analysis_text, title, project,
                         result = build_template_deck(
                             template_id, content, theme=theme,
                             output_path=str(path),
-                            slide_designs=slide_designs, adapt=adapt)
+                            slide_designs=slide_designs, adapt=adapt,
+                            slide_edits=slide_edits)
                         mime = ("application/vnd.openxmlformats-officedocument"
                                 ".presentationml.presentation")
                         st.caption(T(
@@ -295,10 +316,12 @@ def render_design_export(T, brief, design, analysis_text, title, project,
                             f"Slide {result.get('slides')} ခု · "
                             f"data မရှိလို့ ကျော်တာ: "
                             f"{', '.join(result.get('skipped') or []) or 'မရှိ'}"))
-                    for _fb in result.get("design_fallbacks") or []:
-                        st.caption(f"⚠️ {_fb}")
-                        for _fb in result.get("design_fallbacks") or []:
+                        for _fb in (result.get("design_fallbacks")
+                                    or []):
                             st.caption(f"⚠️ {_fb}")
+                        for _ea in (result.get("edits_applied")
+                                    or []):
+                            st.caption(f"✏️ {_ea}")
                 elif template_id.startswith("excel-"):
                     path, mime = _build_excel(
                         theme, report_theme, title, project,
@@ -308,7 +331,8 @@ def render_design_export(T, brief, design, analysis_text, title, project,
                     result = build_template_deck(
                         template_id, content, theme=theme,
                         output_path=str(path),
-                        slide_designs=slide_designs, adapt=adapt)
+                        slide_designs=slide_designs, adapt=adapt,
+                        slide_edits=slide_edits)
                     mime = ("application/vnd.openxmlformats-officedocument"
                             ".presentationml.presentation")
                     st.caption(T(
@@ -318,6 +342,11 @@ def render_design_export(T, brief, design, analysis_text, title, project,
                         f"Slide {result.get('slides')} ခု · "
                         f"data မရှိလို့ ကျော်တာ: "
                         f"{', '.join(result.get('skipped') or []) or 'မရှိ'}"))
+                    for _fb in (result.get("design_fallbacks")
+                                or []):
+                        st.caption(f"⚠️ {_fb}")
+                    for _ea in (result.get("edits_applied") or []):
+                        st.caption(f"✏️ {_ea}")
         except Exception as e:
             st.error(f"Design export failed: {type(e).__name__}: {e}")
             return

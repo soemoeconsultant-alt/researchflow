@@ -154,13 +154,18 @@ def slide_plan(template_id, content):
 
 
 def _build(template_id, sequence, content, theme=None, output_path=None,
-           slide_designs=None, adapt=None):
+           slide_designs=None, adapt=None, slide_edits=None):
     """Walk one template sequence. Returns result dict (see module doc).
 
     slide_designs: optional {slide_key: kind} per-slide design
     choices (rf_slide_picker); adapt(item, from_kind, to_kind,
     section) shapes the item for the chosen design, or returns None
-    to fall back to the default design (reported, never empty)."""
+    to fall back to the default design (reported, never empty).
+
+    slide_edits: optional {slide_key: parsed instruction} from
+    rf_slide_picker.parse_instruction — hide skips the slide,
+    title/headline override, note goes to PowerPoint speaker notes.
+    Evidence fields are never touched."""
     theme = _resolve_theme(theme)
     content = content or {}
     meta = content.get("meta", {})
@@ -168,12 +173,30 @@ def _build(template_id, sequence, content, theme=None, output_path=None,
     date = meta.get("date", "")
     prs = create_presentation()
     built, skipped, gaps, fallbacks = [], [], [], []
+    hidden, edits_applied = [], []
     page = 0
 
     def _emit(section, kind, key, repeat, idx, item):
         nonlocal page
-        chosen = (slide_designs or {}).get(
-            _slide_key(key, repeat, idx), kind)
+        skey = _slide_key(key, repeat, idx)
+        edit = (slide_edits or {}).get(skey) or {}
+        if edit.get("hide"):
+            hidden.append(section)
+            skipped.append(f"{section} (hidden by editor)")
+            edits_applied.append(f"{section}: hidden")
+            return
+        if edit.get("title") or edit.get("headline"):
+            item = dict(item) if isinstance(item, dict) else {
+                "headline": str(item)}
+            if edit.get("title"):
+                item["title"] = edit["title"]
+                item["headline"] = edit["title"]
+                edits_applied.append(f"{section}: title changed")
+            if edit.get("headline"):
+                item["headline"] = edit["headline"]
+                item.setdefault("title", edit["headline"])
+                edits_applied.append(f"{section}: headline changed")
+        chosen = (slide_designs or {}).get(skey, kind)
         if chosen != kind and chosen in _SLIDE_KINDS and adapt:
             shaped = adapt(item, kind, chosen, section)
             if shaped is None:
@@ -185,6 +208,19 @@ def _build(template_id, sequence, content, theme=None, output_path=None,
         page += 1
         _call(prs, theme, kind, item, section, project, date, page)
         built.append(section)
+        note = str(edit.get("note") or "").strip()
+        if note:
+            try:
+                notes_tf = prs.slides[-1].notes_slide \
+                    .notes_text_frame
+                existing = notes_tf.text.strip()
+                notes_tf.text = (existing + "\n" if existing else "") \
+                    + f"Editor note: {note}"
+                edits_applied.append(
+                    f"{section}: editor note in speaker notes")
+            except Exception:
+                fallbacks.append(
+                    f"{section}: editor note could not be saved")
 
     for step in sequence:
         section, kind, key = step[0], step[1], step[2]
@@ -215,6 +251,7 @@ def _build(template_id, sequence, content, theme=None, output_path=None,
             _emit(section, kind, key, repeat, idx, item)
     result = {"template_id": template_id, "prs": prs, "slides": page,
               "built": built, "skipped": skipped, "gaps": gaps,
+              "hidden": hidden, "edits_applied": edits_applied,
               "design_fallbacks": fallbacks, "output": None}
     if output_path:
         result["output"] = save_report(prs, output_path)
@@ -649,13 +686,15 @@ TEMPLATE_DECKS = {
 
 def build_template_deck(template_id, content, theme=None,
                         output_path=None, slide_designs=None,
-                        adapt=None):
+                        adapt=None, slide_edits=None):
     """Dispatch by rf_templates.py template id. slide_designs/adapt:
-    per-slide design choices (see _build); only PPTX sequences."""
-    if slide_designs and template_id in SEQUENCES:
+    per-slide design choices (see _build); slide_edits: parsed
+    typed instructions per slide. Only PPTX sequences."""
+    if (slide_designs or slide_edits) and template_id in SEQUENCES:
         return _build(template_id, SEQUENCES[template_id], content,
                       theme, output_path,
-                      slide_designs=slide_designs, adapt=adapt)
+                      slide_designs=slide_designs, adapt=adapt,
+                      slide_edits=slide_edits)
     try:
         builder = TEMPLATE_DECKS[template_id]
     except KeyError:
