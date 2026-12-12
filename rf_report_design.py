@@ -356,7 +356,9 @@ def add_headline_hero_slide(prs, theme=DEFAULT_THEME, section="",
     _txt(slide, MARGIN, 0.42, CONTENT_W - 0.8, 0.32, section.upper(),
          size=13, bold=True, color=theme.accent_soft, font=theme.body_font)
     _txt(slide, MARGIN, 0.74, CONTENT_W - 0.8, 0.85, headline,
-         size=34, bold=True, color=theme.accent_soft,
+         size=34 if len(headline or "") <= 70 else
+         (27 if len(headline or "") <= 110 else 22),
+         bold=True, color=theme.accent_soft,
          font=theme.heading_font, line_spacing=1.0)
     _page_circle(slide, page, theme)
     y = 1.68

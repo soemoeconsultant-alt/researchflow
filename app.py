@@ -39,9 +39,9 @@ except Exception:
     pass
 # office11: Part B (rf_persona) + the helper's Parts C (rf_audit) and D (rf_infographic).
 # Each import is guarded on its own: a fault in one of these files never stops the rest of the app.
-rfp = rfc = rfd = rfu = rft = rfteam = rfde = rfpr = rfcl = rfch = None
+rfp = rfc = rfd = rfu = rft = rfteam = rfde = rfpr = rfcl = rfch = rftr = rfth = None
 _rf_side_err = {}
-for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates", "rf_team", "rf_design_export", "rf_persona_report", "rf_cleanse", "rf_charts_page", "rf_slide_picker"):
+for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_templates", "rf_team", "rf_design_export", "rf_persona_report", "rf_cleanse", "rf_charts_page", "rf_slide_picker", "rf_translate", "rf_themes_extract"):
     try:
         _rf_side_mod = _rf_il.import_module(_rf_side)
         with open(_rf_side_mod.__file__, "rb") as _rf_side_f:
@@ -69,6 +69,10 @@ for _rf_side in ("rf_persona", "rf_audit", "rf_infographic", "rf_usage", "rf_tem
             rfcl = _rf_side_mod  # office35: transcript mistake checks (3.2)
         elif _rf_side == "rf_charts_page":
             rfch = _rf_side_mod  # office40: Charts from saved survey files
+        elif _rf_side == "rf_translate":
+            rftr = _rf_side_mod  # office44: transcript translation (3.2)
+        elif _rf_side == "rf_themes_extract":
+            rfth = _rf_side_mod  # office45: theme picker/highlight/selection (3.3)
     except Exception as _rf_side_e:
         _rf_side_err[_rf_side] = f"{type(_rf_side_e).__name__}: {str(_rf_side_e)[:200]}"
 # office-ui end
@@ -111,7 +115,7 @@ except Exception:
 
 # App version — shown in the sidebar and written into backup manifests, so the
 # running version can always be verified from the code itself (v3.15 had none).
-APP_VERSION = "4.18-office42"
+APP_VERSION = "4.18-office45"
 
 # --- v3.18 language switch (EN / MM) ---
 # T("English", "မြန်မာ") returns the text for the language chosen in the sidebar.
@@ -2250,6 +2254,35 @@ def _render_cleanse_section(selected, path):
                 f"ဖယ် {_counts['dropped']}။ မူရင်း မထိပါ။"))
             st.rerun()
 # --- office35 end ---
+
+# --- office44 start: transcript translation (rf_translate, step 3.2) ---
+# Owner direction: translate at the transcript stage so meaning can be
+# checked. Myanmar original is evidence, never changed; English saved
+# to notes/<stem>_en.txt + translation_audit.json.
+def _render_translate_section(selected, path):
+    if rftr is None:
+        return
+    def _translate_ask(_p):
+        _t, _m = ask_gemini(_p)  # Usage counted inside
+        if _t is None:
+            raise RuntimeError(_m)
+        return _t
+    rftr.render_translate_section(
+        st, T, selected, path, NOTES_DIR, _translate_ask,
+        store_write_text, flash=_flash)
+# --- office44 end ---
+
+# --- office45 start: theme extraction/selection (rf_themes_extract, 3.3) ---
+def _render_themes_section():
+    if rfth is None:
+        return
+    _th_data, _th_bad = load_coded_quotes()
+    _th_cb, _th_cb_bad = load_codebook()
+    rfth.render_themes_section(
+        st, T, _th_data.get("quotes", []), _th_cb, NOTES_DIR,
+        store_write_text, flash=_flash)
+# --- office45 end ---
+
 
 
 # --- Insights builder helpers (v3.27) ---
@@ -14613,6 +14646,7 @@ elif page == "Data Cleansing":
                     st.rerun()
             # office-ui end
             _render_cleanse_section(_qc_selected, _qc_path)  # office35
+            _render_translate_section(_qc_selected, _qc_path)  # office44
             _qc_corrected_text = st.text_area(T("Transcript text (edit only verified corrections)", "Transcript စာသား (သေချာအတည်ပြုထားတာကိုသာ ပြင်ပါ)"),
                                                height=420, key=_qc_editor_key)
             _qc_note = st.text_input(T("Correction note (optional)", "ပြင်ဆင်ချက်မှတ်စု (မဖြစ်မနေ မဟုတ်)"), key="qc_note_" + re.sub(r"[^\w]+", "_", _qc_selected))
@@ -14906,6 +14940,7 @@ elif page == "Data Cleansing":
                      "သိမ်းထားတဲ့ analysis ဖိုင်တွေ (3.4) ထဲက quote တစ်ခု တစ်ကြောင်း။ Code ၃ ခုအထိ၊ rating နဲ့ မှတ်စု ရွေးပြီး Code သိမ်းပါ။ "
                      "Transcript နဲ့ analysis ဖိုင်တွေကို ဘယ်တော့မှ မပြင်ဘူး; code တွေကို ဒီ project ရဲ့ notes/coded_quotes.json မှာ သိမ်းတယ်။"))
         _render_coded_quotes_editor(rfo.findings_to_rows(_ins_qual_findings(), merge_twins=True))
+        _render_themes_section()  # office45
 
     elif _dc_tab == 6:
         # office8-B: Personas sheet of 3.3 — READ-ONLY. Uses only the two existing loaders; nothing is written.

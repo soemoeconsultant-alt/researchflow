@@ -32,6 +32,7 @@ NOTE on count: rf_templates.py has 20 report templates = 16 PPTX +
 3 DOCX + 1 Excel. The 4 non-PPTX types are stubs below.
 """
 import inspect
+import re
 
 from rf_report_design import (
     DEFAULT_THEME, ReportTheme, create_presentation, save_report,
@@ -85,6 +86,28 @@ _SLIDE_KINDS = {
     "before_after": add_before_after_slide,
     "archetype": add_archetype_slide,
 }
+
+
+def _clean_md(v):
+    """Deck text without markdown markers (words unchanged)."""
+    s = str(v or "").strip()
+    s = re.sub(r"^#{1,6}\s+", "", s)
+    s = re.sub(r"^\s*>\s?", "", s)
+    s = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", s)
+    s = re.sub(r"\*\*(.*?)\*\*", r"\1", s)
+    s = re.sub(r"__(.*?)__", r"\1", s)
+    return s.replace("**", "").replace("`", "").strip()
+
+
+def _clean_item(item):
+    if isinstance(item, dict):
+        return {k: _clean_item(v) for k, v in item.items()}
+    if isinstance(item, (list, tuple)):
+        return type(item)(_clean_item(v) for v in item) \
+            if isinstance(item, tuple) else [_clean_item(v) for v in item]
+    if isinstance(item, str):
+        return _clean_md(item)
+    return item
 
 
 def _resolve_theme(theme):
@@ -206,7 +229,8 @@ def _build(template_id, sequence, content, theme=None, output_path=None,
             else:
                 kind, item = chosen, shaped
         page += 1
-        _call(prs, theme, kind, item, section, project, date, page)
+        _call(prs, theme, kind, _clean_item(item), section, project,
+              date, page)
         built.append(section)
         note = str(edit.get("note") or "").strip()
         if note:

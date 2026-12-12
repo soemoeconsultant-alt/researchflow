@@ -213,6 +213,20 @@ def _text(v):
     return "" if v is None else str(v)
 
 
+def _clean_md(v):
+    """Display text without markdown markers (words unchanged):
+    leading > quote marker, bullets/numbers, bold/italic/code."""
+    s = _text(v).strip()
+    s = re.sub(r"^#{1,6}\s+", "", s)
+    s = re.sub(r"^\s*>\s?", "", s)
+    s = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", s)
+    s = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"\*\*(.*?)\*\*", r"\1", s)
+    s = re.sub(r"__(.*?)__", r"\1", s)
+    s = s.replace("**", "").replace("`", "")
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def _pairs(v):
     out = []
     for x in v or []:
@@ -605,8 +619,8 @@ def _theme_colours(theme):
     }
 
 
-def _esc(v, limit=220):
-    s = _text(v).strip()
+def _esc(v, limit=600):
+    s = _clean_md(v)
     if len(s) > limit:
         s = s[:limit - 1].rstrip() + "…"
     return _html.escape(s)
@@ -662,7 +676,7 @@ def _preview_body(kind, item, c):
         parts.append(
             f'<div style="border-left:4px solid #{c["accent"]};'
             f'padding:4px 10px;font-style:italic;font-size:13px;'
-            f'color:#{c["ink"]}">“{_esc(item["quote"], 300)}”'
+            f'color:#{c["ink"]}">“{_esc(item["quote"], 600)}”'
             + (f'<div style="font-style:normal;font-size:10px;'
                f'color:#{c["muted"]}">— {_esc(item.get("source"), 80)}'
                f'</div>' if item.get("source") else "")
@@ -678,24 +692,37 @@ def _preview_body(kind, item, c):
                 + (f'background:#{c["primary"]};color:#fff;'
                    f'font-weight:700' if ri == 0 else
                    f'color:#{c["ink"]}')
-                + f'">{_esc(cell, 60)}</td>'
+                + f'">{_esc(cell, 300)}</td>'
                 for cell in list(r)[:5])
             trs += f"<tr>{cells}</tr>"
         parts.append(f'<table style="border-collapse:collapse;'
                      f'width:100%">{trs}</table>')
     bullets = []
-    for a, b in _pairs(item.get("insights"))[:3]:
-        bullets.append(f"<b>{_esc(a, 70)}</b>"
-                       + (f" — {_esc(b, 140)}" if b else ""))
+    rec_items = [it for it in (item.get("items") or [])
+                 if isinstance(it, dict) and it.get("recommendation")]
+    if rec_items:
+        for it in rec_items[:6]:
+            meta = " · ".join(_clean_md(it.get(k)) for k in
+                              ("priority", "owner", "timeline")
+                              if _clean_md(it.get(k)))
+            bullets.append(
+                (f"<b>{_esc(it.get('finding'), 300)}</b> → "
+                 if _clean_md(it.get("finding")) else "")
+                + _esc(it.get("recommendation"), 500)
+                + (f" <b>({ _esc(meta, 80)})</b>" if meta else ""))
     if not bullets:
-        for it in (item.get("items") or [])[:5]:
+        for a, b in _pairs(item.get("insights"))[:3]:
+            bullets.append(f"<b>{_esc(a, 120)}</b>"
+                           + (f" — {_esc(b, 500)}" if b else ""))
+    if not bullets:
+        for it in (item.get("items") or [])[:6]:
             if isinstance(it, dict):
                 txt = it.get("recommendation") or it.get("finding") \
                     or it.get("label") or ""
             else:
                 txt = it
-            if _text(txt).strip():
-                bullets.append(_esc(txt, 160))
+            if _clean_md(txt):
+                bullets.append(_esc(txt, 500))
     if bullets and not rows:
         parts.append(
             '<ul style="margin:4px 0;padding-left:18px;font-size:12px;'
@@ -705,7 +732,7 @@ def _preview_body(kind, item, c):
         parts.append(
             f'<div style="background:#{c["surface"]};border-radius:6px;'
             f'padding:6px 10px;font-size:12px;color:#{c["ink"]}">'
-            f'{_esc(item["takeaway"], 240)}</div>')
+            f'{_esc(item["takeaway"], 500)}</div>')
     return "".join(parts)
 
 
@@ -736,7 +763,7 @@ def preview_html(slide, chosen_kind=None, theme=None, parsed=None,
             f'background:#{c["accent"]};margin-bottom:14px"></div>'
             f'<div style="font-size:26px;font-weight:800;'
             f'color:#{c["accent_soft"]};line-height:1.25">'
-            f'{_esc(headline, 140)}</div>'
+            f'{_esc(headline, 300)}</div>'
             f'<div style="font-size:13px;margin-top:10px;opacity:.9">'
             f'{_esc(item.get("subtitle"), 160)}</div></div>')
     else:
@@ -747,7 +774,7 @@ def preview_html(slide, chosen_kind=None, theme=None, parsed=None,
             f'letter-spacing:.08em;color:#{c["accent_soft"]};'
             f'text-transform:uppercase">{_esc(section, 80)}</div>'
             f'<div style="font-size:18px;font-weight:800;color:#fff;'
-            f'line-height:1.3">{_esc(headline, 180)}</div></div>'
+            f'line-height:1.3">{_esc(headline, 300)}</div></div>'
             f'<div style="height:4px;background:#{c["accent"]}"></div>'
             f'<div style="padding:12px 18px;display:flex;'
             f'flex-direction:column;gap:10px">{body}</div>')
@@ -765,7 +792,7 @@ def preview_html(slide, chosen_kind=None, theme=None, parsed=None,
     return (
         f'<div style="position:relative;border:1px solid #ccc;'
         f'border-radius:10px;overflow:hidden;background:#fff;'
-        f'aspect-ratio:16/9;max-height:340px;'
+        f'width:100%;box-sizing:border-box;aspect-ratio:16/9;'
         f'{"opacity:.45;filter:grayscale(.6);" if hidden else ""}">'
         f'{badge}{inner}</div>'
         f'<div style="font-size:10px;color:#888;margin:2px 0 8px">'

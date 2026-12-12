@@ -94,8 +94,26 @@ def suggest_template(brief, design):
     return "report-topline-ua"
 
 
+def _clean_md(s):
+    """Strip markdown markers for display; words/numbers unchanged.
+    Removes heading/bullet/number/quote markers, bold/italic/code,
+    and link syntax. [unclear] and n=X/Y are kept."""
+    s = str(s or "").strip()
+    s = re.sub(r"^#{1,6}\s+", "", s)
+    s = re.sub(r"^\s*>\s?", "", s)
+    s = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", s)
+    s = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"\*\*(.*?)\*\*", r"\1", s)
+    s = re.sub(r"__(.*?)__", r"\1", s)
+    s = re.sub(r"(?<!\w)\*([^*\n]+)\*(?!\w)", r"\1", s)
+    s = s.replace("**", "").replace("`", "")
+    return re.sub(r"\s+", " ", s).strip(" \t-–—")
+
+
 def _sections(text):
-    """[(heading, [lines])] from markdown-ish analysis text."""
+    """[(heading, [raw lines])] from markdown-ish analysis text.
+    Raw lines keep indentation so numbered/bold items with indented
+    sub-bullets (quote / Priority / Finding) parse as one item."""
     out, head, lines = [], "Analysis", []
     for raw in (text or "").splitlines():
         line = raw.strip()
@@ -103,32 +121,170 @@ def _sections(text):
         if m:
             if lines or out:
                 out.append((head, lines))
-            head, lines = m.group(1).strip(), []
+            head, lines = _clean_md(m.group(1)), []
         elif line:
-            lines.append(line)
+            lines.append(raw.rstrip())
     out.append((head, lines))
     return [(h, ls) for h, ls in out if ls or h != "Analysis"]
 
 
-def _bullets(lines, limit=6):
+_LABELS = ("priority", "owner", "timeline", "timing", "finding",
+           "follows from", "based on", "implication", "recommendation",
+           "action", "evidence", "quote", "source")
+
+
+def _label_value(text):
+    """('priority', 'High') for 'Priority: High', else (None, text)."""
+    m = re.match(r"^(?:\*\*)?([A-Za-z][A-Za-z /]{1,24}?)(?:\*\*)?\s*[:：]\s*(.+)$",
+                 str(text or "").strip())
+    if m and m.group(1).strip().lower() in _LABELS:
+        return m.group(1).strip().lower(), _clean_md(m.group(2))
+    return None, text
+
+
+def _is_quote_text(text):
+    t = str(text or "").strip()
+    t = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", t)
+    return t.startswith(">")
+
+
+def _parse_items(lines, limit=8):
+    """Structured items from a section: numbered / bullet / bold-lead
+    items with indented sub-bullets attached, never as separate items.
+
+    Multi-analysis shape (office42 live bug): findings/recommendations
+    are numbered bold items; the quote and 'Priority: High' /
+    'Finding: ...' lines are indented sub-bullets. The old bullet-only
+    parser took those sub-bullets AS the findings/recommendations, so
+    slides showed raw '> "quote"' headlines and 'Priority: High' as
+    the recommendation text. Returns [{text, priority, finding,
+    implication, owner, timeline, quote}]."""
+    items, cur = [], None
+
+    def start(text):
+        nonlocal cur
+        cur = {"text": _clean_md(text), "priority": "", "finding": "",
+               "implication": "", "owner": "", "timeline": "",
+               "quote": ""}
+        items.append(cur)
+
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped or re.fullmatch(r"[-=_*]{3,}", stripped):
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        # markdown table row (recommendations sometimes arrive as one)
+        if stripped.startswith("|") and stripped.endswith("|"):
+            cells = [_clean_md(c) for c in stripped.strip("|").split("|")]
+            if not any(cells) or all(re.fullmatch(r":?-{2,}:?", c or "-")
+                                     for c in cells):
+                continue
+            low = " ".join(cells).lower()
+            if "recommend" in low and "priority" in low and \
+                    len(cells[0]) < 30:
+                continue  # header row
+            start(cells[1] if len(cells) > 2 else cells[0])
+            if len(cells) > 2:
+                cur["finding"] = cells[0]
+                cur["priority"] = cells[2] if len(cells) > 2 else ""
+            continue
+        body = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", stripped)
+        is_bullet = bool(re.match(r"^[-*•]\s+", stripped))
+        is_numbered = bool(re.match(r"^\d+[.)]\s+", stripped))
+        # quote line: evidence for current item, never an item itself
+        if _is_quote_text(stripped):
+            if cur is not None and not cur["quote"]:
+                cur["quote"] = _clean_md(body)
+            continue
+        label, value = _label_value(body)
+        if label in ("finding", "follows from", "based on") and \
+                indent == 0 and cur is not None and cur["text"] and \
+                (cur["priority"] or cur["finding"] or "priority" in cur["text"].lower()):
+            start("")  # new label-block item: Finding:/Recommendation:
+            cur["finding"] = value
+            continue
+        if label and (indent > 0 or cur is not None) and \
+                label in ("priority", "owner", "timeline", "timing",
+                          "finding", "follows from", "based on",
+                          "implication", "evidence", "quote", "source"):
+            if cur is None:
+                continue  # stray label with no item — never a finding
+            if label in ("evidence", "quote"):
+                if not cur["quote"]:
+                    cur["quote"] = value
+            elif label in ("finding", "follows from", "based on"):
+                cur["finding"] = value
+            elif label in ("timeline", "timing"):
+                cur["timeline"] = value
+            else:
+                cur[label] = value
+            continue
+        if label in ("recommendation", "action") and cur is not None:
+            cur["text"] = (cur["text"] + " " + value).strip() \
+                if cur["text"] else value
+            continue
+        # new item: numbered, top-level bullet, bold-lead paragraph,
+        # or first plain paragraph; indented/plain lines continue it
+        bold_lead = bool(re.match(r"^\*\*.+?\*\*", body))
+        if is_numbered or (is_bullet and indent == 0) or bold_lead \
+                or cur is None:
+            start(body)
+        else:
+            cur["text"] = (cur["text"] + " " + _clean_md(body)).strip()
     out = []
-    for line in lines:
-        m = re.match(r"^[-*•]\s+(.*)$", line)
+    for it in items:
+        text = it["text"]
+        # inline priority: '(Priority: High)' / '— Priority High'
+        m = re.search(r"\(?\bPriority\s*[:：]?\s*(High|Medium|Low)\b\)?",
+                      text, re.IGNORECASE)
         if m:
-            out.append(re.sub(r"\*\*(.*?)\*\*", r"\1", m.group(1)).strip())
-    return [b for b in out if b][:limit]
+            if not it["priority"]:
+                it["priority"] = m.group(1).title()
+            text = re.sub(r"\s*\(?\bPriority\s*[:：]?\s*"
+                          r"(?:High|Medium|Low)\b\)?", "", text,
+                          flags=re.IGNORECASE).strip(" -–—;")
+        it["text"] = _clean_md(text)
+        if it["text"] and not _is_quote_text(it["text"]) and \
+                it["text"].lower() not in ("no evidence in transcripts",):
+            out.append(it)
+    return out[:limit]
+
+
+def _bullets(lines, limit=6):
+    """Item texts only — quote/Priority sub-bullets are not items."""
+    return [it["text"] for it in _parse_items(lines, limit=limit)]
 
 
 def _quotes(text, limit=6):
-    """Verbatim quotes: blockquote lines only, exactly as saved."""
+    """Verbatim quotes: blockquote lines (incl. '- > "..."'), marker
+    stripped, words exactly as saved."""
     out = []
     for raw in (text or "").splitlines():
         line = raw.strip()
-        if line.startswith(">"):
-            q = line.lstrip("> ").strip().strip('"“”')
+        body = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line)
+        label, value = _label_value(body)
+        cand = value if label in ("evidence", "quote") else body
+        if cand.startswith(">"):
+            q = cand.lstrip("> ").strip()
             if q:
                 out.append(q)
     return out[:limit]
+
+
+def _headline_of(text, title=""):
+    """Slide headline from a finding: its lead clause (before an
+    em-dash explanation) or first sentence — never a raw quote and
+    never cut mid-word. Full finding text stays in insights."""
+    t = _clean_md(text)
+    if not t or _is_quote_text(t):
+        return title
+    lead = re.split(r"\s+[—–]\s+", t, maxsplit=1)[0].strip()
+    if 12 <= len(lead) <= 110:
+        return lead
+    m = re.match(r"^(.{12,110}?[.!?])\s", t)
+    if m:
+        return m.group(1)
+    return t if len(t) <= 140 else t[:137].rsplit(" ", 1)[0] + "…"
 
 
 def build_content(template_id, brief, analysis_text, title, project,
@@ -136,52 +292,70 @@ def build_content(template_id, brief, analysis_text, title, project,
     brief = brief or {}
     secs = _sections(analysis_text)
     headings = [h for h, _ in secs if h.lower() != "analysis"][:10]
-    findings, recommendations = [], []
+    findings, rec_items = [], []
     for head, lines in secs:
         low = head.lower()
-        if "recommend" in low or "action" in low:
-            recommendations += _bullets(lines)
+        if "recommend" in low or "action plan" in low:
+            rec_items += _parse_items(lines, limit=6)
+        elif "quote" in low:
+            continue  # quotes are evidence, never findings
         elif any(k in low for k in ("finding", "insight", "summary",
                                     "conclusion", "key")):
-            findings += _bullets(lines)
+            findings += [it["text"] for it in _parse_items(lines)]
     if not findings:
-        for _h, lines in secs:
-            findings += _bullets(lines, limit=3)
+        for head, lines in secs:
+            if "quote" in head.lower() or "recommend" in head.lower():
+                continue
+            findings += [it["text"]
+                         for it in _parse_items(lines, limit=3)]
             if len(findings) >= 6:
                 break
+    findings = [f for f in findings if f][:8]
+    recommendations = [it["text"] for it in rec_items]
     quotes = _quotes(analysis_text)
     date = datetime.date.today().strftime("%b %Y")
-    content = {"meta": {"title": title, "project": project, "date": date,
+    content = {"meta": {"title": _clean_md(title), "project": project,
+                        "date": date,
                         "subtitle": str(brief.get("client_name", "")),
                         "prepared_by": "ResearchFlow"}}
     if headings:
         content["agenda"] = {"items": headings}
-    hero = {"headline": findings[0] if findings else title,
-            "takeaway": str(brief.get("objectives", ""))[:300],
-            "insights": [(f"Finding {i + 1}", f)
+    hero = {"headline": _headline_of(findings[0], title)
+            if findings else _clean_md(title),
+            "takeaway": _clean_md(brief.get("objectives", ""))[:300],
+            "insights": [(f"Finding {i + 2}", f)
                          for i, f in enumerate(findings[1:4])]}
     for key in _HERO_KEYS:
         content[key] = hero
     ev_key = _EVIDENCE_KEY.get(template_id)
     if ev_key and (quotes or findings):
         content[ev_key] = [{
-            "headline": findings[i] if i < len(findings) else "Evidence",
+            "headline": _headline_of(findings[i], "Evidence")
+            if i < len(findings) else "Evidence",
             "quote": q, "source": source_name,
-            "rows": [(findings[i] if i < len(findings) else "Finding",
-                      q, recommendations[i]
+            "rows": [(_headline_of(findings[i], "Finding"), q,
+                      recommendations[i]
                       if i < len(recommendations) else "")]
             if i < len(findings) else [],
         } for i, q in enumerate(quotes)] or [{
-            "headline": f, "quote": "", "source": source_name,
-            "rows": [(f, "", recommendations[i]
+            "headline": _headline_of(f, "Evidence"), "quote": "",
+            "source": source_name,
+            "rows": [(_headline_of(f, "Finding"), "",
+                      recommendations[i]
                       if i < len(recommendations) else "")],
         } for i, f in enumerate(findings[:4])]
-    if recommendations:
+    if rec_items:
         content["recommendations"] = {
             "headline": "Recommendations",
-            "items": [{"finding": findings[i] if i < len(findings) else "",
-                       "recommendation": r}
-                      for i, r in enumerate(recommendations[:6])]}
+            "items": [{
+                "finding": it["finding"] or (
+                    _headline_of(findings[i], "")
+                    if i < len(findings) else ""),
+                "implication": it["implication"],
+                "recommendation": it["text"],
+                "priority": it["priority"], "owner": it["owner"],
+                "timeline": it["timeline"]}
+                for i, it in enumerate(rec_items[:6])]}
         content["conclusions"] = content["recommendations"]
     content["closing"] = {"title": "Thank you",
                           "next_steps": recommendations[:3]}

@@ -206,7 +206,13 @@ def add_recommendations_slide(prs, theme=DEFAULT_THEME,
     top = y + 0.22
     avail = CONTENT_BOTTOM - (0.42 if footnote else 0.1) - top
     row_h = avail / (len(recs) + 1)
+    longest = max((len(str(r.get(k, ""))) for r in recs
+                   for k in ("finding", "recommendation")), default=0)
     font = 12 if len(recs) <= 5 else 10.5
+    if longest > 160:
+        font = min(font, 9.5)
+    elif longest > 110:
+        font = min(font, 10.5)
     # header row
     x = MARGIN
     for title, w, _key in cols:
