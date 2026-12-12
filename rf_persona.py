@@ -1254,6 +1254,10 @@ def _head_w(label, lo=70, hi=190):
     return int(max(lo, min(hi, 44 + round(6.6 * len(str(label or ""))))))
 
 
+TAG_QUOTE_CHARS = 56   # office41: what the Tags grid's Quote cell (about 180px wide, 76px row) shows without running into the next row
+TAG_PERSON_W = 92      # office41: wide enough for the word 'Unmapped' on one line (68px broke it mid-word)
+
+
 def _lines(text):
     return [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
 
@@ -1568,6 +1572,9 @@ def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_
                          "အတန်း %d ခုမှာ အပိုင်း/အချိန်ကို quote ရဲ့ ကိုယ်ပိုင် transcript / analysis ဖိုင် / စာသားအတိအကျ ကနေ ရှာထားတာ ပြထားတယ် — Tag တွေ သိမ်းမယ် နှိပ်မှ (ဒါမှမဟုတ် Speakers မှာ တွဲချက်သိမ်းမှ) ဖိုင်ထဲ ရေးမယ်။ ဘာမှ မမှန်းဘူး: transcript မသိရင် အလွတ်ပဲ။"
                          % n_auto))
         df = pd.DataFrame(recs)
+        # office41: the grid cell holds the START of the quote only, cut to what a row can show — a longer text ran over the
+        # row below. The full text is in 'Full quotes and details' under the grid; saving never reads this column.
+        df["Quote"] = [(_clip(r["Quote"], TAG_QUOTE_CHARS).rstrip() + " …") if len(_txt(r["Quote"])) > TAG_QUOTE_CHARS else r["Quote"] for r in recs]
         for c in ("Piece", "Time", "EVP"):
             df[c] = df[c].astype("object")
         with st.form("rfp_tag_form", border=False, enter_to_submit=False):
@@ -1579,7 +1586,7 @@ def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_
                                 column_order=["Check", "Quote", "Speaker", "Piece", "Time", "Department", "Participant", "EVP", "Unclear"],
                                 column_config={"Check": st.column_config.TextColumn(L("Check", "စစ်ချက်"), width=78,
                                                                                     help=L("✓ ready = has a piece and a time · ⚠ = what is still missing", "✓ ရပြီ = အပိုင်းနဲ့ အချိန် ပါပြီ · ⚠ = လိုသေးတာ")),
-                                               "Quote": st.column_config.TextColumn(L("Quote", "Quote"), width=_rest_w(78 + 76 + _piece_w(p_opts, hi=204) + 62 + 96 + 68 + 62 + 74, 180),   # office36: the rest
+                                               "Quote": st.column_config.TextColumn(L("Quote", "Quote"), width=_rest_w(78 + 76 + _piece_w(p_opts, hi=204) + 62 + 96 + TAG_PERSON_W + 62 + 74, 180),   # office36: the rest
                                                                                    
                                                                                     help=L("Start of the quote — the full text is in 'Full quotes and details' below", "Quote အစ — စာသားအပြည့်က အောက်က 'Quote အပြည့်နဲ့ အသေးစိတ်' မှာ")),
                                                "Speaker": st.column_config.TextColumn(L("Speaker", "Speaker"), width=76),
@@ -1589,7 +1596,7 @@ def render_tags(store, L, quotes, save_quotes, codebook=None, pieces=None, read_
                                                                                    help=L("As written in the transcript, e.g. 00:10", "Transcript ထဲက အတိုင်း၊ ဥပမာ 00:10")),
                                                "Department": st.column_config.TextColumn(L("Dept.", "ဌာန"), width=96,
                                                                                          help=L("Department — from the Speakers tab", "ဌာန — Speakers tab ကလာတယ်")),
-                                               "Participant": st.column_config.TextColumn(L("Person", "လူ"), width=68,
+                                               "Participant": st.column_config.TextColumn(L("Person", "လူ"), width=TAG_PERSON_W,
                                                                                           help=L("Participant ID — from the Speakers tab", "Participant ID — Speakers tab ကလာတယ်")),
                                                "EVP": st.column_config.SelectboxColumn(L("EVP", "EVP"), options=list(EVP_VALUES), width=62),
                                                "Unclear": st.column_config.CheckboxColumn(L("Unclear", "မရှင်း"), width=74,
@@ -2054,3 +2061,782 @@ def render_persona_report(store, L, quotes, codebook, rfc, rfd, exporters=None, 
     matrix = rfd.build_framework_matrix(res["personas"], res["quotes"], codebook, audit)
     out = rfd.render_persona_report_page(st, cards, evp, matrix, audit, exporters=exporters, title=title, project_name=project_name)
     return {"passed": True, "result": out}
+
+
+
+# =============================================================================
+# office41 · Employee types — worked out from the findings (NO AI call)
+# =============================================================================
+# Owner's rule: a persona / employee type is NOT an input. It is defined from
+# the findings (the coded quotes) and named by the researcher.
+#
+# What a type is here: a PATTERN OF STATEMENTS. The coded quotes are put into
+# "profiles" at the most exact level the speaker mapping really supports:
+#   person      — the speaker map gives a SURE person for the quote
+#   department  — a department is known, the person is not
+#   group       — only the discussion group is known
+# A profile with too few quotes is folded into the next wider level (person ->
+# department -> group); nothing is guessed. Profiles whose mix of codes is
+# alike are joined into 3–7 types; what is left too thin goes to "not enough
+# evidence". Everything is counted in Python. Nothing is written until the
+# researcher presses Save (notes/personas.json).
+PERSONAS_FILE = "personas.json"
+ET_CONTRACT = "employee_types/1"
+ET_LEVELS = ("person", "department", "group")
+ET_DEFAULTS = {"min_unit_quotes": 20, "min_type_quotes": 30, "join_at": 0.15,
+               "n_defining": 5, "n_examples": 4, "types_min": 3, "types_max": 7,
+               "skip_dimensions": ["context"], "include_unclear": False}
+ET_HISTORY_MAX = 20
+_ET_SEP = "::"
+
+
+def et_settings(raw=None, config=None, codebook=None):
+    """Clean settings dict. types_min / types_max start from the project's own
+    persona range (Setup); skip_dimensions keeps only dimensions that exist."""
+    s = dict(ET_DEFAULTS)
+    pc = (config or {}).get("persona_count") if isinstance(config, dict) else None
+    if isinstance(pc, dict):
+        lo, hi = _int_or_none(pc.get("min")), _int_or_none(pc.get("max"))
+        if lo and hi and 1 <= lo <= hi:
+            s["types_min"], s["types_max"] = lo, hi
+    raw = raw if isinstance(raw, dict) else {}
+    for k in ("min_unit_quotes", "min_type_quotes", "n_defining", "n_examples", "types_min", "types_max"):
+        v = _int_or_none(raw.get(k))
+        if v is not None and v >= 1:
+            s[k] = v
+    v = _num_or_none(raw.get("join_at"))
+    if v is not None and -1 <= v <= 1:
+        s["join_at"] = round(float(v), 2)
+    if isinstance(raw.get("skip_dimensions"), (list, tuple)):
+        s["skip_dimensions"] = [_txt(d) for d in raw["skip_dimensions"] if _txt(d)]
+    if isinstance(raw.get("include_unclear"), bool):
+        s["include_unclear"] = raw["include_unclear"]
+    dims = dimension_ids(codebook)
+    s["skip_dimensions"] = [d for d in s["skip_dimensions"] if d in dims]
+    if len(s["skip_dimensions"]) >= len(dims):       # never skip every dimension
+        s["skip_dimensions"] = []
+    s["types_max"] = max(s["types_min"], s["types_max"])
+    s["min_type_quotes"] = max(s["min_type_quotes"], 1)
+    return s
+
+
+def _et_uid(level, fgd="", department="", pid=""):
+    return _ET_SEP.join([level, _txt(fgd), _txt(department), _txt(pid)])
+
+
+def et_piece_groups(speaker_map):
+    """{piece: group id} — the group most rows of the speaker map give that piece."""
+    seen = {}
+    for m in speaker_map or []:
+        if _txt(m.get("fgd")) and _txt(m.get("chunk_file")):
+            seen.setdefault(m["chunk_file"], {}).setdefault(m["fgd"], 0)
+            seen[m["chunk_file"]][m["fgd"]] += 1
+    return {p: sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))[0][0] for p, c in seen.items()}
+
+
+def et_usable(quotes_enriched, speaker_map=None, include_unclear=False):
+    """(rows, left_out). rows: enrich_quotes() rows that may count toward a type,
+    each with 'et_fgd' (its group, from the speaker or from its piece).
+    left_out counts why a row is not used: moderator / no code / held / unclear
+    (a quote marked Unclear is not clean evidence — the same rule as the audit —
+    unless include_unclear is on; 'unclear_counted' then says how many are in)."""
+    piece_fgd = et_piece_groups(speaker_map)
+    rows, out = [], {"moderator": 0, "no_code": 0, "held": 0, "unclear": 0, "unclear_counted": 0}
+    for q in quotes_enriched or []:
+        if q.get("role") in ("moderator", "other"):
+            out["moderator"] += 1
+        elif not q.get("codes"):
+            out["no_code"] += 1
+        elif q.get("hold") is True:
+            out["held"] += 1
+        elif q.get("unclear") is True and not include_unclear:
+            out["unclear"] += 1
+        else:
+            if q.get("unclear") is True:
+                out["unclear_counted"] += 1
+            rows.append(dict(q, et_fgd=_txt(q.get("fgd")) or piece_fgd.get(q.get("chunk_resolved") or "", "")))
+    return rows, out
+
+
+def et_fingerprint(rows):
+    """Changes when a quote, its codes or its mapping changes (not when a name is edited)."""
+    h = hashlib.sha1()
+    for q in sorted(rows or [], key=lambda r: _txt(r.get("id"))):
+        h.update(json.dumps([_txt(q.get("id")), list(q.get("codes") or []), _txt(q.get("participant_id")),
+                             _txt(q.get("department")), _txt(q.get("et_fgd"))], ensure_ascii=False).encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
+def et_units(rows, min_unit=ET_DEFAULTS["min_unit_quotes"]):
+    """Profiles at the most exact level the mapping supports. Pure.
+    Returns {uid: {id, level, fgd, department, participant_id, rows,
+                   folded_people, folded_departments, thin}}.
+    A person profile under min_unit is folded into its department profile, a
+    department profile under min_unit into its group profile. A group profile
+    under min_unit, and quotes with no known group, stay as 'thin' profiles
+    (they can only go to 'not enough evidence')."""
+    min_unit = max(1, int(min_unit or 1))
+    units = {}
+
+    def unit(level, fgd, dep="", pid=""):
+        uid = _et_uid(level, fgd, dep, pid)
+        if uid not in units:
+            units[uid] = {"id": uid, "level": level, "fgd": fgd, "department": dep, "participant_id": pid,
+                          "rows": [], "folded_people": 0, "folded_departments": 0, "thin": False}
+        return units[uid]
+
+    for q in rows or []:
+        fgd, dep, pid = q.get("et_fgd") or "", _txt(q.get("department")), _txt(q.get("participant_id"))
+        if pid:
+            u = unit("person", fgd, "", pid)
+            u["department"] = u["department"] or dep
+            u["rows"].append(q)
+        elif dep and fgd:
+            unit("department", fgd, dep)["rows"].append(q)
+        else:
+            unit("group", fgd)["rows"].append(q)       # fgd '' = no group known
+    for uid in sorted(u for u in units if units[u]["level"] == "person"):
+        u = units[uid]
+        if len(u["rows"]) < min_unit:
+            wide = unit("department", u["fgd"], u["department"]) if (u["department"] and u["fgd"]) else unit("group", u["fgd"])
+            wide["rows"] += u["rows"]
+            wide["folded_people"] += 1
+            del units[uid]
+    for uid in sorted(u for u in units if units[u]["level"] == "department"):
+        u = units[uid]
+        if len(u["rows"]) < min_unit:
+            wide = unit("group", u["fgd"])
+            wide["rows"] += u["rows"]
+            wide["folded_people"] += u["folded_people"]
+            wide["folded_departments"] += 1
+            del units[uid]
+    for u in units.values():
+        u["thin"] = (not u["fgd"]) or len(u["rows"]) < min_unit
+    return units
+
+
+def _et_code_ok(codebook, settings):
+    dims = code_dimensions(codebook)
+    skip = set((settings or {}).get("skip_dimensions") or [])
+    return lambda cid: dims.get(cid, "") not in skip
+
+
+def _et_counts(rows, ok):
+    c = {}
+    for q in rows:
+        for cid in q.get("codes") or []:
+            if ok(cid):
+                c[cid] = c.get(cid, 0) + 1
+    return c
+
+
+def _et_cos(a, b):
+    num = sum(a[k] * b.get(k, 0.0) for k in a)
+    da = sum(v * v for v in a.values()) ** 0.5
+    db = sum(v * v for v in b.values()) ** 0.5
+    return num / (da * db) if da and db else 0.0
+
+
+def et_propose(units, codebook=None, settings=None):
+    """First proposal, Python only. Pure and deterministic.
+    Each profile's code mix is compared with the project average (share of its
+    quotes that carry a code, minus the share over all profiles). The two
+    profile sets whose difference-from-average is most alike are joined, again
+    and again: always down to types_max, then on while the closest pair is at
+    least 'join_at' alike and more than types_min are left. A set under
+    min_type_quotes goes to 'not enough evidence'.
+    Returns {"types": [{"id", "name", "definition", "units": [uid]}], "nee": [uid],
+             "steps": [{"alike", "a", "b"}]}  (types: most quotes first)."""
+    s = et_settings(settings, codebook=codebook)
+    ok = _et_code_ok(codebook, s)
+    good = sorted(uid for uid, u in units.items() if not u["thin"])
+    nee = sorted(uid for uid, u in units.items() if u["thin"])
+    all_rows = [q for uid in good for q in units[uid]["rows"]]
+    n_all = len(all_rows)
+    avg = {c: n / n_all for c, n in _et_counts(all_rows, ok).items()} if n_all else {}
+
+    def vec(members):
+        rows = [q for uid in members for q in units[uid]["rows"]]
+        cnt = _et_counts(rows, ok)
+        return {c: cnt.get(c, 0) / len(rows) - avg[c] for c in avg} if rows else {}
+
+    sets = [[uid] for uid in good]
+    steps = []
+    while len(sets) > 1:
+        best = None
+        vs = [vec(m) for m in sets]
+        for i in range(len(sets)):
+            for j in range(i + 1, len(sets)):
+                sim = round(_et_cos(vs[i], vs[j]), 4)
+                if best is None or sim > best[0]:
+                    best = (sim, i, j)
+        sim, i, j = best
+        if len(sets) <= s["types_max"] and (sim < s["join_at"] or len(sets) <= s["types_min"]):
+            break
+        steps.append({"alike": round(sim, 2), "a": list(sets[i]), "b": list(sets[j])})
+        sets[i] = sets[i] + sets[j]
+        del sets[j]
+    types = []
+    for m in sets:
+        if sum(len(units[uid]["rows"]) for uid in m) < s["min_type_quotes"]:
+            nee += m
+        else:
+            types.append(sorted(m))
+    types.sort(key=lambda m: (-sum(len(units[uid]["rows"]) for uid in m), m))
+    return {"types": [{"id": "T%d" % (i + 1), "name": "", "definition": "", "units": m} for i, m in enumerate(types)],
+            "nee": sorted(nee), "steps": steps}
+
+
+def et_short(name, limit=34):
+    """A code's long name cut to a few words for a working label. Pure."""
+    s = _txt(name)
+    m = re.match(r"^([^:]{1,18}):\s*(.+)$", s)
+    if m:                                             # 'Driver: learning, …' -> 'learning, …'; 'Speaking up: whether …' -> 'Speaking up'
+        s = m.group(1) if (" " in m.group(1).strip() or len(m.group(1).strip()) >= 8) else m.group(2)
+    s = re.sub(r"^(Reaction to|Culture value)\s+", "", s, flags=re.IGNORECASE)
+    s = re.split(r"\s+[—–-]\s+|\s*[,(;]", s)[0].strip(" '\"‘’“”")
+    if len(s) > limit:
+        s = s[:limit].rsplit(" ", 1)[0]
+    return s[:1].upper() + s[1:] if s else _txt(name)[:limit]
+
+
+def _et_code_names(codebook):
+    out = {}
+    if isinstance(codebook, dict):
+        for c in codebook.get("codes") or []:
+            if isinstance(c, dict) and _txt(c.get("id")):
+                out[_txt(c["id"])] = (_txt(c.get("name_en")) or _txt(c["id"]), _txt(c.get("name_mm")))
+    return out
+
+
+def et_unit_label(u, group_labels=None):
+    """'Person EXE-P3 (Marketing · EXE)' / 'Department CK Warehouse · TM' / 'Group TM — speakers with no department'."""
+    g = u["fgd"] or "?"
+    if u["level"] == "person":
+        return "Person %s (%s)" % (u["participant_id"], " · ".join(x for x in (u["department"], g) if x))
+    if u["level"] == "department":
+        return "Department %s · %s" % (u["department"], g)
+    return ("Group %s — quotes with no department" % g) if u["fgd"] else "No group known"
+
+
+def et_describe(plan, units, codebook=None, settings=None):
+    """Everything the screen and the saved file show for a plan. Pure.
+    Returns {"types": [{id, name, definition, suggested_name, suggested_definition,
+                        units: [{id, level, fgd, department, participant_id, n_quotes, folded_people, folded_departments}],
+                        base: {n_quotes, n_pieces, groups, n_people_sure, people, levels{level: n}, level_text},
+                        defining: [{code, name, n, share, share_rest, pos, neg}],
+                        examples: [{id, chunk_file, timestamp, speaker, codes, finding, quote}]}],
+             "nee": [{unit…, reason}], "n_used", "n_in_types", "n_nee"}"""
+    s = et_settings(settings, codebook=codebook)
+    ok = _et_code_ok(codebook, s)
+    names = _et_code_names(codebook)
+    type_rows = {t["id"]: [q for uid in t["units"] if uid in units for q in units[uid]["rows"]] for t in plan.get("types") or []}
+    n_typed = sum(len(r) for r in type_rows.values())
+    tot = {}
+    for rows in type_rows.values():
+        for c, n in _et_counts(rows, ok).items():
+            tot[c] = tot.get(c, 0) + n
+    out_types = []
+    for t in plan.get("types") or []:
+        rows = type_rows[t["id"]]
+        n = len(rows)
+        cnt = _et_counts(rows, ok)
+        rest_n = n_typed - n
+        cand = []
+        for c, k in cnt.items():
+            share = k / n if n else 0.0
+            share_rest = ((tot[c] - k) / rest_n) if rest_n else 0.0
+            if k >= 3 and (share > share_rest or not rest_n):
+                cand.append((share - share_rest, k, c, share, share_rest))
+        cand.sort(key=lambda x: (-x[0], -x[1], x[2]))
+        defining = []
+        for _d, k, c, share, share_rest in cand[:s["n_defining"]]:
+            sent = [_txt(q.get("sentiment")).lower() for q in rows if c in (q.get("codes") or [])]
+            defining.append({"code": c, "name": names.get(c, (c, ""))[0], "name_mm": names.get(c, (c, ""))[1], "n": k,
+                             "share": round(share, 3), "share_rest": round(share_rest, 3),
+                             "pos": sum(1 for x in sent if x in ("pos", "positive", "+")),
+                             "neg": sum(1 for x in sent if x in ("neg", "negative", "-"))})
+        members = [units[uid] for uid in t["units"] if uid in units]
+        levels = {lv: sum(1 for u in members if u["level"] == lv) for lv in ET_LEVELS}
+        people = sorted({_txt(q.get("participant_id")) for q in rows if _txt(q.get("participant_id"))})
+        groups = sorted({q.get("et_fgd") for q in rows if q.get("et_fgd")})
+        pieces = {q.get("chunk_resolved") or _txt(q.get("chunk_file")) or _txt(q.get("source")) for q in rows}
+        level_text = ", ".join("%d %s-level" % (levels[lv], lv) for lv in ET_LEVELS if levels[lv]) or "no profile"
+        # example quotes: one per defining code first, then fill; never more than 2 from one profile
+        examples, used, per_unit = [], set(), {}
+        row_unit = {id(q): uid for uid in t["units"] if uid in units for q in units[uid]["rows"]}
+
+        def fit(q):
+            return bool(_txt(q.get("timestamp")) or q.get("time_found")) and len(_txt(q.get("quote"))) >= 40
+
+        def take(q):
+            uid = row_unit.get(id(q))
+            if _txt(q.get("id")) in used or per_unit.get(uid, 0) >= 2 or not fit(q):
+                return False
+            used.add(_txt(q.get("id")))
+            per_unit[uid] = per_unit.get(uid, 0) + 1
+            examples.append({"id": _txt(q.get("id")), "chunk_file": q.get("chunk_resolved") or _txt(q.get("chunk_file")),
+                             "timestamp": _txt(q.get("timestamp")) or q.get("time_found") or "",
+                             "speaker": _txt(q.get("speaker")), "codes": list(q.get("codes") or []),
+                             "finding": _txt(q.get("finding")), "quote": _txt(q.get("quote"))})
+            return True
+
+        def rank(q):
+            top = [d["code"] for d in defining]
+            return (-sum(1 for c in (q.get("codes") or []) if c in top), -min(len(_txt(q.get("quote"))), 400), _txt(q.get("id")))
+
+        for d in defining:
+            if len(examples) >= s["n_examples"]:
+                break
+            for q in sorted((q for q in rows if d["code"] in (q.get("codes") or [])), key=rank):
+                if take(q):
+                    break
+        for q in sorted(rows, key=rank):
+            if len(examples) >= s["n_examples"]:
+                break
+            take(q)
+        shorts = [et_short(d["name"]) for d in defining[:2]]
+        where = "/".join(groups[:3]) + ("…" if len(groups) > 3 else "")
+        sug_name = (" + ".join(shorts) if shorts else "No defining code") + ((" (%s)" % where) if where else "")
+        sug_def = ("Statements that, more than the other types, are about: %s. Rests on %s; %d coded quote(s) in %d piece(s)%s."
+                   % ("; ".join(et_short(d["name"], 60) for d in defining) or "—", level_text, n, len(pieces),
+                      (", %d person(s) sure" % len(people)) if people else ", no person is sure"))
+        out_types.append({"id": t["id"], "name": _txt(t.get("name")), "definition": _txt(t.get("definition")),
+                          "suggested_name": sug_name, "suggested_definition": sug_def,
+                          "units": [{"id": u["id"], "level": u["level"], "fgd": u["fgd"], "department": u["department"],
+                                     "participant_id": u["participant_id"], "n_quotes": len(u["rows"]),
+                                     "folded_people": u["folded_people"], "folded_departments": u["folded_departments"]}
+                                    for u in members],
+                          "base": {"n_quotes": n, "n_pieces": len(pieces), "groups": groups, "n_people_sure": len(people),
+                                   "people": people, "levels": levels, "level_text": level_text},
+                          "defining": defining, "examples": examples})
+    nee = []
+    for uid in plan.get("nee") or []:
+        u = units.get(uid)
+        if not u:
+            continue
+        reason = ("no group known" if not u["fgd"] else
+                  ("under %d quotes" % s["min_unit_quotes"]) if len(u["rows"]) < s["min_unit_quotes"] else
+                  "set aside (type too thin, or dropped by the researcher)")
+        nee.append({"id": uid, "level": u["level"], "fgd": u["fgd"], "department": u["department"],
+                    "participant_id": u["participant_id"], "n_quotes": len(u["rows"]), "reason": reason})
+    n_nee = sum(x["n_quotes"] for x in nee)
+    return {"types": out_types, "nee": nee, "n_used": n_typed + n_nee, "n_in_types": n_typed, "n_nee": n_nee}
+
+
+# --- researcher edits (pure: each returns a NEW plan) ---------------------------------------
+def _et_copy(plan):
+    return {"types": [dict(t, units=list(t["units"])) for t in plan.get("types") or []],
+            "nee": list(plan.get("nee") or []), "steps": list(plan.get("steps") or [])}
+
+
+def et_rename(plan, type_id, name=None, definition=None):
+    p = _et_copy(plan)
+    for t in p["types"]:
+        if t["id"] == type_id:
+            if name is not None:
+                t["name"] = _txt(name)
+            if definition is not None:
+                t["definition"] = _txt(definition)
+    return p
+
+
+def et_merge(plan, src_id, dst_id):
+    """Put every profile of type src into type dst (dst keeps its name)."""
+    p = _et_copy(plan)
+    src = next((t for t in p["types"] if t["id"] == src_id), None)
+    dst = next((t for t in p["types"] if t["id"] == dst_id), None)
+    if src is None or dst is None or src is dst:
+        return p
+    dst["units"] = sorted(set(dst["units"]) | set(src["units"]))
+    p["types"] = [t for t in p["types"] if t is not src]
+    return p
+
+
+def et_drop(plan, type_id):
+    """Take a type out: its profiles go to 'not enough evidence'."""
+    p = _et_copy(plan)
+    src = next((t for t in p["types"] if t["id"] == type_id), None)
+    if src is None:
+        return p
+    p["nee"] = sorted(set(p["nee"]) | set(src["units"]))
+    p["types"] = [t for t in p["types"] if t is not src]
+    return p
+
+
+# --- save / read back ----------------------------------------------------------------------------
+def clean_personas(raw):
+    """notes/personas.json as a dict, or None when it is not that file."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("types"), list):
+        return None
+    types = []
+    for t in raw["types"]:
+        if not isinstance(t, dict) or not _txt(t.get("id")):
+            continue
+        us = [(_txt(u.get("id")) if isinstance(u, dict) else _txt(u)) for u in (t.get("units") or [])]
+        types.append(dict(t, id=_txt(t["id"]), name=_txt(t.get("name")), definition=_txt(t.get("definition")),
+                          units=[u for u in us if u]))
+    out = dict(raw, types=types)
+    out["not_enough_evidence"] = [x for x in (raw.get("not_enough_evidence") or []) if isinstance(x, dict) and _txt(x.get("id"))]
+    out["revision"] = _int_or_none(raw.get("revision")) or 0
+    out["history"] = [h for h in (raw.get("history") or []) if isinstance(h, dict)]
+    return out
+
+
+def load_personas(store):
+    """(data or None, state) — state 'ok' | 'missing' | 'damaged'. Read-only."""
+    raw, state = read_json(store, PERSONAS_FILE)
+    clean = clean_personas(raw) if state == "ok" else None
+    if state == "ok" and clean is None:
+        return None, "damaged"
+    return clean, state
+
+
+def et_plan_from_saved(saved, units):
+    """The saved grouping laid over today's profiles. Pure.
+    Returns (plan, notes): notes = {"gone": [uid saved but no longer a profile],
+    "new": [uid that is a profile now but was not in the saved file]} — new ones
+    are put in 'not enough evidence' until the researcher works the types out again."""
+    plan = {"types": [], "nee": [], "steps": []}
+    seen, gone = set(), []
+    for t in (saved or {}).get("types") or []:
+        keep = [u for u in t["units"] if u in units and u not in seen]
+        gone += [u for u in t["units"] if u not in units]
+        seen.update(keep)
+        if keep:
+            plan["types"].append({"id": t["id"], "name": t["name"], "definition": t["definition"], "units": keep})
+    for x in (saved or {}).get("not_enough_evidence") or []:
+        uid = _txt(x.get("id"))
+        if uid in units and uid not in seen:
+            plan["nee"].append(uid)
+            seen.add(uid)
+        elif uid not in units:
+            gone.append(uid)
+    new = sorted(u for u in units if u not in seen)
+    plan["nee"] = sorted(set(plan["nee"]) | set(new))
+    return plan, {"gone": sorted(set(gone)), "new": new}
+
+
+def et_carry_names(new_plan, old_plan):
+    """After 'work out again': a type whose set of profiles is the same as before keeps its name and definition."""
+    old = {tuple(sorted(t["units"])): t for t in (old_plan or {}).get("types") or []}
+    p = _et_copy(new_plan)
+    for t in p["types"]:
+        o = old.get(tuple(sorted(t["units"])))
+        if o:
+            t["name"], t["definition"] = _txt(o.get("name")), _txt(o.get("definition"))
+    return p
+
+
+def et_file(plan, desc, settings, fingerprint, left_out, n_coded, prev=None, now=""):
+    """The dict written to notes/personas.json. Pure. Names are the researcher's;
+    where a name was left empty the suggested working label is saved and marked."""
+    prev = prev if isinstance(prev, dict) else {}
+    rev = (_int_or_none(prev.get("revision")) or 0) + 1
+    types = []
+    for t in desc["types"]:
+        types.append({
+            "id": t["id"], "name": t["name"] or t["suggested_name"], "name_by": "researcher" if t["name"] else "suggested",
+            "definition": t["definition"] or t["suggested_definition"],
+            "definition_by": "researcher" if t["definition"] else "suggested",
+            "rests_on": t["base"]["level_text"], "units": t["units"],
+            "member_participant_ids": t["base"]["people"],
+            "base": {k: t["base"][k] for k in ("n_quotes", "n_pieces", "groups", "n_people_sure", "levels")},
+            "defining_codes": [{k: d[k] for k in ("code", "n", "share", "share_rest", "pos", "neg")} for d in t["defining"]],
+            "evidence_quote_ids": [e["id"] for e in t["examples"]]})
+    hist = list(prev.get("history") or [])
+    if prev.get("revision"):
+        hist.append({"revision": prev.get("revision"), "saved_at": _txt(prev.get("saved_at")),
+                     "types": [{"id": _txt(t.get("id")), "name": _txt(t.get("name")),
+                                "n_quotes": (t.get("base") or {}).get("n_quotes")} for t in prev.get("types") or [] if isinstance(t, dict)]})
+    return {"version": 1, "contract": ET_CONTRACT, "revision": rev, "saved_at": now,
+            "method": {"made_by": "Python counts, no AI",
+                       "unit": "a type is a pattern of statements, not a head count; people are counted only where the speaker mapping is sure",
+                       "steps": "profiles at person / department / group level (thin ones folded into the wider level); "
+                                "profiles with a like code mix joined; thin sets set aside as not enough evidence; "
+                                "names and definitions by the researcher",
+                       "settings": dict(settings)},
+            "inputs": {"fingerprint": fingerprint, "n_coded_quotes": n_coded, "n_used": desc["n_used"],
+                       "n_in_types": desc["n_in_types"], "n_not_enough_evidence": desc["n_nee"], "left_out": dict(left_out)},
+            "types": types, "not_enough_evidence": desc["nee"], "history": hist[-ET_HISTORY_MAX:]}
+
+
+def employee_types(store, quotes, codebook=None, pieces=None, turns_of=None, settings=None):
+    """One call for other parts (report builder, tests): the saved types laid over
+    today's data when a file is saved, else a fresh proposal. Read-only.
+    Returns {state, saved, settings, plan, notes, desc, units, fingerprint, left_out, n_coded, bundle}."""
+    b = read_bundle(store, list(quotes or []), codebook, pieces=pieces, turns_of=turns_of)
+    saved, state = load_personas(store)
+    s = et_settings(settings if settings is not None else ((saved or {}).get("method") or {}).get("settings"),
+                    b["config"], codebook)
+    rows, left = et_usable(b["quotes"], b["speaker_map"], s["include_unclear"])
+    units = et_units(rows, s["min_unit_quotes"])
+    if saved and settings is None:
+        plan, notes = et_plan_from_saved(saved, units)
+    else:
+        plan, notes = et_propose(units, codebook, s), {"gone": [], "new": []}
+    return {"state": state, "saved": saved, "settings": s, "plan": plan, "notes": notes,
+            "desc": et_describe(plan, units, codebook, s), "units": units, "fingerprint": et_fingerprint(rows),
+            "left_out": left, "n_coded": len(quotes or []), "bundle": b}
+
+
+# --- the screen ----------------------------------------------------------------------------------
+_ET_CSS = """<style>
+.rfp-et-card{border:1px solid #cfe3d6;border-left:5px solid #185c37;border-radius:4px;background:#f7fbf8;
+  padding:8px 12px;margin:14px 0 6px 0;font-size:13.5px;color:#1c1c1c;white-space:normal;overflow-wrap:anywhere}
+.rfp-et-card b{color:#185c37}
+.rfp-et-card small{display:block;color:#555;font-size:12.5px;margin-top:2px}
+table.rfp-grid.rfp-et th{background:#185c37;color:#fff;border-color:#185c37}
+table.rfp-grid.rfp-et td.n{text-align:right;white-space:nowrap}
+table.rfp-grid.rfp-et td.q{font-size:13px;line-height:1.6}
+</style>"""
+
+
+def _et_table(st, head, rows, widths=None):
+    cols = ""
+    if widths:
+        cols = "<colgroup>" + "".join('<col style="width:%s">' % w for w in widths) + "</colgroup>"
+    st.markdown('<table class="rfp-grid rfp-full rfp-et">' + cols + "<tr>" + "".join("<th>%s</th>" % _esc(h) for h in head) + "</tr>"
+                + "".join("<tr>" + "".join(c if c.startswith("<td") else "<td>%s</td>" % c for c in r) + "</tr>" for r in rows)
+                + "</table>", unsafe_allow_html=True)
+
+
+def _et_level_word(level, L):
+    return {"person": L("person (sure)", "လူ (သေချာ)"), "department": L("department", "ဌာန"),
+            "group": L("group", "အဖွဲ့")}.get(level, level)
+
+
+def render_employee_types(store, L, quotes, codebook=None, pieces=None, read_piece=None, key="rfp_et"):
+    """3.3 Coding · Personas sheet, top part: employee types worked out from the
+    findings. Python only. Nothing is written until 'Save employee types'."""
+    st = _st()
+    st.markdown(_CSS + _ET_CSS, unsafe_allow_html=True)
+    st.subheader(L("Employee types — worked out from the findings", "ဝန်ထမ်းအမျိုးအစားများ — တွေ့ရှိချက်ကနေ ခွဲထုတ်ထားတာ"))
+    st.markdown('<div class="rfp-note">%s</div>' % _esc(L(
+        "A type here is a pattern of statements, not a head count. It is built in Python from the saved coded quotes, the speaker mapping "
+        "and the codebook — no AI, no list of personas handed in. You name each type. Nothing is saved until you press Save.",
+        "ဒီမှာ အမျိုးအစားဆိုတာ ပြောတဲ့စကားတွေရဲ့ ပုံစံပါ၊ လူဦးရေ မဟုတ်ဘူး။ သိမ်းထားတဲ့ code တပ် quote၊ speaker တွဲချက်နဲ့ codebook ကနေ "
+        "Python နဲ့ တည်ဆောက်တာ — AI မပါ၊ ကြိုပေးထားတဲ့ persona စာရင်း မပါ။ အမျိုးအစားတစ်ခုစီကို ကိုယ်တိုင် နာမည်တပ်ပါ။ Save မနှိပ်မချင်း ဘာမှ မသိမ်းဘူး။")),
+        unsafe_allow_html=True)
+    _flash_show(st, key + "_flash")
+    turns_of = (lambda p: piece_turns(read_piece(p), p)) if read_piece else None
+    b = read_bundle(store, list(quotes or []), codebook, pieces=pieces, turns_of=turns_of)
+    saved, state = load_personas(store)
+    damaged = _bad(st, L, PERSONAS_FILE, state)
+    ss = st.session_state
+    work = ss.get(key + "_work")
+
+    def fresh(settings, origin):
+        s = et_settings(settings, b["config"], codebook)
+        rows, left = et_usable(b["quotes"], b["speaker_map"], s["include_unclear"])
+        units = et_units(rows, s["min_unit_quotes"])
+        if origin == "saved":
+            plan, notes = et_plan_from_saved(saved, units)
+        else:
+            plan, notes = et_propose(units, codebook, s), {"gone": [], "new": []}
+        return {"settings": s, "plan": plan, "notes": notes, "origin": origin, "dirty": False,
+                "fp": et_fingerprint(rows), "rev": (saved or {}).get("revision", 0), "nonce": int((work or {}).get("nonce", 0)) + 1}
+
+    def current(settings):
+        rows, left = et_usable(b["quotes"], b["speaker_map"], settings["include_unclear"])
+        return rows, left, et_units(rows, settings["min_unit_quotes"])
+
+    if work:
+        rows, left, units = current(work["settings"])
+        if work["fp"] != et_fingerprint(rows) or work["rev"] != (saved or {}).get("revision", 0):
+            work = None                                   # the data (or the saved file) changed under the working copy
+    if not work:
+        if saved and saved["types"]:
+            work = fresh(((saved.get("method") or {}).get("settings")), "saved")
+        else:
+            work = fresh(None, "proposal")
+        ss[key + "_work"] = work
+        rows, left, units = current(work["settings"])
+    s, plan, nonce = work["settings"], work["plan"], work["nonce"]
+
+    # names / definitions typed on the last run are part of the plan
+    for t in plan["types"]:
+        for fld in ("name", "definition"):
+            wk = "%s_%s_%s_%d" % (key, fld, t["id"], nonce)
+            if wk in ss and _txt(ss[wk]) != _txt(t.get(fld)):
+                t[fld] = _txt(ss[wk])
+                work["dirty"] = True
+    desc = et_describe(plan, units, codebook, s)
+    base = b["base"]
+
+    # --- status + base ---
+    if work["origin"] == "saved":
+        status = L("Showing the SAVED types (revision %d, saved %s)." % (saved.get("revision", 0), _txt(saved.get("saved_at")) or "—"),
+                   "သိမ်းထားတဲ့ အမျိုးအစားတွေကို ပြနေတယ် (revision %d၊ သိမ်းချိန် %s)။" % (saved.get("revision", 0), _txt(saved.get("saved_at")) or "—"))
+    else:
+        status = L("Showing a PROPOSAL worked out just now from the findings — not saved yet.",
+                   "တွေ့ရှိချက်ကနေ အခုပဲ တွက်ထုတ်ထားတဲ့ အဆိုပြုချက်ကို ပြနေတယ် — မသိမ်းရသေးဘူး။")
+    if work["dirty"]:
+        status += " " + L("You have changes that are not saved.", "မသိမ်းရသေးတဲ့ ပြင်ဆင်ချက် ရှိတယ်။")
+    st.markdown('<div class="%s">%s</div>' % ("rfp-stale" if work["dirty"] or work["origin"] != "saved" else "rfp-rev", _esc(status)),
+                unsafe_allow_html=True)
+    if work["notes"]["new"] or work["notes"]["gone"]:
+        st.markdown('<div class="rfp-warn">%s</div>' % _esc(L(
+            "The coded quotes or the speaker mapping changed since these types were saved: %d profile(s) are new (kept under “not enough evidence” for now) "
+            "and %d saved profile(s) no longer exist. Press “Work out the types again” to regroup; a type whose profiles stay the same keeps its name."
+            % (len(work["notes"]["new"]), len(work["notes"]["gone"])),
+            "ဒီအမျိုးအစားတွေ သိမ်းပြီးနောက် code တပ် quote သို့မဟုတ် speaker တွဲချက် ပြောင်းသွားတယ်: profile အသစ် %d ခု (လောလောဆယ် “သက်သေ မလုံလောက်” အောက်မှာ) "
+            "နဲ့ မရှိတော့တဲ့ profile %d ခု။ “အမျိုးအစားတွေ ပြန်တွက်” ကို နှိပ်ပါ; profile မပြောင်းတဲ့ အမျိုးအစားက နာမည် ဆက်ရှိမယ်။"
+            % (len(work["notes"]["new"]), len(work["notes"]["gone"])))), unsafe_allow_html=True)
+    n_person = sum(1 for q in rows if _txt(q.get("participant_id")))
+    n_dept = sum(1 for q in rows if _txt(q.get("department")))
+    st.markdown('<div class="rfp-base">%s</div>' % _esc(L(
+        "Base: %d of %d coded quotes are used (in types %d · not enough evidence %d). Left out: moderator %d · held %d · marked Unclear %d · no code %d. "
+        "Of the used quotes, a sure person is known for %d and a department for %d — so most types rest on group or department level, and people are counted only where sure (%s)."
+        % (desc["n_used"], len(quotes or []), desc["n_in_types"], desc["n_nee"], left["moderator"], left["held"], left["unclear"], left["no_code"],
+           n_person, n_dept, base_text(base)),
+        "အခြေခံ: code တပ် quote %d ခုအနက် %d ခု သုံးထားတယ် (အမျိုးအစားထဲ %d · သက်သေ မလုံလောက် %d)။ မသုံးတာ: moderator %d · ဆိုင်းထား %d · Unclear မှတ်ထား %d · code မပါ %d။ "
+        "သုံးထားတဲ့ quote တွေထဲ လူသေချာတာ %d ခု၊ ဌာနသိတာ %d ခု — ဒါကြောင့် အမျိုးအစားအများစုက အဖွဲ့ သို့မဟုတ် ဌာနအဆင့်ပေါ် မူတည်တယ်၊ လူကို သေချာမှပဲ ရေတယ် (%s)။"
+        % (len(quotes or []), desc["n_used"], desc["n_in_types"], desc["n_nee"], left["moderator"], left["held"], left["unclear"], left["no_code"],
+           n_person, n_dept, base_text(base)))), unsafe_allow_html=True)
+
+    # --- method + settings ---
+    dims = dimension_ids(codebook)
+    with st.expander(L("How the types are worked out — and the settings", "အမျိုးအစားတွေကို ဘယ်လို တွက်ထုတ်လဲ — သတ်မှတ်ချက်များ"), expanded=False):
+        st.markdown('<div class="rfp-line">%s</div>' % _esc(L(
+            "1) Each coded quote goes into one profile at the most exact level the speaker mapping supports: a sure person, else the department, else the group. "
+            "2) A profile with fewer quotes than the minimum is folded into the wider level; it is never guessed into a person. "
+            "3) For each profile the app counts what share of its quotes carries each code and compares it with the average of all profiles. "
+            "4) The two sets of profiles that differ from the average in the most similar way are joined, again and again, until the number of types is inside the range and the closest pair is less alike than the join level. "
+            "5) A set with fewer quotes than the type minimum goes to “not enough evidence”. 6) The defining codes of a type are the codes it talks about more than the other types.",
+            "၁) Code တပ် quote တစ်ခုစီကို speaker တွဲချက်က ထောက်ခံနိုင်တဲ့ အတိကျဆုံးအဆင့်မှာ profile တစ်ခုထဲ ထည့်တယ်: လူသေချာရင် လူ၊ မဟုတ်ရင် ဌာန၊ မဟုတ်ရင် အဖွဲ့။ "
+            "၂) အနည်းဆုံးထက် quote နည်းတဲ့ profile ကို ပိုကျယ်တဲ့အဆင့်ထဲ ပေါင်းတယ်; လူကို ဘယ်တော့မှ မခန့်မှန်းဘူး။ "
+            "၃) Profile တစ်ခုစီမှာ code တစ်ခုစီပါတဲ့ quote ရာခိုင်နှုန်းကို ရေပြီး profile အားလုံးရဲ့ ပျမ်းမျှနဲ့ ယှဉ်တယ်။ "
+            "၄) ပျမ်းမျှနဲ့ ကွာပုံ အတူဆုံး profile အစု နှစ်ခုကို ထပ်ခါထပ်ခါ ပေါင်းတယ် — အမျိုးအစားအရေအတွက် သတ်မှတ်ဘောင်ထဲရောက်ပြီး အနီးဆုံးအတွဲက ပေါင်းအဆင့်အောက် ရောက်တဲ့အထိ။ "
+            "၅) အမျိုးအစားအနည်းဆုံးထက် quote နည်းတဲ့ အစုကို “သက်သေ မလုံလောက်” ထဲ ထားတယ်။ ၆) အမျိုးအစားရဲ့ သတ်မှတ် code ဆိုတာ တခြားအမျိုးအစားတွေထက် ပိုပြောတဲ့ code တွေ။")),
+            unsafe_allow_html=True)
+        c1, c2, c3 = st.columns(3)
+        n_unit = c1.number_input(L("Minimum quotes for a profile", "Profile တစ်ခုအတွက် အနည်းဆုံး quote"), 1, 500, int(s["min_unit_quotes"]), key="%s_s_unit_%d" % (key, nonce))
+        n_type = c2.number_input(L("Minimum quotes for a type", "အမျိုးအစားတစ်ခုအတွက် အနည်းဆုံး quote"), 1, 2000, int(s["min_type_quotes"]), key="%s_s_type_%d" % (key, nonce))
+        join = c3.number_input(L("Join level (−1 to 1; higher = more types)", "ပေါင်းအဆင့် (−1 မှ 1; မြင့်ရင် အမျိုးအစား ပိုများ)"), -1.0, 1.0, float(s["join_at"]), 0.05, key="%s_s_join_%d" % (key, nonce))
+        c4, c5, c6 = st.columns(3)
+        t_lo = c4.number_input(L("Types — fewest", "အမျိုးအစား — အနည်းဆုံး"), 1, 20, int(s["types_min"]), key="%s_s_lo_%d" % (key, nonce))
+        t_hi = c5.number_input(L("Types — most", "အမျိုးအစား — အများဆုံး"), 1, 20, int(s["types_max"]), key="%s_s_hi_%d" % (key, nonce))
+        skip = c6.multiselect(L("Dimensions NOT used to tell types apart", "အမျိုးအစားခွဲရာမှာ မသုံးတဲ့ dimension"), dims,
+                              default=[d for d in s["skip_dimensions"] if d in dims], key="%s_s_skip_%d" % (key, nonce))
+        unclear = st.checkbox(L("Also count quotes marked Unclear (%d) — off by default: an unclear quote is not clean evidence"
+                                % (left["unclear"] + left["unclear_counted"]),
+                                "Unclear မှတ်ထားတဲ့ quote (%d) ကိုပါ ရေမယ် — ပုံမှန် ပိတ်ထားတယ်: မရှင်းတဲ့ quote က သန့်ရှင်းတဲ့ သက်သေ မဟုတ်ဘူး"
+                                % (left["unclear"] + left["unclear_counted"])),
+                              value=bool(s["include_unclear"]), key="%s_s_unc_%d" % (key, nonce))
+        if plan.get("steps"):
+            ulab = lambda uid: et_unit_label(units[uid]) if uid in units else uid
+            st.markdown('<div class="rfp-note">%s</div>' % _esc(L("Joins made, in order (alike: 1 = same mix, 0 = unrelated):",
+                                                              "ပေါင်းခဲ့တဲ့ အစဉ် (တူညီမှု: 1 = အတူတူ၊ 0 = မဆိုင်):")), unsafe_allow_html=True)
+            _et_table(st, [L("Alike", "တူညီမှု"), L("Joined", "ပေါင်းခဲ့တာ"), L("with", "နဲ့")],
+                      [['<td class="n">%.2f</td>' % x["alike"], _esc("; ".join(ulab(u) for u in x["a"])), _esc("; ".join(ulab(u) for u in x["b"]))]
+                       for x in plan["steps"]], ["12%", "44%", "44%"])
+        if st.button(L("Work out the types again from the findings", "တွေ့ရှိချက်ကနေ အမျိုးအစားတွေ ပြန်တွက်"), key="%s_again_%d" % (key, nonce)):
+            new = fresh({"min_unit_quotes": n_unit, "min_type_quotes": n_type, "join_at": join, "types_min": t_lo, "types_max": t_hi,
+                         "skip_dimensions": list(skip), "include_unclear": bool(unclear)}, "proposal")
+            new["plan"] = et_carry_names(new["plan"], plan)
+            new["dirty"] = True
+            ss[key + "_work"] = new
+            st.rerun()
+
+    # --- overview ---
+    names = {t["id"]: (t["name"] or t["suggested_name"]) for t in desc["types"]}
+    if not desc["types"]:
+        st.markdown('<div class="rfp-warn">%s</div>' % _esc(L(
+            "No type has enough evidence with these settings. Nothing is forced: see “not enough evidence” below.",
+            "ဒီသတ်မှတ်ချက်နဲ့ သက်သေလုံလောက်တဲ့ အမျိုးအစား မရှိဘူး။ ဘာမှ အတင်း မခွဲဘူး: အောက်က “သက်သေ မလုံလောက်” ကို ကြည့်ပါ။")), unsafe_allow_html=True)
+    else:
+        if not (s["types_min"] <= len(desc["types"]) <= s["types_max"]):
+            st.markdown('<div class="rfp-warn">%s</div>' % _esc(L(
+                "%d type(s) — outside the project's range of %d–%d. The data does not support more without guessing."
+                % (len(desc["types"]), s["types_min"], s["types_max"]),
+                "အမျိုးအစား %d ခု — project ရဲ့ ဘောင် %d–%d အပြင်မှာ။ ခန့်မှန်းမပါဘဲ ဒီထက်ပို ခွဲဖို့ ဒေတာက မထောက်ခံဘူး။"
+                % (len(desc["types"]), s["types_min"], s["types_max"]))), unsafe_allow_html=True)
+        _et_table(st, [L("Type", "အမျိုးအစား"), L("Rests on", "မူတည်တဲ့အဆင့်"), L("Quotes", "Quote"), L("Pieces", "အပိုင်း"),
+                       L("Groups", "အဖွဲ့"), L("People (sure)", "လူ (သေချာ)"), L("Defining codes", "သတ်မှတ် code")],
+                  [[_esc(names[t["id"]]) + ("" if t["name"] else " <i>(%s)</i>" % _esc(L("working label", "ယာယီအမည်"))),
+                    _esc(t["base"]["level_text"]), '<td class="n">%d</td>' % t["base"]["n_quotes"], '<td class="n">%d</td>' % t["base"]["n_pieces"],
+                    _esc(", ".join(t["base"]["groups"])), '<td class="n">%d</td>' % t["base"]["n_people_sure"],
+                    _esc("; ".join("%s (%d)" % (et_short(d["name"]), d["n"]) for d in t["defining"]) or "—")] for t in desc["types"]],
+                  ["23%", "14%", "9%", "8%", "10%", "8%", "28%"])
+
+    # --- one block per type ---
+    for t in desc["types"]:
+        st.markdown('<div class="rfp-et-card"><b>%s</b> — %s<small>%s</small></div>' % (
+            _esc(t["id"]), _esc(names[t["id"]]),
+            _esc(L("Base: %d coded quote(s) · %d piece(s) · group(s) %s · %d person(s) sure · rests on %s"
+                   % (t["base"]["n_quotes"], t["base"]["n_pieces"], ", ".join(t["base"]["groups"]) or "—", t["base"]["n_people_sure"], t["base"]["level_text"]),
+                   "အခြေခံ: code တပ် quote %d ခု · အပိုင်း %d ခု · အဖွဲ့ %s · လူသေချာ %d ယောက် · မူတည်တဲ့အဆင့် %s"
+                   % (t["base"]["n_quotes"], t["base"]["n_pieces"], ", ".join(t["base"]["groups"]) or "—", t["base"]["n_people_sure"], t["base"]["level_text"])))),
+            unsafe_allow_html=True)
+        c1, c2 = st.columns([1, 2])
+        c1.text_input(L("Name — yours to give", "နာမည် — ကိုယ်တိုင်တပ်ရန်"), value=t["name"], placeholder=t["suggested_name"],
+                      key="%s_name_%s_%d" % (key, t["id"], nonce),
+                      help=L("Left empty, the working label built from the defining codes is used and marked as suggested.",
+                             "အလွတ်ထားရင် သတ်မှတ် code တွေကနေ ဆောက်ထားတဲ့ ယာယီအမည်ကို သုံးပြီး 'suggested' လို့ မှတ်မယ်။"))
+        c2.text_area(L("Definition — in your words", "အဓိပ္ပာယ် — ကိုယ့်စကားနဲ့"), value=t["definition"], placeholder=t["suggested_definition"],
+                     height=80, key="%s_definition_%s_%d" % (key, t["id"], nonce))
+        _et_table(st, [L("Defining code", "သတ်မှတ် code"), L("Quotes", "Quote"), L("Share here", "ဒီမှာ ရာခိုင်နှုန်း"),
+                       L("Other types", "တခြားအမျိုးအစား"), L("+ / −", "+ / −")],
+                  [[_esc(L(d["name"], d["name_mm"] or d["name"])) + " <small>(%s)</small>" % _esc(d["code"]), '<td class="n">%d</td>' % d["n"],
+                    '<td class="n">%.0f%%</td>' % (100 * d["share"]), '<td class="n">%.0f%%</td>' % (100 * d["share_rest"]),
+                    '<td class="n">%s</td>' % (("+%d / −%d" % (d["pos"], d["neg"])) if (d["pos"] or d["neg"]) else "—")] for d in t["defining"]]
+                  or [[_esc(L("No code stands out for this type.", "ဒီအမျိုးအစားအတွက် ထင်ရှားတဲ့ code မရှိဘူး။")), "", "", "", ""]],
+                  ["52%", "10%", "13%", "13%", "12%"])
+        with st.expander(L("Profiles in this type (%d) and example quotes (%d)" % (len(t["units"]), len(t["examples"])),
+                           "ဒီအမျိုးအစားထဲက profile (%d) နဲ့ နမူနာ quote (%d)" % (len(t["units"]), len(t["examples"]))), expanded=False):
+            _et_table(st, [L("Profile", "Profile"), L("Level", "အဆင့်"), L("Quotes", "Quote"), L("Folded in", "ပေါင်းထည့်ထားတာ")],
+                      [[_esc(et_unit_label(u)), _esc(_et_level_word(u["level"], L)), '<td class="n">%d</td>' % u["n_quotes"],
+                        _esc(", ".join(x for x in (
+                            (L("%d thin person profile(s)" % u["folded_people"], "quote နည်းတဲ့ လူ profile %d ခု" % u["folded_people"]) if u["folded_people"] else ""),
+                            (L("%d thin department profile(s)" % u["folded_departments"], "quote နည်းတဲ့ ဌာန profile %d ခု" % u["folded_departments"]) if u["folded_departments"] else "")) if x) or "—")]
+                       for u in t["units"]], ["50%", "16%", "10%", "24%"])
+            _et_table(st, [L("Quote id", "Quote id"), L("Piece · time · speaker label", "အပိုင်း · အချိန် · speaker အမှတ်"), L("Codes", "Code"), L("Quote", "Quote")],
+                      [[_esc(e["id"]), _esc(" · ".join(x for x in (e["chunk_file"], e["timestamp"], e["speaker"]) if x)),
+                        _esc(", ".join(e["codes"])), '<td class="q">“%s”%s</td>' % (_esc(_clip(e["quote"], 260)),
+                                                                                  ("<br><small>%s</small>" % _esc(_clip(e["finding"], 200))) if e["finding"] else "")]
+                       for e in t["examples"]] or [[_esc(L("No quote with a time found.", "အချိန်ပါတဲ့ quote မတွေ့ဘူး။")), "", "", ""]],
+                      ["12%", "26%", "16%", "46%"])
+        others = [x for x in desc["types"] if x["id"] != t["id"]]
+        a1, a2, a3 = st.columns([2, 1, 1])
+        dst = a1.selectbox(L("Merge this type into", "ဒီအမျိုးအစားကို ပေါင်းထည့်မယ့်နေရာ"), [""] + [x["id"] for x in others],
+                           format_func=lambda i: ("—" if not i else "%s — %s" % (i, names[i])), key="%s_dst_%s_%d" % (key, t["id"], nonce))
+        if a2.button(L("Merge", "ပေါင်း"), key="%s_merge_%s_%d" % (key, t["id"], nonce), disabled=not dst):
+            work["plan"] = et_merge(plan, t["id"], dst)
+            work["dirty"], work["nonce"] = True, nonce + 1
+            st.rerun()
+        if a3.button(L("Drop — not enough evidence", "ဖယ် — သက်သေ မလုံလောက်"), key="%s_drop_%s_%d" % (key, t["id"], nonce)):
+            work["plan"] = et_drop(plan, t["id"])
+            work["dirty"], work["nonce"] = True, nonce + 1
+            st.rerun()
+
+    # --- not enough evidence ---
+    st.markdown('<div class="rfp-et-card"><b>%s</b><small>%s</small></div>' % (
+        _esc(L("Not enough evidence — %d profile(s), %d quote(s)" % (len(desc["nee"]), desc["n_nee"]),
+               "သက်သေ မလုံလောက် — profile %d ခု၊ quote %d ခု" % (len(desc["nee"]), desc["n_nee"]))),
+        _esc(L("These are not forced into a type. They stay out of every type count.",
+               "ဒါတွေကို အမျိုးအစားထဲ အတင်းမထည့်ဘူး။ အမျိုးအစားအရေအတွက် ဘယ်ခုထဲမှ မပါဘူး။"))), unsafe_allow_html=True)
+    if desc["nee"]:
+        _et_table(st, [L("Profile", "Profile"), L("Level", "အဆင့်"), L("Quotes", "Quote"), L("Why", "ဘာကြောင့်")],
+                  [[_esc(et_unit_label(units[x["id"]])), _esc(_et_level_word(x["level"], L)), '<td class="n">%d</td>' % x["n_quotes"], _esc(x["reason"])]
+                   for x in desc["nee"]], ["46%", "14%", "10%", "30%"])
+
+    # --- save ---
+    b1, b2 = st.columns([1, 1])
+    if b1.button(L("Save employee types", "ဝန်ထမ်းအမျိုးအစားများ သိမ်းမယ်"), type="primary", key="%s_save_%d" % (key, nonce),
+                 disabled=damaged or not desc["types"]):
+        data = et_file(plan, desc, s, work["fp"], left, len(quotes or []), prev=saved, now=store.now())
+        write_json(store, PERSONAS_FILE, data)
+        ss.pop(key + "_work", None)
+        ss[key + "_flash"] = ("s", L("Saved — %d employee type(s), revision %d (notes/%s)." % (len(data["types"]), data["revision"], PERSONAS_FILE),
+                                     "သိမ်းပြီးပြီ — ဝန်ထမ်းအမျိုးအစား %d ခု၊ revision %d (notes/%s)။" % (len(data["types"]), data["revision"], PERSONAS_FILE)))
+        st.rerun()
+    if b2.button(L("Discard my unsaved changes", "မသိမ်းရသေးတဲ့ ပြင်ဆင်ချက်တွေ ပယ်မယ်"), key="%s_discard_%d" % (key, nonce), disabled=not work["dirty"]):
+        ss.pop(key + "_work", None)
+        st.rerun()
+    st.markdown('<div class="rfp-note">%s</div>' % _esc(L(
+        "Saving writes only notes/%s (names, definitions, profiles, base, defining codes, example quote ids, method and date). Quotes, transcripts and the speaker mapping are not changed."
+        % PERSONAS_FILE,
+        "သိမ်းရင် notes/%s တစ်ခုတည်းကိုပဲ ရေးတယ် (နာမည်၊ အဓိပ္ပာယ်၊ profile၊ အခြေခံ၊ သတ်မှတ် code၊ နမူနာ quote id၊ နည်းလမ်းနဲ့ ရက်စွဲ)။ Quote၊ transcript နဲ့ speaker တွဲချက် မပြောင်းဘူး။"
+        % PERSONAS_FILE)), unsafe_allow_html=True)
+    return {"desc": desc, "plan": plan, "settings": s, "origin": work["origin"], "dirty": work["dirty"]}

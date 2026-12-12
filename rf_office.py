@@ -2447,6 +2447,32 @@ def _pv_table(head, body_rows, cls="") -> None:
                 + "</tr></thead><tbody>" + "".join(body_rows) + "</tbody></table></div>", unsafe_allow_html=True)
 
 
+def _employee_types_section(frame, rows, codebook, L) -> bool:
+    """office41. Draw rf_persona.render_employee_types() on the Personas sheet, using the calling module's
+    own helpers for the project's notes store (app.py is not changed). If the helpers are not there the
+    section is left out and the sheet shows what it showed before. Streamlit's own rerun/stop signals pass through."""
+    try:
+        g = frame.f_globals or {}
+        rfp_mod, store_fn = g.get("rfp") or sys.modules.get("rf_persona"), g.get("_rfp_store")
+        if rfp_mod is None or not callable(store_fn) or not hasattr(rfp_mod, "render_employee_types"):
+            return False
+        pieces_fn = g.get("_rfp_pieces")
+        pieces = pieces_fn() if callable(pieces_fn) else None
+        store = store_fn()
+    except Exception:
+        return False
+    try:
+        rfp_mod.render_employee_types(store, L, rows, codebook, pieces=pieces)
+        st.markdown("---")
+        return True
+    except Exception as e:
+        if type(e).__name__ in ("RerunException", "StopException") or "streamlit" in (type(e).__module__ or ""):
+            raise
+        st.warning(L("The employee-types section could not be shown (%s). Nothing was changed; the counts below still work." % type(e).__name__,
+                     "ဝန်ထမ်းအမျိုးအစား အပိုင်းကို မပြနိုင်ဘူး (%s)။ ဘာမှ မပြောင်းထားဘူး; အောက်က အရေအတွက်တွေ ဆက်သုံးလို့ရတယ်။" % type(e).__name__))
+        return False
+
+
 def render_persona_view(rows, codebook, L=L, key: str = "rfo_pv", corrupt: bool = False,
                         codebook_corrupt: bool = False, quotes_tab: str | None = None) -> dict:
     """The "Personas" sheet of 3.3 Coding. READ-ONLY: draws counts and the
@@ -2455,7 +2481,10 @@ def render_persona_view(rows, codebook, L=L, key: str = "rfo_pv", corrupt: bool 
     rows / codebook: see persona_counts(). corrupt: the saved coding file
     exists but could not be read. Returns the persona_counts() result."""
     quotes_tab = quotes_tab or L("Quotes", "Quote များ")
-    st.subheader(L("Personas — what the coded quotes say, by group", "Persona များ — code တပ်ပြီး quote တွေက အုပ်စုအလိုက် ဘာပြောလဲ"))
+    # office41: employee types worked out from the findings come first (rf_persona.py); the read-only counts stay below.
+    if not corrupt:
+        _employee_types_section(sys._getframe(1), rows, codebook, L)
+    st.subheader(L("Counts behind the types — what the coded quotes say, by group", "အမျိုးအစားတွေနောက်က အရေအတွက် — code တပ်ပြီး quote တွေက အုပ်စုအလိုက် ဘာပြောလဲ"))
     st.caption(L("Read-only. Built only from the saved coded quotes (notes/coded_quotes.json) and this project's codebook. "
                  "Counted in the app, not by AI. Nothing is saved or changed here.",
                  "ကြည့်ရန်သာ။ သိမ်းပြီးသား code တပ် quote တွေ (notes/coded_quotes.json) နဲ့ ဒီ project ရဲ့ codebook ကနေပဲ တည်ဆောက်ထားတယ်။ "
@@ -4510,6 +4539,53 @@ _WRAP_ROW_H2 = 76         # same three-line rows
 _WRAP_TEXT_COLS = ("Quote", "quote")
 
 
+_WRAP_QUOTE_CHARS = 150   # office41: about five lines of the Quote column in a 96px row; longer text was cut through its last line
+_MARKS41 = re.compile("[\u102b-\u103e\u1056-\u1059\u105e-\u1060\u1062-\u1064\u1067-\u106d\u1071-\u1074\u1082-\u108d\u108f\u109a-\u109d\u200b-\u200d]")
+
+
+def clip_text(text, n: int = _WRAP_QUOTE_CHARS) -> str:
+    """Pure. The start of a text with ' …' when something was left out. Cut at a space when one is near the
+    end; never between a Myanmar letter and its attached signs (that draws a broken glyph)."""
+    t = " ".join(str(text or "").split())
+    if len(t) <= n:
+        return t
+    cut = n
+    while cut > 0 and (_MARKS41.match(t[cut]) or t[cut - 1] == "\u1039"):
+        cut -= 1
+    sp = t.rfind(" ", 0, cut)
+    if sp >= n * 0.7:
+        cut = sp
+    return t[:cut or n].rstrip() + " …"
+
+
+def clip_quote_column(df, n: int = _WRAP_QUOTE_CHARS):
+    """Pure. A copy of df whose quote column holds only the start of each quote; df itself is not changed.
+    Returns df itself when there is no quote column or nothing is long enough to cut."""
+    col = next((c for c in _WRAP_TEXT_COLS if c in getattr(df, "columns", [])), None)
+    if col is None:
+        return df
+    new = [clip_text(v, n) if isinstance(v, str) and len(v) > n else v for v in df[col]]
+    if all(a is b for a, b in zip(new, df[col])):
+        return df
+    out = df.copy()
+    out[col] = new
+    return out
+
+
+def unclip_quote_column(edited, original):
+    """Pure. Put the full quote text of `original` back into the edited frame (same rows, same order).
+    Anything unexpected -> the edited frame as it is."""
+    try:
+        col = next((c for c in _WRAP_TEXT_COLS if c in original.columns), None)
+        if col is None or col not in edited.columns or len(edited) != len(original):
+            return edited
+        out = edited.copy()
+        out[col] = list(original[col])
+        return out
+    except Exception:  # noqa: BLE001
+        return edited
+
+
 def wrap_grid_height(n_rows: int, row_h: int = _WRAP_ROW_H, cap: int = 640) -> int:
     """Height of a grid whose rows are row_h high: header + rows + 3px, never above cap. Pure."""
     return int(min(cap, 38 + row_h * max(1, int(n_rows)) + 3))
@@ -4545,16 +4621,23 @@ def _data_editor31(data=None, *args, **kwargs):
     if kwargs.get("key") not in _WRAP_GRID_KEYS + _WRAP_ROWS_ONLY_KEYS:
         return orig(data, *args, **kwargs)
     extra = dict(kwargs)
+    shown = data
+    is_quotes = kwargs.get("key") in _WRAP_GRID_KEYS
     try:
         n = len(data) if data is not None else 0
-        extra.setdefault("row_height", _WRAP_ROW_H if kwargs.get("key") in _WRAP_GRID_KEYS else _WRAP_ROW_H2)
+        extra.setdefault("row_height", _WRAP_ROW_H if is_quotes else _WRAP_ROW_H2)
         extra["height"] = wrap_grid_height(n, extra["row_height"])
+        if is_quotes:       # office41: the cell shows the START of the quote, cut to what the row holds (full text: the list below)
+            shown = clip_quote_column(data)
     except Exception:  # noqa: BLE001
-        extra = dict(kwargs)
+        extra, shown = dict(kwargs), data
     try:
-        out = orig(data, *args, **extra)
+        out = orig(shown, *args, **extra)
     except TypeError:       # an older Streamlit without row_height: draw the grid exactly as the caller asked
         out = orig(data, *args, **kwargs)
+        shown = data
+    if shown is not data:   # the caller gets the full quote text back, exactly as it passed it in
+        out = unclip_quote_column(out, data)
     try:
         rows = full_quote_rows(data) if kwargs.get("key") in _WRAP_GRID_KEYS else []
         if rows:
@@ -4794,8 +4877,10 @@ def full_quote_rows(df) -> list:  # noqa: F811 — office36: plus the finding (W
         for i, (_ix, r) in enumerate(df.iterrows(), 1):
             q = r.get(col)
             if isinstance(q, str) and q.strip():
+                codes = [str(r.get(c)).strip() for c in ("Code 1", "Code 2", "Code 3")   # office41: code names in full (a grid cell cuts them)
+                         if isinstance(r.get(c), str) and str(r.get(c)).strip()]
                 out.append((i, q.strip(), str(r.get("Speaker", "") or ""), str(r.get("Transcript", "") or ""),
-                            str(r.get("Finding", "") or "")))
+                            str(r.get("Finding", "") or ""), codes))
     except Exception:  # noqa: BLE001 — the list is a reading aid only
         return []
     return out
@@ -4803,12 +4888,16 @@ def full_quote_rows(df) -> list:  # noqa: F811 — office36: plus the finding (W
 
 def _full_quotes_html(rows) -> str:  # noqa: F811 — office36 (W3)
     has_f = any(len(r) > 4 and r[4] for r in rows)
-    body = "".join('<tr><td class="rfo-q31-n">%d</td><td class="rfo-q31-q">%s</td><td class="short">%s</td><td class="file">%s</td>%s</tr>'
-                   % (r[0], _esc(r[1]), _esc(r[2]), _wbr36(r[3]), ('<td class="fnd">%s</td>' % _esc(r[4])) if has_f else "")
+    has_c = any(len(r) > 5 and r[5] for r in rows)    # office41: the codes of each quote, names in full
+    body = "".join('<tr><td class="rfo-q31-n">%d</td><td class="rfo-q31-q">%s</td><td class="short">%s</td>%s<td class="file">%s</td>%s</tr>'
+                   % (r[0], _esc(r[1]), _esc(r[2]),
+                      ('<td class="fnd">%s</td>' % "<br>".join(_esc(c) for c in (r[5] if len(r) > 5 else []))) if has_c else "",
+                      _wbr36(r[3]), ('<td class="fnd">%s</td>' % _esc(r[4])) if has_f else "")
                    for r in rows)
     return ('<div class="rfo-grid-wrap rfo-q31 rfo-fit36"><table class="rf-table"><thead><tr><th class="short">#</th><th>%s</th>'
-            '<th class="short">%s</th><th>%s</th>%s</tr></thead><tbody>%s</tbody></table></div>'
+            '<th class="short">%s</th>%s<th>%s</th>%s</tr></thead><tbody>%s</tbody></table></div>'
             % (_esc(L("Quote (full text)", "Quote (စာအပြည့်အစုံ)")), _esc(L("Speaker", "Speaker")),
+               ("<th>%s</th>" % _esc(L("Codes (in full)", "Code များ (အပြည့်)"))) if has_c else "",
                _esc(L("Transcript", "Transcript")), ("<th>%s</th>" % _esc(L("Finding", "တွေ့ရှိချက်"))) if has_f else "", body))
 
 
