@@ -2614,6 +2614,27 @@ def et_file(plan, desc, settings, fingerprint, left_out, n_coded, prev=None, now
             "types": types, "not_enough_evidence": desc["nee"], "history": hist[-ET_HISTORY_MAX:]}
 
 
+def et_check_line(desc, rows, settings):
+    """office52 (SM.Consultant). One line that lets a reader check the overview by eye: the type
+    sizes in the order shown, plus the 'not enough evidence' quotes, must add up
+    to the quotes used. key = first 8 hex of sha256 over the sorted quote ids and
+    the settings used — the same data and settings always give the same key; a
+    different quote set or setting gives another. Pure: reads and writes nothing.
+    Returns {sizes, nee, total, sum, ok, key, text}."""
+    desc = desc if isinstance(desc, dict) else {}
+    sizes = [int(((t.get("base") or {}).get("n_quotes")) or 0) for t in (desc.get("types") or [])]
+    nee, total = int(desc.get("n_nee") or 0), int(desc.get("n_used") or 0)
+    ids = sorted(_txt(q.get("id")) for q in (rows or []))
+    blob = json.dumps({"ids": ids, "settings": settings if isinstance(settings, dict) else {}},
+                      ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    key = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:8]
+    added = sum(sizes) + nee
+    text = "Check: %s = %d \u00b7 key %s" % (
+        " + ".join(["%d" % n for n in sizes] + ["%d (not enough evidence)" % nee]), total, key)
+    return {"sizes": sizes, "nee": nee, "total": total, "sum": added, "ok": added == total and len(ids) == total,
+            "key": key, "text": text}
+
+
 def employee_types(store, quotes, codebook=None, pieces=None, turns_of=None, settings=None):
     """One call for other parts (report builder, tests): the saved types laid over
     today's data when a file is saved, else a fresh proposal. Read-only.
@@ -2815,6 +2836,14 @@ def render_employee_types(store, L, quotes, codebook=None, pieces=None, read_pie
                       _esc(L("%d profile(s)" % len(desc["nee"]), "profile %d ခု" % len(desc["nee"]))), '<td class="n">%d</td>' % desc["n_nee"],
                       '<td class="n">—</td>', "—", '<td class="n">—</td>', _esc(L("see the rule below the types", "အမျိုးအစားတွေအောက်က စည်းမျဉ်းကို ကြည့်ပါ"))]],
                   ["23%", "14%", "9%", "8%", "10%", "8%", "28%"])
+    # office52 (SM.Consultant): check line — sizes as shown + not enough evidence = quotes used, with a key for this data + settings
+    chk = et_check_line(desc, rows, s)
+    st.markdown('<div class="%s" style="font-variant-numeric:tabular-nums">%s</div>' % (
+        "rfp-note" if chk["ok"] else "rfp-warn",
+        _esc(chk["text"] + ("" if chk["ok"] else " \u2014 " + L(
+            "the parts add up to %d over %d quote row(s): do not use these numbers, tell the developer" % (chk["sum"], len(rows)),
+            "\u1021\u1005\u102d\u1010\u103a\u1021\u1015\u102d\u102f\u1004\u103a\u1038\u1010\u103d\u1031 \u1015\u1031\u102b\u1004\u103a\u1038\u101c\u1012\u103a %d (quote row %d) \u2014 \u1012\u102e\u1002\u100f\u1014\u103a\u1038\u1010\u103d\u1031 \u1019\u101e\u102f\u1036\u1038\u1015\u102b\u1014\u1032\u1037" % (chk["sum"], len(rows))))),
+    ), unsafe_allow_html=True)
 
     # --- one block per type ---
     for t in desc["types"]:
