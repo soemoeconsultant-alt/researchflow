@@ -1207,46 +1207,103 @@ def clear_applied_template(step_state, kind, force=False):
 # Import streamlit lazily so the module (and its tests) work without it.
 # ---------------------------------------------------------------------------
 
-def render_templates_page(st, project_config=None):
-    """Render the Templates page.
+# office51: template preview grid — see the shape before choosing.
+# Cards are structure-only mini previews (section titles as bars);
+# no sample findings, numbers or client wording are invented.
+_KIND_ACCENT = {
+    "report": "#14532d", "proposal": "#7c5c00", "guide": "#1e4d6b",
+    "screener": "#5b3a6e", "survey": "#5b3a6e", "analysis": "#14532d",
+    "recruitment": "#7c3f21", "codebook": "#374151",
+}
 
-    Shows templates grouped by kind; selecting one shows its section
-    structure; "Use this starter" stores the choice in
-    ``st.session_state["template_chosen"]`` and returns
-    ``(template_id, sections)``. The caller then applies it with
-    ``apply_template(template_id, step_state)`` and saves the returned
-    dict — this module never writes files or calls AI. Returns
-    (None, None) until a template is chosen.
+def preview_card_html(tpl, selected=False):
+    """One 16:9 mini-preview card (pure HTML string, testable)."""
+    import html as _html
+    esc = lambda v: _html.escape(str(v or ""))
+    accent = _KIND_ACCENT.get(tpl.get("kind"), "#14532d")
+    secs = tpl.get("sections") or []
+    bars = "".join(
+        '<div style="display:flex;align-items:center;gap:6px;margin:3px 0">'
+        '<span style="width:14px;height:14px;border-radius:50%%;background:%s;'
+        'color:#fff;font-size:9px;line-height:14px;text-align:center;flex:none">%d</span>'
+        '<span style="font-size:11px;color:#1f2937;white-space:nowrap;overflow:hidden;'
+        'text-overflow:ellipsis">%s</span></div>' % (accent, i, esc(sec.get("title")))
+        for i, sec in enumerate(secs[:5], 1))
+    more = ('<div style="font-size:10px;color:#6b7280;margin-top:2px">+ %d more sections</div>'
+            % (len(secs) - 5)) if len(secs) > 5 else ""
+    ring = "outline:3px solid #c9a227;" if selected else "outline:1px solid #d1d5db;"
+    return (
+        '<div style="%sborder-radius:10px;overflow:hidden;background:#fff;margin-bottom:6px">'
+        '<div style="background:%s;color:#fff;padding:8px 10px">'
+        '<div style="font-size:10px;letter-spacing:.08em;text-transform:uppercase;opacity:.85">%s · %d sections</div>'
+        '<div style="font-size:14px;font-weight:700;line-height:1.25">%s</div></div>'
+        '<div style="padding:8px 10px;min-height:112px">%s%s</div></div>'
+        % (ring, accent, esc(KINDS.get(tpl.get("kind"), tpl.get("kind"))),
+           len(secs), esc(tpl.get("name")), bars, more))
+
+def filter_templates(items, query=""):
+    """Search name / Burmese name / kind / section titles (pure)."""
+    q = str(query or "").strip().lower()
+    if not q:
+        return list(items)
+    out = []
+    for t in items:
+        hay = " ".join([t.get("name", ""), t.get("name_my", ""), t.get("kind", "")]
+                       + [s.get("title", "") for s in t.get("sections") or []]).lower()
+        if q in hay:
+            out.append(t)
+    return out
+
+def render_templates_page(st, project_config=None):
+    """Templates page with preview grid (office51).
+
+    Kind filter + search, 3-column card grid; Preview opens the full
+    section structure below; "Use this starter" keeps the old contract:
+    stores st.session_state["template_chosen"] and returns
+    (template_id, sections). Never writes files or calls AI.
     """
     st.subheader("Templates")
-    st.caption("Starters — structure only. Fill with your own project data.")
-    kind = st.selectbox(
-        "Kind",
-        ["all"] + sorted(KINDS),
+    st.caption("Preview the shape first — structure only. Fill with your own project data.")
+    c1, c2 = st.columns([1, 2])
+    kind = c1.selectbox(
+        "Kind", ["all"] + sorted(KINDS),
         format_func=lambda k: "All kinds" if k == "all" else KINDS.get(k, k),
-        key="templates_kind",
-    )
-    items = list_templates(None if kind == "all" else kind)
-    labels = ["%s — %s" % (t["name"], t["name_my"]) for t in items]
-    choice = st.selectbox("Template", labels, key="templates_pick")
-    tpl = items[labels.index(choice)] if labels else None
-    if tpl is None:
+        key="templates_kind")
+    query = c2.text_input("Search templates", key="templates_search",
+                          placeholder="e.g. persona, screener, quant…")
+    items = filter_templates(list_templates(None if kind == "all" else kind), query)
+    st.caption("%d template(s)" % len(items))
+    if not items:
+        st.info("No template matches — clear the search or pick another kind.")
         return None, None
-    st.markdown("**%s**" % tpl["name"])
+    selected_id = st.session_state.get("templates_preview_id")
+    if selected_id not in [t["id"] for t in items]:
+        selected_id = items[0]["id"]
+    for row_start in range(0, len(items), 3):
+        cols = st.columns(3)
+        for col, tpl in zip(cols, items[row_start:row_start + 3]):
+            with col:
+                st.markdown(preview_card_html(tpl, tpl["id"] == selected_id),
+                            unsafe_allow_html=True)
+                if st.button("Preview", key="tpl_preview_" + tpl["id"],
+                             use_container_width=True):
+                    st.session_state["templates_preview_id"] = tpl["id"]
+                    selected_id = tpl["id"]
+    tpl = get_template(selected_id) or items[0]
+    st.divider()
+    st.markdown("**%s** — %s" % (tpl["name"], tpl.get("name_my", "")))
     st.write(tpl["description"])
     resolved = resolve_template(tpl["id"], project_config)
     for i, sec in enumerate(resolved["sections"], 1):
         mins = sec.get("minutes")
-        head = "%d. %s" % (i, sec["title"])
-        if mins:
-            head += " (%d min)" % mins
+        head = "%d. %s" % (i, sec["title"]) + ((" (%d min)" % mins) if mins else "")
         st.markdown("**%s**" % head)
         st.write(sec["guidance"])
-    if st.button("Use this starter", key="templates_use"):
+    if st.button("Use this starter", key="templates_use", type="primary"):
         st.session_state["template_chosen"] = tpl["id"]
         return tpl["id"], resolved["sections"]
     chosen = st.session_state.get("template_chosen")
-    if chosen:
+    if chosen and get_template(chosen):
         chosen_tpl = resolve_template(chosen, project_config)
         return chosen, chosen_tpl["sections"]
     return None, None
