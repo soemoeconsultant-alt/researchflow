@@ -549,7 +549,7 @@ def validate_report_content(data):
         item = {k: _rc_str(sl.get(k)) for k in
                 ("section", "objective", "title", "headline", "finding",
                  "interpretation", "implication", "recommendation",
-                 "strength", "evidence", "notes")}
+                 "strength", "evidence", "notes", "icon")}
         item["quote"] = {"id": _rc_str(q.get("id")),
                          "text": _rc_str(q.get("text")),
                          "tag": _rc_str(q.get("tag"))}
@@ -752,7 +752,7 @@ def build_report_content_deck(content, theme=None, output_path=None,
         if content.get(block) or (block == "personas"
                                   and personas_fallback):
             sections.append(label)
-    for _chunk in _chunks(sections, 12):
+    for _chunk in _chunks(sections, 10):  # agenda slide max 10
         emit("Agenda", add_agenda_slide, section="Agenda",
              headline="Contents", items=_chunk,
              project=deck_project, date=date)
@@ -784,6 +784,13 @@ def build_report_content_deck(content, theme=None, output_path=None,
                  recommendation=part["recommendation"],
                  quote=q["text"], source=source,
                  project=deck_project, date=date)
+            if part.get("icon"):
+                try:
+                    from rf_icons import add_icon_chip
+                    add_icon_chip(prs.slides[-1], th, part["icon"],
+                                  12.35, 0.32, 0.55)
+                except Exception:
+                    pass  # unknown icon never breaks the deck
             if part["notes"]:
                 try:
                     tf = prs.slides[-1].notes_slide.notes_text_frame
