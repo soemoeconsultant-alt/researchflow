@@ -522,6 +522,9 @@ def validate_report_content(data):
     """(normalized, errors, warnings). Errors block the build;
     warnings (incl. overflow) are reported, never silently fixed by
     truncating evidence/quote text."""
+    if isinstance(data, dict) and data.get("contract") == \
+            REPORT_CONTENT_V2_CONTRACT:
+        return validate_report_content_v2(data)
     errors, warnings = [], []
     if not isinstance(data, dict):
         return None, ["report_content must be a JSON object"], warnings
@@ -706,6 +709,10 @@ def build_report_content_deck(content, theme=None, output_path=None,
                               project=""):
     """report_content/1 -> PPTX. Findings-first, uncapped, no AI.
     Returns {slides, built, warnings, output}."""
+    if (content or {}).get("contract") == REPORT_CONTENT_V2_CONTRACT:
+        return build_report_content_v2_deck(
+            content, theme=theme, output_path=output_path,
+            title=title, project=project)
     from rf_report_design import (DEFAULT_THEME, create_presentation,
                                   save_report, add_cover_slide,
                                   add_section_divider,
@@ -913,6 +920,320 @@ def build_report_content_deck(content, theme=None, output_path=None,
     return result
 
 
+# ------------------------------------------------ report_content/2 route (R0, office53)
+# Helper spec 2026-12-22 (Issue #1 7945067202 + private handover):
+# ordered slides[] file order, white frame, theme overrides,
+# evidence {people,groups,times} -> pills (issue) / footer line,
+# cover prints meta.client_name. Layout bodies R1+; R0 renders frame
+# + generic body text so no content is dropped. /1 unchanged.
+REPORT_CONTENT_V2_CONTRACT = "report_content/2"
+V2_LAYOUTS = ("cover","contents_cards","study_method","statement_quote",
+ "objectives_answered","topic_overview","two_sides","strengths_glance",
+ "issues_glance","section_divider","types_overview","persona_profile",
+ "persona_insight","issue_detail","evp_status_cards","evp_score_scale",
+ "evp_where_felt","needs_pyramid","steps_staircase",
+ "priority_considerations","further_considerations",
+ "recruitment_messages","evidence_table","closing_photo")
+_V2_THEME_DEFAULTS = {"primary":"06562C","primary_mid":"277E3E",
+ "accent":"FFCB4A","accent_tint":"FFF4D6","strength":"06562C",
+ "strength_tint":"EEF5F0","problem":"C0392B","problem_tint":"FBEDEB",
+ "ink":"1F1F1F","muted":"6B7280","white":"FFFFFF",
+ "scale":["06562C","5FA463","FFCB4A","E8894A","C0392B"],
+ "heading_font":"Arial","body_font":"Arial","margin_in":0.45}
+
+def resolve_v2_theme(content, theme=None):
+    th = dict(_V2_THEME_DEFAULTS)
+    over = (content or {}).get("theme") or {}
+    if isinstance(over, dict):
+        for k, v in over.items():
+            if k in th and v not in (None, ""):
+                th[k] = v
+    if isinstance(theme, dict):  # explicit caller overrides win
+        th.update({k: v for k, v in theme.items() if k in th})
+    return th
+
+def _v2_refs(obj):
+    out = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k == "ref" and isinstance(v, str): out.append(v)
+            elif k == "refs" and isinstance(v, list):
+                out += [x for x in v if isinstance(x, str)]
+            else: out += _v2_refs(v)
+    elif isinstance(obj, list):
+        for v in obj: out += _v2_refs(v)
+    return out
+
+def validate_report_content_v2(data):
+    errors, warnings = [], []
+    if not isinstance(data, dict):
+        return None, ["report_content must be a JSON object"], warnings
+    if data.get("contract") != REPORT_CONTENT_V2_CONTRACT:
+        errors.append(f"contract must be {REPORT_CONTENT_V2_CONTRACT!r}")
+    meta = data.get("meta") or {}
+    if not isinstance(meta, dict):
+        errors.append("meta must be an object"); meta = {}
+    for f in ("title", "client_name"):
+        if not _rc_str(meta.get(f)):
+            errors.append(f"meta.{f} is required")
+    base = data.get("evidence_base") or {}
+    if not isinstance(base, dict):
+        errors.append("evidence_base must be an object"); base = {}
+    for f in ("people_total", "groups_total"):
+        if not isinstance(base.get(f), int) or base.get(f, 0) < 1:
+            errors.append(f"evidence_base.{f} must be an integer >= 1")
+    theme = data.get("theme") or {}
+    if not isinstance(theme, dict):
+        errors.append("theme must be an object"); theme = {}
+    for k, v in theme.items():
+        if k in _V2_THEME_DEFAULTS and k not in ("scale","heading_font",
+                "body_font","margin_in") and not re.fullmatch(
+                r"[0-9A-Fa-f]{6}", str(v)):
+            errors.append(f"theme.{k} must be 6-digit hex")
+    if "scale" in theme and not (isinstance(theme["scale"], list)
+            and len(theme["scale"]) == 5 and all(re.fullmatch(
+            r"[0-9A-Fa-f]{6}", str(x)) for x in theme["scale"])):
+        errors.append("theme.scale must be 5 hex colours")
+    if "margin_in" in theme and not (isinstance(theme["margin_in"],
+            (int, float)) and 0.3 <= theme["margin_in"] <= 1.0):
+        errors.append("theme.margin_in must be 0.3-1.0")
+    slides = data.get("slides")
+    if not isinstance(slides, list) or not slides:
+        errors.append("slides[] must be a non-empty list"); slides = []
+    ids = []
+    for i, sl in enumerate(slides, 1):
+        if not isinstance(sl, dict):
+            errors.append(f"slides[{i}] must be an object"); continue
+        sid, layout = _rc_str(sl.get("id")), _rc_str(sl.get("layout"))
+        if not sid: errors.append(f"slides[{i}].id is required")
+        elif sid in ids: errors.append(f"duplicate slide id {sid!r}")
+        ids.append(sid)
+        if layout not in V2_LAYOUTS:
+            errors.append(f"slides[{i}] unknown layout {layout!r}")
+        if len(_rc_str(sl.get("kicker"))) > 46:
+            errors.append(f"slides[{i}] kicker > 46 chars")
+        hmax = 68 if layout == "issue_detail" else 86
+        if len(_rc_str(sl.get("headline"))) > hmax:
+            errors.append(f"slides[{i}] headline > {hmax} chars")
+        if len(_rc_str(sl.get("consider"))) > 162:
+            errors.append(f"slides[{i}] consider > 162 chars")
+        ev = sl.get("evidence")
+        if ev is not None:
+            if not isinstance(ev, dict):
+                errors.append(f"slides[{i}].evidence must be an object")
+            else:
+                for f, tot in (("people","people_total"),
+                               ("groups","groups_total")):
+                    if f in ev and (not isinstance(ev[f], int)
+                            or ev[f] < 0 or (isinstance(base.get(tot), int)
+                            and ev[f] > base[tot])):
+                        errors.append(f"slides[{i}].evidence.{f} "
+                                      f"out of range")
+                if "times" in ev and (not isinstance(ev["times"], int)
+                        or ev["times"] < 0):
+                    errors.append(f"slides[{i}].evidence.times invalid")
+        if isinstance(sl.get("count"), int):
+            for key in ("items", "types", "steps", "offers"):
+                if isinstance(sl.get(key), list) and \
+                        sl["count"] != len(sl[key]):
+                    errors.append(f"slides[{i}] count {sl['count']} != "
+                                  f"{len(sl[key])} {key}")
+    for i, sl in enumerate(slides, 1):
+        if isinstance(sl, dict):
+            for r in _v2_refs(sl):
+                if r not in ids:
+                    errors.append(f"slides[{i}] ref {r!r} not found")
+    banned = ((meta.get("lint") or {}).get("banned_words") or [])
+    blob = json.dumps(slides, ensure_ascii=False).lower()
+    for w in banned:
+        if re.search(r"\b" + re.escape(str(w).lower()) + r"\b", blob):
+            warnings.append(f"banned word in slides: {w}")
+    return data, errors, warnings
+
+def load_report_content(source):
+    """Path/str/dict -> (normalized, errors, warnings); /1 and /2."""
+    data = source
+    if isinstance(source, (str, Path)):
+        data = json.loads(Path(source).read_text(encoding="utf-8"))
+    if isinstance(data, dict) and data.get("contract") == \
+            REPORT_CONTENT_V2_CONTRACT:
+        return validate_report_content_v2(data)
+    return validate_report_content(data)
+
+def evidence_line(content, ev):
+    if not isinstance(ev, dict) or not ev: return ""
+    base = content.get("evidence_base") or {}
+    parts = []
+    if "people" in ev:
+        parts.append(f"{ev['people']}/{base.get('people_total','?')} "
+                     f"{base.get('people_word','people')}")
+    if "groups" in ev:
+        parts.append(f"{ev['groups']}/{base.get('groups_total','?')} "
+                     f"{base.get('groups_word','groups')}")
+    if "times" in ev:
+        parts.append(f"{ev['times']} {base.get('times_word','times')}")
+    return " · ".join(parts)
+
+def _v2_body_lines(sl):
+    skip = {"id","layout","kicker","headline","evidence","notes","ref",
+            "refs","icon","icons","tone","count","number","of"}
+    lines = []
+    def walk(v, key=""):
+        if len(lines) >= 14: return
+        if isinstance(v, dict):
+            head = _rc_str(v.get("head") or v.get("title") or
+                           v.get("name") or v.get("label"))
+            text = _rc_str(v.get("text") or v.get("detail") or
+                           v.get("tagline") or v.get("summary"))
+            if head or text:
+                lines.append(" — ".join(x for x in (head, text) if x))
+                return
+            for k, x in v.items():
+                if k not in skip: walk(x, k)
+        elif isinstance(v, list):
+            for x in v: walk(x, key)
+        elif isinstance(v, str) and v.strip() and key not in skip:
+            lines.append(v.strip())
+    for k, v in sl.items():
+        if k not in skip: walk(v, k)
+    return lines[:14]
+
+def build_report_content_v2_deck(content, theme=None, output_path=None,
+                                 title="", project=""):
+    """report_content/2 -> PPTX, file order, R0 white frame."""
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import PP_ALIGN
+    from pptx.util import Inches, Pt
+    th = resolve_v2_theme(content, theme if isinstance(theme, dict)
+                          else None)
+    meta = content.get("meta") or {}
+    margin = float(th["margin_in"]); W, H = 13.333, 7.5
+    prs = Presentation(); prs.slide_width = Inches(W)
+    prs.slide_height = Inches(H)
+    blank = prs.slide_layouts[6]
+    def C(hexv): return RGBColor.from_string(str(hexv).upper())
+    def box(slide, x, y, w, h, text, size, color, bold=False,
+            fill=None, align=PP_ALIGN.LEFT):
+        from pptx.enum.shapes import MSO_SHAPE
+        shp = slide.shapes.add_shape(
+            MSO_SHAPE.ROUNDED_RECTANGLE if fill else MSO_SHAPE.RECTANGLE,
+            Inches(x), Inches(y), Inches(w), Inches(h))
+        if fill:
+            shp.fill.solid(); shp.fill.fore_color.rgb = C(fill)
+        else:
+            shp.fill.background()
+        shp.line.fill.background(); shp.shadow.inherit = False
+        tf = shp.text_frame; tf.word_wrap = True
+        tf.margin_left = tf.margin_right = Inches(0.05)
+        tf.margin_top = tf.margin_bottom = Inches(0.02)
+        p = tf.paragraphs[0]; p.alignment = align
+        r = p.add_run(); r.text = str(text)
+        r.font.size = Pt(size); r.font.bold = bold
+        r.font.name = th["heading_font"] if bold else th["body_font"]
+        r.font.color.rgb = C(color)
+        return shp
+    built = []
+    for page, sl in enumerate(content.get("slides") or [], 1):
+        slide = prs.slides.add_slide(blank)
+        layout = sl.get("layout")
+        ev_line = evidence_line(content, sl.get("evidence"))
+        if layout in ("cover", "section_divider", "statement_quote",
+                      "closing_photo"):
+            box(slide, 0, 0, W, H, "", 12, th["white"], fill=th["primary"])
+            box(slide, margin, 0.8, 0.59, 0.06, "", 12, th["accent"],
+                fill=th["accent"])
+            if layout == "cover":
+                box(slide, margin, 1.0, 8, 0.5, meta.get("client_name",""),
+                    20, th["accent"], bold=True)
+                box(slide, margin, 1.7, 11.5, 1.6,
+                    sl.get("title") or meta.get("title",""), 40,
+                    th["white"], bold=True)
+                box(slide, margin, 3.5, 11, 0.6,
+                    sl.get("subtitle") or meta.get("subtitle",""), 22,
+                    th["accent"], bold=True)
+                box(slide, margin, 4.4, 11, 0.5, sl.get("detail",""),
+                    15, th["white"])
+                box(slide, margin, 5.4, 8, 0.5, sl.get("tagline",""),
+                    15, th["accent"])
+                box(slide, margin, 6.5, 11, 0.4,
+                    " · ".join(x for x in (meta.get("prepared_by",""),
+                    meta.get("date","")) if x), 12, th["white"])
+            else:
+                box(slide, margin, 0.95, 11, 0.35, sl.get("kicker",""),
+                    13, th["accent"], bold=True)
+                q = sl.get("quote") or {}
+                main = (sl.get("title") or sl.get("headline") or
+                        q.get("text",""))
+                box(slide, margin, 1.6, 11.5, 1.8, main, 36,
+                    th["white"], bold=True)
+                rest = [sl.get("summary",""), sl.get("message",""),
+                        sl.get("takeaway",""),
+                        q.get("attribution","") if main != q.get("text")
+                        else ""]
+                box(slide, margin, 3.8, 11, 1.2,
+                    "\n".join(x for x in rest if x), 16, th["accent"])
+            if ev_line:
+                box(slide, margin, 6.94, 10.8, 0.3, ev_line, 10,
+                    th["accent"])
+            box(slide, 11.43, 6.94, 0.6, 0.3, page, 10, th["accent"])
+        else:
+            box(slide, 0, 0, W, H, "", 12, th["ink"], fill=th["white"])
+            box(slide, 0, 0, W, 0.37, "", 12, th["primary"],
+                fill=th["primary"])
+            box(slide, margin, 0.62, 0.59, 0.06, "", 12, th["accent"],
+                fill=th["accent"])
+            pills = layout == "issue_detail" and sl.get("evidence")
+            box(slide, margin, 0.78, 7.5 if pills else 12.43, 0.3,
+                sl.get("kicker",""), 12, th["primary_mid"], bold=True)
+            if pills:
+                ev, base = sl["evidence"], content["evidence_base"]
+                vals = [(f"{ev.get('people','-')}/{base['people_total']}",
+                         base.get("people_word","people")),
+                        (f"{ev.get('groups','-')}/{base['groups_total']}",
+                         base.get("groups_word","groups")),
+                        (str(ev.get("times","-")),
+                         base.get("times_word","times"))]
+                for j, (v, w) in enumerate(vals):
+                    box(slide, 8.12 + j * 1.62, 0.50, 1.53, 0.46,
+                        f"{v} {w}", 12, th["white"], bold=True,
+                        fill=th["primary"], align=PP_ALIGN.CENTER)
+            box(slide, margin, 1.10, W - 2 * margin, 1.0,
+                sl.get("headline") or sl.get("title",""), 28,
+                th["primary"], bold=True)
+            lines = _v2_body_lines(sl)
+            y = 2.3
+            for line in lines:
+                box(slide, margin, y, W - 2 * margin, 0.32,
+                    "• " + line, 13, th["ink"])
+                y += 0.34
+                if y > 5.7: break
+            if sl.get("consider"):
+                box(slide, margin, 5.98, W - 2 * margin, 0.74,
+                    f"{meta.get('consider_label','MAY WISH TO CONSIDER')}"
+                    f"  {sl['consider']}", 12, th["white"],
+                    fill=th["primary"])
+            box(slide, margin, 6.86, 10.98, 0.02, "", 8, th["muted"],
+                fill=th["muted"])
+            footer = ev_line or _rc_str((sl.get("evidence") or {})
+                                        .get("note")) or \
+                _rc_str(sl.get("footer_text"))
+            box(slide, margin, 6.94, 10.82, 0.3, footer, 10, th["muted"])
+            box(slide, 11.43, 6.94, 0.49, 0.3, page, 10, th["muted"])
+            chip = _rc_str(meta.get("client_short") or
+                           meta.get("client_name"))[:14]
+            box(slide, 12.04, 6.80, 0.84, 0.5, chip, 8, th["white"],
+                bold=True, fill=th["primary"], align=PP_ALIGN.CENTER)
+        if _rc_str(sl.get("notes")):
+            slide.notes_slide.notes_text_frame.text = sl["notes"]
+        built.append(f"{page}:{layout}:{sl.get('id','')}")
+    result = {"slides": len(built), "built": built, "warnings": [],
+              "output": None}
+    if output_path:
+        prs.save(output_path); result["output"] = output_path
+    return result
+
+
 def render_design_export(T, brief, design, analysis_text, title, project,
                          source_name, reports_dir, store_upload,
                          persona_loader=None, notes_dir=None,
@@ -957,11 +1278,10 @@ def render_design_export(T, brief, design, analysis_text, title, project,
                 "report_content.json ကနေ full report (AI မပါ)")):
             st.caption(T(
                 "Upload notes/report_content.json (contract "
-                "report_content/1): slides, personas, evp_gap, "
-                "recommendations, limits, appendix. No AI call; "
-                "every finding slide is built.",
+                "report_content/1 or /2): ordered slides, "
+                "no AI call; every slide is built.",
                 "notes/report_content.json တင်ပါ (contract "
-                "report_content/1) — AI မခေါ်ဘူး၊ finding slide "
+                "report_content/1 or /2) — AI မခေါ်ဘူး၊ slide "
                 "အကုန် ဆောက်တယ်။"))
             _up = st.file_uploader(
                 "report_content.json", type=["json"],
@@ -992,14 +1312,10 @@ def render_design_export(T, brief, design, analysis_text, title, project,
                     st.caption(f"⚠️ {_w}")
                 if not _errs:
                     st.caption(T(
-                        f"{len(_rc['slides'])} finding slides · "
-                        f"{len(_rc['personas'])} personas · "
-                        f"{len(_rc['recommendations'])} "
-                        "recommendations — uncapped.",
-                        f"Finding slide {len(_rc['slides'])} · "
-                        f"persona {len(_rc['personas'])} · "
-                        f"recommendation "
-                        f"{len(_rc['recommendations'])} — cap မရှိ။"))
+                        f"{len(_rc['slides'])} slides · "
+                        f"{_rc.get('contract','')} — file order.",
+                        f"Slide {len(_rc['slides'])} · "
+                        f"{_rc.get('contract','')} — file order အတိုင်း။"))
                     if st.button(T("Generate full report (no AI)",
                                    "Full report ထုတ်ပါ (AI မပါ)"),
                                  key="report_content_generate"):
